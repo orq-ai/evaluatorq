@@ -1689,6 +1689,7 @@ class TestCliModelSwitch:
                 raise cli_oauth.OrqCLIError('HTTP 403 requires permission')
             return None
 
+        monkeypatch.setattr(cli_oauth.shutil, 'which', lambda name: '/bin/orq')
         monkeypatch.setattr(cli_oauth._CLI, 'call', call)
         return calls
 
@@ -1719,6 +1720,7 @@ class TestCliModelSwitch:
         async def call(self: object, args: list[str], *a: object, **k: object) -> object:
             return {'members': []}
 
+        monkeypatch.setattr(cli_oauth.shutil, 'which', lambda name: '/bin/orq')
         monkeypatch.setattr(cli_oauth._CLI, 'call', call)
         with pytest.raises(cli_oauth.OrqCLIError, match='shape'):
             asyncio.run(cli_oauth.is_workspace_admin('https://my.orq.ai'))
