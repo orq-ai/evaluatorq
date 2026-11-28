@@ -42,7 +42,7 @@ import asyncio
 import math
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from evaluatorq.common.model_catalogue import (
     CallCost,
@@ -124,14 +124,22 @@ class ParetoPoint(BaseModel):
         default_factory=list, description='Router ids of every plotted model that dominates this one, best x first.'
     )
 
+    @model_validator(mode='after')
+    def _frontier_matches_dominators(self) -> ParetoPoint:
+        if self.on_frontier == bool(self.dominators) or (self.dominated_by is None) != self.on_frontier:
+            raise ValueError('a frontier point has no dominators and no dominated_by; a dominated one has both')
+        if self.dominated_by is not None and self.dominated_by not in self.dominators:
+            raise ValueError('dominated_by must be one of dominators')
+        return self
+
     @property
     def price_fallback(self) -> bool:
         """Whether `x` uses a cache rate that is not this host's own."""
         return self.cache_read_source not in {None, 'host'} or self.cache_write_source not in {None, 'host'}
 
     def summary(self) -> dict[str, object]:
-        """A flat, JSON-ready row: every model field and its blended `price`, then the point's own fields."""
-        return {**self.model.model_dump(), 'price': self.model.price, **self.model_dump(exclude={'model'})}
+        """A flat, JSON-ready row: every model field, then the point's own fields (`x` holds the price under the result's mix)."""
+        return {**self.model.model_dump(), **self.model_dump(exclude={'model'})}
 
 
 class ExcludedModel(BaseModel):
@@ -152,9 +160,9 @@ class ExcludedModel(BaseModel):
 class ParetoResult(BaseModel):
     """A Pareto analysis over a set of models on one index and one x axis."""
 
-    index: str
+    index: Index
     effort: str | None
-    x: str
+    x: XAxis
     mix: PriceMix | None = Field(default=None, description='The price blend on the x axis. None when x is not price.')
     min_score: float | None = Field(
         default=None, description='The score floor: models below it are in `excluded`. None when there is no floor.'
@@ -226,8 +234,8 @@ def pareto(
     """Place each model on (`x`, `index`), mark the frontier and name what beats each dominated model.
 
     On the price axis, `mix` sets the blend: `agentic` (the default, 7 cache
-    read : 2 fresh input : 1 output), `list` (3 input : 1 output, what preset
-    seating uses), a `READ:WRITE:FRESH:OUTPUT` ratio string, or a `PriceMix`.
+    read : 2 fresh input : 1 output, which preset seating also ranks on),
+    `list` (3 input : 1 output, what the Orq smart router ranks on), a `READ:WRITE:FRESH:OUTPUT` ratio string, or a `PriceMix`.
     It is ignored on the other axes.
 
     Contributor listings (`ScoredModel.is_contributor`), models without a value
@@ -328,11 +336,16 @@ def dominated_by(
     mix: str | PriceMix = 'agentic',
     exclude_estimated: bool = False,
 ) -> ScoredModel | None:
-    """The nearest frontier model that dominates `model`, or None when nothing does.
+    """The nearest frontier model that dominates `model`, or None when it is on the frontier.
 
     "Nearest" is the frontier model with the best x among those at least as
     good on score: on price, the cheapest model that is at least as smart.
     No score floor applies: this answers what beats `model` whatever it scores.
+
+    Raises:
+        ValueError: An unknown index, x axis or mix, an effort with a domain index,
+            or `model` has no place on these axes (it is free, has no score, or is
+            a contributor listing); the message says why.
     """
     pool = {m.router_id: m for m in models}
     pool[model.router_id] = model
@@ -340,7 +353,10 @@ def dominated_by(
         pool.values(), index=index, effort=effort, x=x, mix=mix, exclude_estimated=exclude_estimated, min_score=None
     )
     point = next((p for p in result.points if p.model.router_id == model.router_id), None)
-    return pool[point.dominated_by] if point is not None and point.dominated_by else None
+    if point is None:
+        reason = next(e.reason for e in result.excluded if e.router_id == model.router_id)
+        raise ValueError(f'{model.router_id} has no place on these axes: {reason}')
+    return pool[point.dominated_by] if point.dominated_by else None
 
 
 async def load_models(
@@ -351,8 +367,8 @@ async def load_models(
 ) -> list[ScoredModel]:
     """Every catalogue model with an Artificial Analysis score and a USD list price.
 
-    The cards come from the live Orq `/v2/models` endpoint, cached per process and
-    credential. Free models are kept (with `free` set); models the workspace
+    The cards come from the live Orq `/v2/models` endpoint, cached as
+    `common.model_catalogue.model_cards` describes. Free models are kept (with `free` set); models the workspace
     switched off are dropped unless `include_disabled` is set. By default one
     card per underlying model is kept (`one_per_model`); `all_hosts=True` keeps
     every host. Contributor listings (`ScoredModel.is_contributor`) are always

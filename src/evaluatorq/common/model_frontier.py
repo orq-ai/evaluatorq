@@ -72,8 +72,9 @@ anywhere on the card)."""
 class ScoredModel(BaseModel):
     """A garden model with the two axes seating decisions are made on."""
 
-    # A misspelled field in a hand-written MANUAL_MODEL_CARDS entry must fail, not fall back to a default.
-    model_config = {'extra': 'forbid'}
+    # A misspelled field in a hand-written MANUAL_MODEL_CARDS entry must fail, not fall back to a default. Frozen
+    # because `load_garden` hands every caller the cached models.
+    model_config = {'extra': 'forbid', 'frozen': True}
 
     router_id: str
     intelligence_index: float = Field(
@@ -289,7 +290,6 @@ PRICE_MIXES: dict[str, PriceMix] = {
     'list': PriceMix(read=0, write=0, fresh=3, output=1, name='list', tag='3:1 list'),
 }
 AGENTIC_MIX = PRICE_MIXES['agentic']
-LIST_MIX = PRICE_MIXES['list']
 
 
 def parse_mix(mix: str | PriceMix) -> PriceMix:
@@ -451,7 +451,11 @@ def score_of(model: ScoredModel, *, index: Index = 'intelligence', effort: str |
     With `effort=None` the intelligence index is read at the catalogue's default
     reasoning effort (the effort a call without one runs at), falling back to the
     headline index. A named effort reads that rung only.
+
+    Raises:
+        AxesError: `index` is unknown, or `effort` is set on a domain index.
     """
+    check_axes(index=index, effort=effort, x='price')
     if index != 'intelligence':
         return model.category_indices.get(index)
     if effort is None:
@@ -469,7 +473,11 @@ def x_of(model: ScoredModel, x: XAxis = 'price', *, mix: str | PriceMix = AGENTI
     """A model's value on the x axis, or None when it has none (a free model has no place on price).
 
     Price is blended under `mix`, the `agentic` blend by default.
+
+    Raises:
+        AxesError: `x` is not a known x axis.
     """
+    check_axes(index='intelligence', effort=None, x=x)
     if x == 'price':
         return None if model.free else parse_mix(mix).price(model)
     value = model.output_tokens_per_second if x == 'output_speed' else model.time_to_first_token_seconds
@@ -558,7 +566,7 @@ MIN_SEAT_INDEX = 10.0
 # A contributor listing (Meta's Muse Spark Contributor) is the same model as its
 # standard listing at a fraction of the price, paid for by letting the vendor
 # train on your prompts and responses. That price would win every comparison, so
-# `evaluatorq.models.pareto` never places one. Preset seating does not check this.
+# `evaluatorq.models.pareto` never places one, and `unseatable_reason` never seats one.
 CONTRIBUTOR_SUFFIX = '-contributor'
 CONTRIBUTOR_REASON = (
     'contributor listing: the discount is paid for by letting the vendor train on your prompts and responses, '
@@ -628,7 +636,7 @@ UNROUTABLE: dict[str, str] = {
 SUPERSEDED: dict[str, str] = {
     'moonshotai/kimi-k2.6': (
         'superseded by kimi-k3 (baseten/kimi-k3, nebius/moonshotai/Kimi-K3, 43.6 max); '
-        'checked on the live catalogue 2026-10-26. K3 blends $6.00, so it is not a '
+        'checked on the live catalogue 2026-10-26. K3 blends $6.00 on the 3:1 list blend, so it is not a '
         'cheap-tier successor, but the old model is not a seat either.'
     ),
     'zai/glm-5.2': (
@@ -720,7 +728,7 @@ def _hosted_by_developer(model: ScoredModel) -> bool:
 
 
 def one_per_model(models: Iterable[ScoredModel]) -> list[ScoredModel]:
-    """Keep one card per underlying model: the developer's own listing, else the cheapest host.
+    """Keep one card per underlying model: the developer's own listing, else the cheapest host on the agentic price.
 
     Cards are grouped by the Artificial Analysis entry they are scored from,
     falling back to `model_identity` for a card without one, so the same weights
@@ -957,8 +965,9 @@ async def load_garden(client: AsyncOpenAI | None = None) -> dict[str, ScoredMode
     """The live model garden: every scored `/v2/models` card, keyed by router ID.
 
     Scores and prices come from one response, so they share a benchmark version.
-    The cards are fetched once per process and credential by
-    `common.model_catalogue.model_cards` and parsed once per fetch; this only ranks them. A
+    The cards are fetched and cached by `common.model_catalogue.model_cards`
+    and parsed once per fetch; this only ranks them. The dict is a copy; its
+    models are frozen, so no caller can change the cached garden. A
     project-scoped catalogue is used with a warning rather than refused, since
     it is the only key most callers hold; the live drift suite fails on it.
 
@@ -974,7 +983,7 @@ async def load_garden(client: AsyncOpenAI | None = None) -> dict[str, ScoredMode
             'garden holds only what this workspace enabled. Use a workspace-scoped ORQ_API_KEY for '
             'the full catalogue.'
         )
-    return derived_from_cards(cards, garden_from_cards)
+    return dict(derived_from_cards(cards, garden_from_cards))
 
 
 def load_garden_sync() -> dict[str, ScoredModel]:
@@ -1035,10 +1044,11 @@ async def public_listings(*, timeout_s: float = 60.0) -> dict[str, int | None]:
             cursor = str(data[-1]['id'])
 
 
-# The cheap-tier ceiling: `agentic` USD per 1M tokens, strictly under. The
-# user's rule is "input price under $1.00"; this is the same rule on the axis
-# the library ranks on. It was $2.00 on the 3:1 list blend; on the 2026-11-28
-# live catalogue $0.70 admits the same seatable cards minus two Qwen 27B
+# The cheap-tier ceiling: `agentic` USD per 1M tokens, strictly under. It
+# approximates the user's rule "input price under $1.00" on the axis the
+# library ranks on; a card with no cache rate and a 1:5 input:output price
+# clears it only under about $0.50 input. It was $2.00 on the 3:1 list blend;
+# on the 2026-11-28 live catalogue $0.70 admits the same seatable cards minus two Qwen 27B
 # listings (groq qwen3.6 at $0.84, cerebras qwen-3.8 at $1.04) whose family
 # other cards already cover, and admits none the list ceiling refused.
 MAX_BLEND = 0.70
@@ -1048,7 +1058,9 @@ MAX_BLEND = 0.70
 # from. Each value carries its own source and date. The live catalogue wins:
 # an entry is used only while the router id is absent from the live garden, so
 # once a card appears the entry is dead and should be deleted. Never add a
-# value that has no source.
+# value that has no source. None of them lists a cache rate yet (no source for
+# one), so cache reads bill at the input rate: the agentic price overstates them
+# and each point says so with `cache_read_source='input'`.
 MANUAL_MODEL_CARDS: dict[str, dict[str, Any]] = {
     'anthropic/claude-haiku-5-5': {
         # Callable 2026-10-26 (chat completion 200); `aws/eu.anthropic.claude-haiku-5-5`
@@ -1194,6 +1206,8 @@ def unseatable_reason(model: ScoredModel) -> str | None:
         return f'free (input {model.input_price}, output {model.output_price} per 1M)'
     if model.default_index < MIN_SEAT_INDEX:
         return f'index {model.default_index} is under the {MIN_SEAT_INDEX} floor'
+    if model.is_contributor:
+        return CONTRIBUTOR_REASON
     if headline_contradicts_its_own_rung(model):
         return 'card scores its own headline rung twice, differently'
     if model.router_id in UNROUTABLE:
@@ -1209,30 +1223,16 @@ def seatable(model: ScoredModel) -> bool:
     return unseatable_reason(model) is None
 
 
-def pareto_frontier(
-    models: Iterable[ScoredModel],
-    *,
-    index: Index = 'intelligence',
-    effort: str | None = None,
-    x: XAxis = 'price',
-    exclude_estimated: bool = False,
-    mix: str | PriceMix = AGENTIC_MIX,
-) -> list[ScoredModel]:
-    """Comparable models nothing else beats on both axes, strongest first.
+def pareto_frontier(models: Iterable[ScoredModel]) -> list[ScoredModel]:
+    """Paid models nothing else beats on default-effort intelligence and agentic price, strongest first.
 
-    Everything off the frontier is a worse deal than something else in the same
-    garden, which is why a preset containing one is dead weight. A model with
-    no value on an axis is left out: on the default price axis, every free card.
+    This is the frontier preset seating uses. Everything off it is a worse deal
+    than something else in the same garden, which is why a preset containing one
+    is dead weight. Free cards have no price and are left out. For another index,
+    effort, x axis or mix, use `evaluatorq.models.pareto`.
     """
-    check_axes(index=index, effort=effort, x=x)
-    placed = [
-        (m, p)
-        for m in models
-        if not isinstance(
-            p := placement(m, index=index, effort=effort, x=x, exclude_estimated=exclude_estimated, mix=mix), str
-        )
-    ]
-    frontier = [(m, p) for m, p in placed if not any(point_dominates(q, p, x=x) for _, q in placed)]
+    placed = [(m, p) for m in models if not isinstance(p := placement(m), str)]
+    frontier = [(m, p) for m, p in placed if not any(point_dominates(q, p, x='price') for _, q in placed)]
     return [m for m, _ in sorted(frontier, key=lambda item: -item[1][0])]
 
 

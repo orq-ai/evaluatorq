@@ -110,7 +110,7 @@ def _print_table(
 
 
 def _checked_options(*, index: str, x: str, effort: str | None, mix: str | None, min_score: float) -> PriceMix:
-    """Refuse what `pareto()` would refuse, naming the flag, before the catalogue is fetched; return the price mix."""
+    """Refuse a bad flag before the catalogue is fetched, naming the flag at fault; return the price mix."""
     from evaluatorq.common.model_frontier import AxesError, check_axes, parse_mix
 
     try:

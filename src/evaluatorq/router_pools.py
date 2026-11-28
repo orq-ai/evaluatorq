@@ -243,8 +243,8 @@ REVIEWED_UNDERIVABLE_POOLS: dict[str, tuple[tuple[str, ...], str]] = {
         ('claude-haiku-4-5-20251001', 'claude-opus-5-5'),
         (
             'The 2026-10-02 catalogue supports only Haiku 4.5 (no effort '
-            'parameter, 23.7, $2.00 blend) and Opus 5.5 (medium, '
-            '51.2434931792768, $8.00 blend). Ten other scored non-EU cards '
+            'parameter, 23.7, $2.00 3:1 list blend) and Opus 5.5 (medium, '
+            '51.2434931792768, $8.00 3:1 list blend). Ten other scored non-EU cards '
             'lack their default score in this cache; Sonnet 5.5 is unscored. '
             'Do not fold the non-reasoning 4.6 high headlines into adaptive high. '
             'Current coherent AA v4.3.2 measures four relevant defaults: '
@@ -393,8 +393,8 @@ def get_underivable_pools() -> dict[str, str]:
 async def get_pools_async() -> dict[str, RouterPool]:
     """`get_pools` for async callers: fetches the live garden without blocking the event loop.
 
-    The garden is cached per process and credential, so only the first call
-    fetches; the pools themselves are derived locally on every call.
+    The garden is cached as `common.model_catalogue.model_cards` describes, so
+    repeat calls do not refetch; the pools themselves are derived locally on every call.
     """
     return build_pools(await load_garden())[0]
 

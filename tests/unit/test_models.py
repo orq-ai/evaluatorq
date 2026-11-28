@@ -16,7 +16,6 @@ from evaluatorq import models as models_mod
 from evaluatorq.common import model_frontier
 from evaluatorq.common.model_frontier import (
     INDEX_AXES,
-    LIST_MIX,
     PRICE_MIXES,
     X_AXIS_SPECS,
     PriceMix,
@@ -44,6 +43,18 @@ from tests.common.garden_fakes import card
 
 
 _real_can_manage_models = workspace_models.can_manage_models
+
+
+class _AlwaysCached(dict[object, object]):
+    """An admin cache that answers *answer* for every sign-in, as a stale entry from another person would."""
+
+    def __init__(self, answer: object) -> None:
+        super().__init__()
+        self._answer = answer
+
+    def get(self, key: object, default: object = None) -> object:
+        del key, default
+        return (float('inf'), self._answer)
 
 
 @pytest.fixture(autouse=True)
@@ -354,7 +365,7 @@ class TestPriceMix:
         # (7 * 0.2 + 2 * 4 + 1 * 20) / 10
         assert PRICE_MIXES['agentic'].price(OPUS) == pytest.approx(2.94)
         assert x_of(OPUS) == OPUS.price == pytest.approx(2.94)
-        assert x_of(OPUS, mix='list') == LIST_MIX.price(OPUS) == 8.0
+        assert x_of(OPUS, mix='list') == PRICE_MIXES['list'].price(OPUS) == 8.0
 
     @pytest.mark.parametrize('seed', range(3))
     def test_agentic_mix_is_the_seating_price_float_for_float(self, seed: int) -> None:
@@ -480,7 +491,7 @@ class TestSeatingUsesTheAgenticBlend:
         # Same 3:1 price; only the cache rate differs, so the cached model is cheaper everywhere by default.
         cached = model('a/cached', 40.0, 2.0, 8.0, cache_read_price=0.1)
         uncached = model('b/uncached', 41.0, 2.0, 8.0)
-        assert LIST_MIX.price(cached) == LIST_MIX.price(uncached)
+        assert PRICE_MIXES['list'].price(cached) == PRICE_MIXES['list'].price(uncached)
         assert cached.price < uncached.price
         assert not uncached.dominates(cached)
         assert not dominates(uncached, cached)
@@ -511,7 +522,6 @@ class TestSummary:
         row = point.summary()
         assert set(ScoredModel.model_fields) <= set(row)
         for key in (
-            'price',
             'score',
             'x',
             'score_per_usd',
@@ -523,7 +533,7 @@ class TestSummary:
         ):
             assert key in row
         assert 'model' not in row
-        assert row['price'] == MID.price
+        assert 'price' not in row and row['x'] == PRICE_MIXES['list'].price(MID) == 2.0
         assert row['score_per_usd'] == pytest.approx((40.0 - 10) / 2.0)
         json.dumps(row)
 
@@ -890,35 +900,40 @@ class TestDashboardPage:
         self._as_admin(monkeypatch, admin=True)
 
         async def broken(auth: object) -> bool:
-            raise RuntimeError(auth)
+            raise workspace_models.AdminCheckError('Orq answered HTTP 503 to the admin check')
 
         monkeypatch.setattr(workspace_models, 'can_manage_models', broken)
         on = model('f/on', 45.0, 1.5, 6.0, enabled=True, catalogue_id='uuid-on')
         text = self._models_text(client, monkeypatch, [*fake_catalogue, on], '/models?x=price')
         assert 'models-page' in text and 'models-switch' not in text
+        assert 'Model switches hidden: Orq answered HTTP 503' in text
+
+    def test_a_mix_the_page_cannot_read_is_named(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch, fake_catalogue: list[ScoredModel]
+    ) -> None:
+        text = self._models_text(client, monkeypatch, fake_catalogue, '/models?x=price&mix=7:1:1')
+        assert 'Price mix "7:1:1" not understood, showing agentic' in text
+        assert 'not understood' not in self._models_text(client, monkeypatch, fake_catalogue, '/models?mix=7:0:2:1')
 
     def test_a_switch_drops_the_process_catalogue_too(self, client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         """An API-key sign-in also caches /v2/models for the process; a reload after a switch must refetch it."""
         from evaluatorq.dashboard.security import CSRF_FIELD, csrf_token
 
         self._as_admin(monkeypatch, admin=True)
-        forgotten: list[object] = []
-        monkeypatch.setattr('evaluatorq.dashboard.models_views.forget_catalogue', forgotten.append)
+        forgotten: list[int] = []
+        monkeypatch.setattr('evaluatorq.dashboard.models_views.forget_catalogue', lambda: forgotten.append(1))
         client.post('/models/toggle', data={'model_id': 'f/off', 'action': 'enable', CSRF_FIELD: csrf_token()})
-        assert len(forgotten) == 1
+        assert forgotten == [1]
 
-    def test_forget_catalogue_drops_only_that_sign_in(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_forget_catalogue_drops_every_sign_in(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from evaluatorq.common import model_catalogue
 
-        source = ('https://my.orq.ai', 'mine')
-        monkeypatch.setattr(model_catalogue, '_catalogue_source', lambda client: (None, None, None, source))
-        other = ('https://my.orq.ai', 'other')
-        for key in (source, other):
+        keys = (('https://my.orq.ai', 'mine'), ('https://my.orq.ai', 'other'))
+        for key in keys:
             monkeypatch.setitem(model_catalogue._raw_catalogues, key, ())
             monkeypatch.setitem(model_catalogue._catalogues, key, {})
-        model_catalogue.forget_catalogue(None)
-        assert source not in model_catalogue._raw_catalogues and source not in model_catalogue._catalogues
-        assert other in model_catalogue._raw_catalogues
+        model_catalogue.forget_catalogue()
+        assert not model_catalogue._raw_catalogues and not model_catalogue._catalogues
 
     def test_toggle_route_switches_for_admins_only(self, client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         from evaluatorq.dashboard.security import CSRF_FIELD, csrf_token
@@ -927,7 +942,6 @@ class TestDashboardPage:
         calls = self._as_admin(monkeypatch, admin=False)
         assert 'Only workspace admins' in client.post('/models/toggle', data=enable).text
         assert not calls
-        workspace_models._admin_answers.clear()  # a "no" is remembered for a minute; this is a new sign-in
         calls = self._as_admin(monkeypatch, admin=True)
         assert 'Stale or missing form token' in client.post('/models/toggle', data={'model_id': 'f/off'}).text
         assert not calls
@@ -951,7 +965,7 @@ class TestDashboardPage:
         client.cookies.set('eq_models_query', 'javascript:alert(1)//', path='/models')
         assert client.get('/models', follow_redirects=False).headers['location'].startswith('/models?')
 
-    def test_the_admin_answer_is_reused_across_pages_and_switches(
+    def test_pages_reuse_the_admin_answer_and_a_switch_checks_again(
         self, client: Any, monkeypatch: pytest.MonkeyPatch, fake_catalogue: list[ScoredModel]
     ) -> None:
         from evaluatorq.dashboard.security import CSRF_FIELD, csrf_token
@@ -966,8 +980,31 @@ class TestDashboardPage:
         monkeypatch.setattr(workspace_models, 'can_manage_models', counting_can)
         for path in ('/models?disabled=1', '/models?disabled=1&x=latency'):
             self._models_text(client, monkeypatch, fake_catalogue, path)
-        client.post('/models/toggle', data={'model_id': 'f/off', 'action': 'enable', CSRF_FIELD: csrf_token()})
         assert len(checks) == 1
+        client.post('/models/toggle', data={'model_id': 'f/off', 'action': 'enable', CSRF_FIELD: csrf_token()})
+        assert len(checks) == 2
+
+    def test_a_switch_does_not_trust_a_cached_yes(self, client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A CLI sign-in can change person under the same cache key, so the switch itself checks uncached."""
+        from evaluatorq.dashboard.security import CSRF_FIELD, csrf_token
+
+        calls = self._as_admin(monkeypatch, admin=False)
+        yes = workspace_models.AdminAnswer(allowed=True)
+        monkeypatch.setattr(workspace_models, '_admin_answers', _AlwaysCached(yes))
+        text = client.post('/models/toggle', data={'model_id': 'f/off', 'action': 'enable', CSRF_FIELD: csrf_token()}).text
+        assert 'Only workspace admins' in text and not calls
+
+    def test_a_failed_check_on_a_switch_says_so(self, client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        from evaluatorq.dashboard.security import CSRF_FIELD, csrf_token
+
+        calls = self._as_admin(monkeypatch, admin=True)
+
+        async def broken(auth: object) -> bool:
+            raise workspace_models.AdminCheckError('Run orq auth login.')
+
+        monkeypatch.setattr(workspace_models, 'can_manage_models', broken)
+        text = client.post('/models/toggle', data={'model_id': 'f/off', 'action': 'enable', CSRF_FIELD: csrf_token()}).text
+        assert 'Could not confirm admin rights: Run orq auth login.' in text and not calls
 
     def test_oauth_cards_are_reused_until_forgotten(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A filter change re-reads the catalogue; an OAuth read is kept a minute, and a switch drops it."""
@@ -992,7 +1029,7 @@ class TestDashboardPage:
 
         assert model_catalogue.derived_from_cards(first, build) == model_catalogue.derived_from_cards(first, build) == 1
         assert fetches == [1] and built == [1]
-        model_catalogue.forget_catalogue(oauth)  # ty: ignore[invalid-argument-type]
+        model_catalogue.forget_catalogue()
         second = asyncio.run(model_catalogue.model_cards(oauth))  # ty: ignore[invalid-argument-type]
         assert second is not first and fetches == [1, 1]
         model_catalogue.derived_from_cards(second, build)
@@ -1528,3 +1565,182 @@ class TestManagementKey:
         assert seen[0].method == 'DELETE' and seen[0].url.raw_path == b'/v2/workspace-models/openai%2Fgpt-4o'
         with pytest.raises(workspace_models.WorkspaceModelError, match='403'):
             asyncio.run(workspace_models.set_model_enabled(self._auth(), 'openai/gpt-4o', enabled=True))
+
+
+class TestCliFlagsNamedBeforeTheFetch:
+    @pytest.mark.parametrize(
+        ('args', 'flag'),
+        [(['--index', 'vibes'], '--index'), (['--x', 'bogus'], '--x'), (['--index', 'legal', '--effort', 'high'], '--effort')],
+    )
+    def test_a_bad_flag_is_named_without_loading_the_catalogue(
+        self, monkeypatch: pytest.MonkeyPatch, args: list[str], flag: str
+    ) -> None:
+        from evaluatorq import models as models_mod
+        from evaluatorq.cli import _register_subapps, app
+
+        async def no_fetch(*a: object, **k: object) -> list[ScoredModel]:
+            raise AssertionError('the catalogue was fetched before the flags were checked')
+
+        monkeypatch.setattr(models_mod, 'load_models', no_fetch)
+        _register_subapps(app)
+        result = CliRunner().invoke(app, ['models', 'pareto', *args])
+        assert result.exit_code == 2, result.output
+        assert flag in _flat(result.output)
+
+
+class TestCatalogueReadRacingASwitch:
+    """A switch during a page's catalogue read must not fail the page; it only stops the old copy being cached."""
+
+    def _gated(self, monkeypatch: pytest.MonkeyPatch, *, oauth: bool) -> tuple[Any, Any]:
+        from evaluatorq.common import model_catalogue
+
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow_fetch(host: str, api_key: str | None, oauth_fetch: Any) -> object:
+            del host, api_key, oauth_fetch
+            started.set()
+            await release.wait()
+            return [card('a', 'm')]
+
+        key = ('https://my.orq.ai', 'cli-oauth' if oauth else 'k')
+        oauth_fetch = (lambda: None) if oauth else None
+        source = ('https://my.orq.ai', None if oauth else 'k', oauth_fetch, key)
+        monkeypatch.setattr(model_catalogue, '_catalogue_source', lambda client: source)
+        monkeypatch.setattr(model_catalogue, '_fetch_catalogue_payload', slow_fetch)
+        monkeypatch.setattr(model_catalogue, '_catalogues', {})  # the suite's offline stand-in answers every read
+        return started, release
+
+    @pytest.mark.parametrize('oauth', [False, True])
+    def test_the_read_returns_its_cards_and_caches_nothing(self, monkeypatch: pytest.MonkeyPatch, *, oauth: bool) -> None:
+        from evaluatorq.common import model_catalogue
+
+        started, release = self._gated(monkeypatch, oauth=oauth)
+
+        async def race() -> tuple[dict[str, object], ...]:
+            read = asyncio.create_task(model_catalogue.model_cards(None))
+            await started.wait()
+            model_catalogue.forget_catalogue()
+            release.set()
+            return await read
+
+        cards = asyncio.run(race())
+        assert len(cards) == 1
+        assert not model_catalogue._raw_catalogues and not model_catalogue._oauth_cards
+
+
+class TestAdminAnswerCache:
+    def _auth(self, *, key: str = 'k1') -> Any:
+        from evaluatorq.dashboard.auth import DashboardAuth
+
+        return DashboardAuth(method='environment', api_key=key, base_url='https://my.orq.ai')
+
+    def test_a_no_expires_in_a_minute_and_a_yes_in_half_an_hour(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        now = [1000.0]
+        answers = [False, True, True]
+        checks: list[object] = []
+
+        async def can(auth: object) -> bool:
+            checks.append(auth)
+            return answers[len(checks) - 1]
+
+        monkeypatch.setattr(workspace_models, 'can_manage_models', can)
+        monkeypatch.setattr(workspace_models.time, 'monotonic', lambda: now[0])
+        ask = lambda: asyncio.run(workspace_models.may_manage_models(self._auth())).allowed  # noqa: E731
+        assert ask() is False
+        now[0] += 59
+        assert ask() is False and len(checks) == 1
+        now[0] += 2
+        assert ask() is True and len(checks) == 2
+        now[0] += 1799
+        assert ask() is True and len(checks) == 2
+        now[0] += 2
+        assert ask() is True and len(checks) == 3
+
+    def test_each_key_gets_its_own_answer(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        async def can(auth: Any) -> bool:
+            return auth.api_key == 'admin'
+
+        monkeypatch.setattr(workspace_models, 'can_manage_models', can)
+        assert asyncio.run(workspace_models.may_manage_models(self._auth(key='admin'))).allowed is True
+        assert asyncio.run(workspace_models.may_manage_models(self._auth(key='member'))).allowed is False
+
+    @pytest.mark.parametrize('status', [500, 429])
+    def test_a_key_check_that_cannot_answer_raises(self, monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+        import httpx
+
+        real = httpx.AsyncClient
+        transport = httpx.MockTransport(lambda request: httpx.Response(status))
+        monkeypatch.setattr(workspace_models.httpx, 'AsyncClient', lambda **kw: real(transport=transport, **kw))
+        with pytest.raises(workspace_models.AdminCheckError, match=str(status)):
+            asyncio.run(_real_can_manage_models(self._auth()))
+
+
+class TestCliModelSwitch:
+    """`set_workspace_model` drives `orq models enable|disable`, which print nothing on success."""
+
+    def _record(self, monkeypatch: pytest.MonkeyPatch, *, fail: bool = False) -> list[tuple[list[str], object, bool]]:
+        from evaluatorq.common import cli_oauth
+
+        calls: list[tuple[list[str], object, bool]] = []
+
+        async def call(self: object, args: list[str], payload: object = None, *, ignore_output: bool = False) -> object:
+            calls.append((args, payload, ignore_output))
+            if fail:
+                raise cli_oauth.OrqCLIError('HTTP 403 requires permission')
+            return None
+
+        monkeypatch.setattr(cli_oauth._CLI, 'call', call)
+        return calls
+
+    def test_enable_and_disable_commands(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from evaluatorq.common import cli_oauth
+
+        calls = self._record(monkeypatch)
+        asyncio.run(cli_oauth.set_workspace_model('https://my.orq.ai', 'uuid-1', enabled=True))
+        asyncio.run(cli_oauth.set_workspace_model('https://my.orq.ai', 'uuid-1', enabled=False))
+        assert calls == [
+            (['models', 'enable'], {'model_id': 'uuid-1'}, True),
+            (['models', 'disable', 'uuid-1', '--force'], None, True),
+        ]
+
+    def test_a_refusal_reaches_the_row(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from evaluatorq.dashboard.auth import DashboardAuth
+
+        self._record(monkeypatch, fail=True)
+        auth = DashboardAuth(method='cli_oauth', api_key=None, base_url='https://my.orq.ai')
+        with pytest.raises(workspace_models.WorkspaceModelError, match='requires permission'):
+            asyncio.run(workspace_models.set_model_enabled(auth, 'uuid-1', enabled=True))
+
+    def test_a_users_list_in_an_unknown_shape_is_a_failed_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from evaluatorq.common import cli_oauth
+
+        monkeypatch.setattr(cli_oauth, 'oauth_subject', lambda server_url: {'user_id': 'acct-1'})
+
+        async def call(self: object, args: list[str], *a: object, **k: object) -> object:
+            return {'members': []}
+
+        monkeypatch.setattr(cli_oauth._CLI, 'call', call)
+        with pytest.raises(cli_oauth.OrqCLIError, match='shape'):
+            asyncio.run(cli_oauth.is_workspace_admin('https://my.orq.ai'))
+
+
+class TestRefusals:
+    def test_dominated_by_says_why_a_model_cannot_be_compared(self) -> None:
+        with pytest.raises(ValueError, match='e/free has no place on these axes: free'):
+            dominated_by(FREE, [MID])
+
+    def test_a_frontier_point_with_dominators_is_refused(self) -> None:
+        with pytest.raises(ValueError, match='frontier point'):
+            models_mod.ParetoPoint(model=MID, score=40.0, x=2.0, on_frontier=True, dominators=['a/strong'])
+        with pytest.raises(ValueError, match='frontier point'):
+            models_mod.ParetoPoint(model=MID, score=40.0, x=2.0, on_frontier=False, dominators=['a/strong'])
+        with pytest.raises(ValueError, match='one of dominators'):
+            models_mod.ParetoPoint(
+                model=MID, score=40.0, x=2.0, on_frontier=False, dominated_by='c/cheap', dominators=['a/strong']
+            )
+
+    def test_unknown_axes_are_refused_one_model_at_a_time_too(self) -> None:
+        with pytest.raises(ValueError, match='unknown x axis'):
+            x_of(MID, 'vibes')  # ty: ignore[invalid-argument-type]
+        with pytest.raises(ValueError, match='unknown index'):
+            score_of(MID, index='vibes')  # ty: ignore[invalid-argument-type]

@@ -419,6 +419,8 @@ def oauth_subject(server_url: str) -> dict[str, str | None]:
     return {key: data.get(key) for key in ('user_id', 'workspace', 'project')}
 
 
+# How the CLI words a refused request, which on the user list means the sign-in is not an admin.
+_FORBIDDEN = re.compile(r'(?i)\b403\b|forbidden|permission')
 # Orq's role IDs are fixed constants (orquesta-web `libs/models/permissions/src/enums/role.ts`).
 ADMIN_ROLE_ID = '01J3HZ9VGNP5867SAGRPS8JT4X'
 
@@ -426,15 +428,20 @@ ADMIN_ROLE_ID = '01J3HZ9VGNP5867SAGRPS8JT4X'
 async def is_workspace_admin(server_url: str) -> bool:
     """Whether the signed-in CLI user holds the Admin role in the active workspace.
 
-    The workspace user list only opens for admins, so any failure reads as not an admin.
+    The workspace user list only opens for admins, so a refused list reads as not an admin. A sign-in that cannot be
+    read, a CLI that fails otherwise, or a list in a shape this does not know raises `OrqCLIError`.
     """
+    user_id = (await asyncio.to_thread(oauth_subject, server_url))['user_id']
     try:
-        user_id = (await asyncio.to_thread(oauth_subject, server_url))['user_id']
         users = await _CLI(server_url=server_url, workspace=None, project=None).call(['users', 'list'])
     except OrqCLIError as exc:
-        logger.debug('Orq admin check failed: {}', exc)
+        if not _FORBIDDEN.search(str(exc)):
+            raise
+        logger.info('The Orq workspace user list was refused, so this sign-in is not an admin: {}', exc)
         return False
     rows = users.get('users') if isinstance(users, dict) else None
+    if not isinstance(rows, list):
+        raise OrqCLIError('`orq users list` answered in a shape the admin check does not know.')
     me = next((u for u in rows or () if isinstance(u, dict) and u.get('account_id') == user_id), None)
     return me is not None and ADMIN_ROLE_ID in (me.get('roles') or ())
 

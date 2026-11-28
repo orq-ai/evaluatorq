@@ -38,14 +38,20 @@ from evaluatorq.common.model_frontier import (
 )
 from evaluatorq.common.reports import esc
 from evaluatorq.common.reports.vega import render_embed, vl_frontier_scatter
-from evaluatorq.dashboard import model_choices
+from evaluatorq.dashboard import model_choices, workspace_models
 from evaluatorq.dashboard.auth import auth_or_reason
 from evaluatorq.dashboard.controls import FILTER_CHEVRON, chip, dropdown, pick_row, range_control, rich_pick
 from evaluatorq.dashboard.report_kit import tag
 from evaluatorq.dashboard.security import csrf_field, request_rejected
 from evaluatorq.dashboard.shell import page
 from evaluatorq.dashboard.tables import flipped, sortable_th
-from evaluatorq.dashboard.workspace_models import WorkspaceModelError, may_manage_models, set_model_enabled
+from evaluatorq.dashboard.workspace_models import (
+    AdminAnswer,
+    AdminCheckError,
+    WorkspaceModelError,
+    may_manage_models,
+    set_model_enabled,
+)
 from evaluatorq.models import X_AXES, ModelCatalogueError, PriceMix, load_models, pareto, parse_mix
 
 if TYPE_CHECKING:
@@ -78,12 +84,15 @@ def _min_score(value: str | None) -> float:
     return floor if math.isfinite(floor) and floor >= 0 else MIN_SEAT_INDEX
 
 
-def _mix(value: str | None) -> PriceMix:
-    """The price mix from the query string: a name or a READ:WRITE:FRESH:OUTPUT ratio; anything else is the default."""
+def _mix(value: str | None) -> tuple[PriceMix, str]:
+    """The price mix from the query string (a name or a READ:WRITE:FRESH:OUTPUT ratio), and the value if refused.
+
+    A refused value falls back to the default, and the page says so.
+    """
     try:
-        return parse_mix(value or 'agentic')
+        return parse_mix(value or 'agentic'), ''
     except ValueError:
-        return PRICE_MIXES['agentic']
+        return PRICE_MIXES['agentic'], value or ''
 
 
 _MIX_OPTION_LABELS = {'agentic': 'Agentic: 7:2:1 cached', 'list': 'List: 3:1 input/output'}
@@ -122,6 +131,8 @@ class _State:
     indices: list[str]
     efforts: list[str]
     vendors: list[str]
+    unknown_mix: str = ''
+    switches_problem: str | None = None
 
     @property
     def effort_allowed(self) -> bool:
@@ -629,8 +640,8 @@ def _toggle(model_id: str, *, enabled: bool, note: str = '') -> str:
 
 def _contributor_row(m: ScoredModel, reason: str, result: ParetoResult, *, mix: PriceMix, hidden: set[str]) -> str:
     """A contributor listing: shown with its numbers for reference, tagged as excluded with the reason on hover."""
-    score = score_of(m, index=cast('Index', result.index), effort=result.effort)
-    xv = x_of(m, cast('XAxis', result.x), mix=mix)
+    score = score_of(m, index=result.index, effort=result.effort)
+    xv = x_of(m, result.x, mix=mix)
     cells = [
         (
             f'<td><span class="models-name">{esc(_name(m))}{tag("excluded", tone="amber", small=True, title=reason)}</span>'
@@ -727,9 +738,9 @@ async def _load(auth: DashboardAuth | None, reason: str | None, *, include_disab
     """The catalogue models, or the alert HTML the page shows instead.
 
     Each failure kind gets its own next step: missing credentials point at
-    Settings, a catalogue or network failure asks for a retry, and anything
-    else is logged with its traceback and named on the page instead of
-    surfacing as a 500.
+    Settings, a catalogue or network failure asks for a retry, and an
+    unexpected load failure (`_UNEXPECTED_LOAD_ERRORS`) is logged with its
+    traceback and named on the page. A programming error still raises.
     """
     if auth is None:
         return _alert(reason or 'No Orq account is connected.', hint=_CONNECT_HINT)
@@ -894,6 +905,8 @@ def _summary(result: ParetoResult, state: _State) -> str:
         f'{estimated} estimated {"score" if estimated == 1 else "scores"} (rings)' if estimated else '',
         f'{fallbacks} priced with a cache rate their host does not list' if fallbacks else '',
         f'Unknown x axis "{esc(state.unknown_x)}", showing price' if state.unknown_x else '',
+        f'Price mix "{esc(state.unknown_mix)}" not understood, showing agentic' if state.unknown_mix else '',
+        f'Model switches hidden: {esc(state.switches_problem)}' if state.switches_problem else '',
     ]
     reset = f'<a class="models-reset" href="{ROUTE}?reset=1" hx-boost="false">Reset filters</a>'
     return '<div class="models-summary">' + ''.join(f'<span>{c}</span>' for c in chips if c) + reset + '</div>'
@@ -924,7 +937,7 @@ async def models_page(req: Request) -> Response:
 async def _render(req: Request) -> HTMLResponse:
     q = _query(req)
     x = _choice(q.get('x'), X_AXES, 'price')
-    mix = _mix(q.get('mix'))
+    mix, unknown_mix = _mix(q.get('mix'))
     disabled = bool(q.get('disabled'))
     auth, reason = _auth(req)
     models, admin = await asyncio.gather(_load(auth, reason, include_disabled=disabled), _is_admin(auth))
@@ -949,6 +962,8 @@ async def _render(req: Request) -> HTMLResponse:
         indices=indices,
         efforts=efforts,
         vendors=vendors,
+        unknown_mix=unknown_mix,
+        switches_problem=admin.problem,
     )
     pool = [m for m in models if not state.labs or matches_vendor(m, state.labs)]
     result = pareto(
@@ -966,7 +981,7 @@ async def _render(req: Request) -> HTMLResponse:
         f'{_filters_html(q, state)}{_summary(result, state)}'
         f'<div class="models-chart">{_chart(result, by_id, state.min_score if q.get("guides") else None)}</div>'
         f'{_price_caption(mix) if x == "price" else ""}'
-        f'{_table(result, q, by_id, mix, {m.router_id: m for m in pool}, state.labs, admin=admin)}'
+        f'{_table(result, q, by_id, mix, {m.router_id: m for m in pool}, state.labs, admin=admin.allowed)}'
     )
 
 
@@ -977,9 +992,9 @@ def _auth(req: Request) -> tuple[DashboardAuth | None, str | None]:
     return auth_or_reason(lambda: selected_dashboard_auth(req.app))
 
 
-async def _is_admin(auth: DashboardAuth | None) -> bool:
-    """Whether `auth` may switch models on and off; False without one."""
-    return auth is not None and await may_manage_models(auth)
+async def _is_admin(auth: DashboardAuth | None) -> AdminAnswer:
+    """Whether to draw the switches for `auth`; no without one."""
+    return await may_manage_models(auth) if auth is not None else AdminAnswer(allowed=False)
 
 
 # The id goes on the orq command line, so it must not start like an option.
@@ -1005,8 +1020,16 @@ async def toggle_model(req: Request) -> HTMLResponse:
         return answer(rejected)
     if not _MODEL_ID.fullmatch(model_id) or action not in ('enable', 'disable'):
         return answer('Unknown model or action.')
-    auth = _auth(req)[0]
-    if auth is None or not await may_manage_models(auth):
+    auth, reason = _auth(req)
+    if auth is None:
+        return answer(reason or 'Connect an Orq account to switch models.')
+    # Checked again, uncached: the page's cached answer only decides whether to draw the switch.
+    try:
+        allowed = await workspace_models.can_manage_models(auth)
+    except AdminCheckError as exc:
+        logger.warning('The workspace admin check failed for a model switch: {}', exc)
+        return answer(f'Could not confirm admin rights: {exc}')
+    if not allowed:
         return answer('Only workspace admins can switch models on or off.')
     try:
         await set_model_enabled(auth, model_id, enabled=enable)
@@ -1014,11 +1037,7 @@ async def toggle_model(req: Request) -> HTMLResponse:
         logger.warning('{} {} failed: {}', 'Enabling' if enable else 'Disabling', model_id, exc)
         return answer(f'Orq refused: {exc}')
     # The cached catalogue still has the old state; drop it so the next page shows the switch.
-    try:
-        async with model_choices.catalogue_client(auth) as client:
-            forget_catalogue(client)
-    except _UNEXPECTED_LOAD_ERRORS as exc:  # the switch is done; a stale copy only delays the page by the cache's TTL
-        logger.warning('Could not clear the model catalogue cache after switching {}: {}', model_id, exc)
+    forget_catalogue()
     return answer(enabled=enable)
 
 
