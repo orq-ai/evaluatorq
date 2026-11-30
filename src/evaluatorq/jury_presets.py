@@ -542,8 +542,34 @@ REVIEWED_SUCCESSORS: dict[str, str] = {
     'glm-4.5-x': _OLDER_GENERATION,
     'claude-fable-5-2': '$8/$40 per 1M on every host, no AA index on the public card and no card in /v2/models (2026-11-10). Five times the Opus 5.5 rate it would compete with; review for strong-jury once scored.',
     'claude-mythos-5-2': 'Same as claude-fable-5-2: $8/$40 per 1M, unscored (2026-11-10). Review for strong-jury once scored.',
-    'kimi-k2.8-preview': _UNSCORED,
     'kimi-k3.1-pro-highspeed': 'A faster K3.1 Pro at $4/$20 per 1M, unscored (2026-11-10). If K3.1 Pro is seated, this is its premium variant, not a separate decision.',
+    'qwen4-max': (
+        'Alibaba Model Studio lists Qwen4 Max at $1.50/$4.50 per 1M tokens, so it is not an upgrade to the '
+        'price-selected Portable reserve. Keep the reserve role cost-focused; revisit if that selection rule changes. '
+        '(verified 2026-11-30: https://www.alibabacloud.com/help/en/model-studio/model-pricing)'
+    ),
+    'gemini-4-neon': (
+        'Google documents Gemini 4 Neon as a general-purpose Gemini 4 model, but its official $3/$15 per 1M '
+        'pricing makes this a substantial quality-cost trade rather than an automatic replacement for Gemini 3.8 '
+        'Flash. Keep existing seats pending a deliberate panel-wide comparison. '
+        '(verified 2026-11-30: https://ai.google.dev/gemini-api/docs/pricing)'
+    ),
+    'gemini-3.8-flash-tts': (
+        'Google classifies Gemini 3.8 Flash TTS as a text-to-speech model for voice fidelity and voice design, '
+        'not a general text judge. (verified 2026-11-30: https://ai.google.dev/gemini-api/docs/models)'
+    ),
+    'gemini-3.8-flash-lite-tts': (
+        'Google classifies Gemini 3.8 Flash-Lite TTS as a text-to-speech model for voice applications, not a '
+        'general text judge. (verified 2026-11-30: https://ai.google.dev/gemini-api/docs/models)'
+    ),
+    'gemini-decision-1': (
+        'Google documents Gemini Decision 1 as a specialized yes/no, choice, and score endpoint using the '
+        'Decisions API, not a general text judge. (verified 2026-11-30: https://ai.google.dev/gemini-api/docs/models)'
+    ),
+    'gpt-live-1.1': (
+        'OpenAI categorizes GPT-Live-1.1 under voice and speech models and describes it as a full-duplex voice '
+        'model, not a general text judge. (verified 2026-11-30: https://platform.openai.com/docs/models)'
+    ),
     'gemini-nano-banana-2.1': _NOT_A_JUDGE,
     'gemma-4-12b': 'munito EU host only, public AA index 9.4, under the 15.0 floor of the time and the 10.0 one since 2026-11-23. 2026-11-10.',
     'qwen3.8-max-0902': "Public AA index 45.4 at $1.65/$4.95 per 1M, europe/us/apac. Alibaba holds only Portable's cost-chosen reserve ($0.30/$1.80), so a stronger, pricier Qwen is not a reserve upgrade; it would be a fourth-family judge, which no panel has a seat for. 2026-11-10.",
