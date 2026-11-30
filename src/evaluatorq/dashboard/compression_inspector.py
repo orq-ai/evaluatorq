@@ -17,6 +17,7 @@ from starlette.responses import Response
 from starlette.routing import Route
 
 from evaluatorq.common.model_input import (
+    CHARS_PER_ESTIMATED_TOKEN,
     DECISION_STATE_ALL_QUESTIONS_CHARS,
     DECISION_STATE_CHARS,
     DECISION_STATE_QUESTION_CHARS,
@@ -35,6 +36,7 @@ from evaluatorq.dashboard.compression_inspector_data import (
 from evaluatorq.dashboard.compression_inspector_knobs import FORM_ID, PREVIEW_ROUTE, knobs_form_html
 from evaluatorq.dashboard.security import csrf_field, request_rejected
 from evaluatorq.dashboard.shell import page
+from evaluatorq.dashboard.token_count import ENCODING_NAME
 from evaluatorq.local_sessions import (
     SessionQuery,
     SessionRef,
@@ -152,8 +154,8 @@ def _messages_text(first: int, last: int) -> str:
 _THIN_SHARE = 0.006
 
 
-def _thin(chars: int, widest: int) -> str:
-    return ' is-thin' if chars < _THIN_SHARE * widest else ''
+def _thin(tokens: int, widest: int) -> str:
+    return ' is-thin' if tokens < _THIN_SHARE * widest else ''
 
 
 def _type_segments_html(layer: CompressionLayer, baseline: CompressionLayer, *, widest: int) -> str:
@@ -162,7 +164,7 @@ def _type_segments_html(layer: CompressionLayer, baseline: CompressionLayer, *, 
     full = dict(baseline.segments)
     for kind, size in layer.segments:
         items = [
-            ('Characters', f'{size:,}'),
+            ('Tokens', f'{size:,}'),
             ('Share of this layer', f'{100 * size / layer.total:.1f}%'),
         ]
         if kind != 'other':
@@ -173,7 +175,7 @@ def _type_segments_html(layer: CompressionLayer, baseline: CompressionLayer, *, 
         parts.append(
             f'<span class="compression-segment is-{kind}{_thin(size, widest)}" '
             f'style="width:{100 * size / layer.total:.3f}%" tabindex="0" '
-            f'aria-label="{html.escape(f"{label}: {size:,} characters", quote=True)}">'
+            f'aria-label="{html.escape(f"{label}: {size:,} tokens", quote=True)}">'
             f'{_tip_html(items, title=label, align_right=offset > layer.total / 2)}</span>'
         )
         offset += size
@@ -187,22 +189,22 @@ def _message_segments_html(layer: CompressionLayer, *, widest: int) -> str:
         label = LAYER_KIND_LABELS[run.kind] if len(run.kinds) == 1 else f'Mostly {LAYER_KIND_LABELS[run.kind].lower()}'
         items = [
             ('Messages', _messages_text(run.first, run.last)),
-            ('Characters', f'{run.chars:,}'),
-            ('Share of this layer', f'{100 * run.chars / layer.total:.1f}%'),
+            ('Tokens', f'{run.tokens:,}'),
+            ('Share of this layer', f'{100 * run.tokens / layer.total:.1f}%'),
         ]
         if len(run.kinds) > 1:
             items.append(('Holds', ', '.join(f'{LAYER_KIND_LABELS[kind]} {size:,}' for kind, size in run.kinds)))
         if run.preview:
             items.append(('Source text', run.preview))
         parts.append(
-            f'<span class="compression-segment is-{run.kind}{_thin(run.chars, widest)}" '
-            f'style="width:{100 * run.chars / layer.total:.3f}%">'
+            f'<span class="compression-segment is-{run.kind}{_thin(run.tokens, widest)}" '
+            f'style="width:{100 * run.tokens / layer.total:.3f}%">'
             f'{_tip_html(items, title=label, align_right=offset > layer.total / 2)}</span>'
         )
-        offset += run.chars
+        offset += run.tokens
     other = dict(layer.segments).get('other', 0)
     if other:
-        items = [('Characters', f'{other:,}'), ('Share of this layer', f'{100 * other / layer.total:.1f}%')]
+        items = [('Tokens', f'{other:,}'), ('Share of this layer', f'{100 * other / layer.total:.1f}%')]
         parts.append(
             f'<span class="compression-segment is-other" style="width:{100 * other / layer.total:.3f}%">'
             f'{_tip_html(items, title=LAYER_KIND_LABELS["other"], align_right=True)}</span>'
@@ -221,7 +223,9 @@ def _bar_switch_html(*, by_message: bool) -> str:
     return f'<fieldset class="compression-switch"><legend class="sr-only">Split the bars by</legend>{radios}</fieldset>'
 
 
-def _layer_bars_html(layers: tuple[CompressionLayer, ...], *, by_message: bool = False) -> str:
+def _layer_bars_html(
+    layers: tuple[CompressionLayer, ...], *, by_message: bool = False, tokens_estimated: bool = False
+) -> str:
     """One bar per layer on a shared scale, split by message type or by message in order; hovering shows details."""
     widest = max((layer.total for layer in layers), default=0)
     if widest <= 0:
@@ -237,7 +241,7 @@ def _layer_bars_html(layers: tuple[CompressionLayer, ...], *, by_message: bool =
     for layer in layers:
         parts = ', '.join(f'{LAYER_KIND_LABELS[kind]} {size:,}' for kind, size in layer.segments)
         estimate = ' (type shares estimated)' if layer.estimated else ''
-        aria = html.escape(f'{layer.label}: {layer.total:,} characters. {parts}.{estimate}', quote=True)
+        aria = html.escape(f'{layer.label}: {layer.total:,} tokens. {parts}.{estimate}', quote=True)
         share = (
             ''
             if layer is baseline or not baseline.total
@@ -263,21 +267,32 @@ def _layer_bars_html(layers: tuple[CompressionLayer, ...], *, by_message: bool =
         '</div>'
         f'<ul class="compression-legend">{legend}</ul>'
         f'{"".join(rows)}'
-        '<p class="compression-count-note">Characters on one shared scale. Hover or focus a segment for details.</p>'
+        f'<p class="compression-count-note">{_TOKENS_NOTE_ESTIMATED if tokens_estimated else _TOKENS_NOTE}</p>'
         '</section>'
     )
 
 
+_TOKENS_NOTE = (
+    f'Tokens ({ENCODING_NAME}, the GPT-4o and GPT-5 tokenizer) on one shared scale. Hover or focus a segment for '
+    'details.'
+)
+_TOKENS_NOTE_ESTIMATED = (
+    f'Tokens estimated at {CHARS_PER_ESTIMATED_TOKEN} characters each, because the {ENCODING_NAME} tokenizer could '
+    'not be loaded. Hover or focus a segment for details.'
+)
 _SIZES_HELP = (
     '<details class="compression-help"><summary>How sizes are measured</summary>'
-    '<p>Every bar and count is characters, not tokens. The bars share one scale, and the percentage at the end of a '
-    'bar compares it with the full trace JSON. Each message keeps conversation order, and neighbouring messages of '
-    'one type share a segment. Structure and metadata is everything that is not message text: JSON keys and '
-    'escaping, trace metadata, entry headers and cut markers. When the readable budget drops whole entries, its '
+    f'<p>Every bar and count is tokens, counted with the {ENCODING_NAME} tokenizer of GPT-4o and GPT-5; other '
+    'models split text differently, so their counts differ by some percent. Its vocabulary is downloaded once on '
+    'first use. The bars share one scale, and the percentage at the end of a bar compares it with the full trace '
+    'JSON. Each message keeps conversation order, and neighbouring messages of one type share a segment.</p>'
+    '<p>Each piece of message text is counted on its own. Structure and metadata is the rest of the layer: JSON keys '
+    'and escaping, trace metadata, entry headers and cut markers. When the readable budget drops whole entries, its '
     'shares are estimated from the uncut view.</p>'
-    '<p>Reduction compares character counts with the full uncapped trace document as compact JSON, including '
-    'metadata and null fields; a negative reduction means a larger output. The decision state is counted in compact '
-    'serialization, so the indentation in its pane is not counted.</p>'
+    '<p>Reduction compares token counts with the full uncapped trace document as compact JSON, including metadata '
+    'and null fields; a negative reduction means a larger output. The decision state is counted in compact '
+    'serialization, so the indentation in its pane is not counted. The limits above the preview are characters, '
+    'because the compressor cuts by characters.</p>'
     '</details>'
 )
 
@@ -312,16 +327,16 @@ def _output_html(
     label = html.escape(ORIGINAL_VIEW_LABELS[preview.original_view], quote=True)
     return (
         f'{opening}'
-        f'{_layer_bars_html(preview.layers, by_message=by_message)}'
+        f'{_layer_bars_html(preview.layers, by_message=by_message, tokens_estimated=preview.tokens_estimated)}'
         '<dl class="compression-metrics">'
-        f'<div><dt>Original characters</dt><dd>{preview.original_chars:,}</dd></div>'
-        f'<div><dt>Full trace JSON characters</dt><dd>{preview.full_json_chars:,}</dd></div>'
-        f'<div><dt>Readable source characters</dt><dd>{preview.transcript_chars:,}</dd></div>'
-        f'<div><dt>Readable view characters</dt><dd>{preview.readable_chars:,}</dd></div>'
-        f'<div><dt>Plaintext reduction vs JSON</dt><dd>{preview.readable_reduction_percent:.1f}%</dd></div>'
+        f'<div><dt>Original tokens</dt><dd>{preview.original_tokens:,}</dd></div>'
+        f'<div><dt>Full trace JSON tokens</dt><dd>{preview.full_json_tokens:,}</dd></div>'
+        f'<div><dt>Readable source tokens</dt><dd>{preview.transcript_tokens:,}</dd></div>'
+        f'<div><dt>Readable view tokens</dt><dd>{preview.readable_tokens:,}</dd></div>'
+        f'<div><dt>Plaintext reduction vs JSON</dt><dd>{preview.readable_token_reduction_percent:.1f}%</dd></div>'
         f'<div><dt>Source messages</dt><dd>{preview.message_count:,}</dd></div>'
-        f'<div><dt>Serialized decision state characters</dt><dd>{preview.compressed_chars:,}</dd></div>'
-        f'<div><dt>Decision state reduction vs JSON</dt><dd>{preview.decision_reduction_percent:.1f}%</dd></div>'
+        f'<div><dt>Serialized decision state tokens</dt><dd>{preview.compressed_tokens:,}</dd></div>'
+        f'<div><dt>Decision state reduction vs JSON</dt><dd>{preview.decision_token_reduction_percent:.1f}%</dd></div>'
         f'<div><dt>Messages omitted from the decision state</dt><dd>{preview.omitted_messages:,}</dd></div>'
         f'<div><dt>Global character cap</dt><dd>{preview.global_cap:,}</dd></div>'
         '</dl>'

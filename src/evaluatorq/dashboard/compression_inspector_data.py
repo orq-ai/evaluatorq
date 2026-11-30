@@ -24,6 +24,7 @@ from evaluatorq.common.orq_client import close_orq_client
 from evaluatorq.common.redact import scrub_known_secrets
 from evaluatorq.common.trace_document import TraceDocument, ensure_trace_document, to_chat_messages
 from evaluatorq.dashboard.auth import build_orq_client
+from evaluatorq.dashboard.token_count import TokenCounter, token_counter
 from evaluatorq.dashboard.trace_finder.routes import selected_dashboard_auth
 from evaluatorq.insights.readable_style import ReadableStyle
 from evaluatorq.insights.transcript import (
@@ -255,6 +256,13 @@ class CompressionPreview:
     global_cap: int
     readable_body_present: bool = True
     layers: tuple[CompressionLayer, ...] = ()
+    original_tokens: int = 0
+    full_json_tokens: int = 0
+    transcript_tokens: int = 0
+    readable_tokens: int = 0
+    compressed_tokens: int = 0
+    # True when the tokenizer could not be loaded and every token count is a characters-per-token estimate.
+    tokens_estimated: bool = False
 
     @property
     def readable_reduction_percent(self) -> float:
@@ -265,6 +273,16 @@ class CompressionPreview:
     def decision_reduction_percent(self) -> float:
         """Character reduction against the complete compact trace JSON; negative means expansion."""
         return 100 * (1 - self.compressed_chars / self.full_json_chars)
+
+    @property
+    def readable_token_reduction_percent(self) -> float:
+        """Token reduction against the complete compact trace JSON; negative means expansion."""
+        return 100 * (1 - self.readable_tokens / self.full_json_tokens) if self.full_json_tokens else 0.0
+
+    @property
+    def decision_token_reduction_percent(self) -> float:
+        """Token reduction against the complete compact trace JSON; negative means expansion."""
+        return 100 * (1 - self.compressed_tokens / self.full_json_tokens) if self.full_json_tokens else 0.0
 
 
 # Segment order in the size bars; `other` holds what belongs to no message: structure, metadata, headers, markers.
@@ -292,18 +310,18 @@ PREVIEW_CHARS = 120
 
 @dataclass(frozen=True)
 class LayerEntry:
-    """One measured piece of a layer: the source message it came from, its message type and its characters."""
+    """One measured piece of a layer: the source message it came from, its message type and its tokens."""
 
     index: int
     kind: LayerKind
-    chars: int
+    tokens: int
 
 
 @dataclass(frozen=True)
 class LayerRun:
     """Neighbouring entries of a layer drawn as one segment of the per-message bar.
 
-    `kind` is the type with the most characters in the run and `kinds` the characters of every type in it, so a run
+    `kind` is the type with the most tokens in the run and `kinds` the tokens of every type in it, so a run
     merged past ``MAX_LAYER_RUNS`` still says what it holds. `preview` is the scrubbed start of its first entry's
     source text.
     """
@@ -311,14 +329,14 @@ class LayerRun:
     kind: LayerKind
     first: int
     last: int
-    chars: int
+    tokens: int
     kinds: tuple[tuple[LayerKind, int], ...]
     preview: str = ''
 
 
 @dataclass(frozen=True)
 class CompressionLayer:
-    """One representation of the trace: its size, its characters by message type, and its messages in order."""
+    """One representation of the trace: its tokens, its tokens by message type, and its messages in order."""
 
     label: str
     total: int
@@ -327,26 +345,34 @@ class CompressionLayer:
     estimated: bool = False
 
     def messages_of(self, kind: LayerKind) -> int:
-        """How many source messages contribute characters of `kind` to this layer."""
+        """How many source messages contribute tokens of `kind` to this layer."""
         return len({
             index for run in self.runs for index in range(run.first, run.last + 1) if dict(run.kinds).get(kind)
         })
 
 
 def _layer(
-    label: str, total: int, entries: Iterable[LayerEntry], previews: Mapping[tuple[int, LayerKind], str]
+    label: str,
+    total: int,
+    entries: Iterable[LayerEntry],
+    previews: Mapping[tuple[int, LayerKind], str],
+    *,
+    estimated: bool = False,
 ) -> CompressionLayer:
-    """Measure a layer from its entries and give what they do not cover to `other`, so the segments sum to `total`."""
-    measured = [entry for entry in entries if entry.chars > 0]
-    covered = sum(entry.chars for entry in measured)
-    estimated = covered > total
-    if estimated:
-        # The view was cut after rendering: share the kept characters out in the measured proportions.
-        measured = [replace(entry, chars=entry.chars * total // covered) for entry in measured]
-        measured = [entry for entry in measured if entry.chars > 0]
+    """Measure a layer from its entries and give what they do not cover to `other`, so the segments sum to `total`.
+
+    `estimated` marks a layer whose entries were measured before a cut. Entries are tokenised one by one, so when they
+    add up to more than `total` (a cut, or token boundaries that merge in the whole text) they are scaled down in
+    their measured proportions.
+    """
+    measured = [entry for entry in entries if entry.tokens > 0]
+    covered = sum(entry.tokens for entry in measured)
+    if covered > total:
+        measured = [replace(entry, tokens=entry.tokens * total // covered) for entry in measured]
+        measured = [entry for entry in measured if entry.tokens > 0]
     sizes: dict[LayerKind, int] = dict.fromkeys(LAYER_KINDS, 0)
     for entry in measured:
-        sizes[entry.kind] += entry.chars
+        sizes[entry.kind] += entry.tokens
     sizes['other'] = total - sum(sizes.values())
     return CompressionLayer(
         label=label,
@@ -375,14 +401,14 @@ def _runs(entries: list[LayerEntry], previews: Mapping[tuple[int, LayerKind], st
     for group in groups:
         kinds: dict[LayerKind, int] = {}
         for entry in group:
-            kinds[entry.kind] = kinds.get(entry.kind, 0) + entry.chars
+            kinds[entry.kind] = kinds.get(entry.kind, 0) + entry.tokens
         first = group[0]
         runs.append(
             LayerRun(
                 kind=max(kinds, key=lambda kind: kinds[kind]),
                 first=min(entry.index for entry in group),
                 last=max(entry.index for entry in group),
-                chars=sum(kinds.values()),
+                tokens=sum(kinds.values()),
                 kinds=tuple((kind, kinds[kind]) for kind in LAYER_KINDS if kind in kinds),
                 preview=previews.get((first.index, first.kind), ''),
             )
@@ -406,14 +432,16 @@ def _arguments_text(call: dict[str, Any]) -> str:
     return raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False, default=str)
 
 
-def message_entries(messages: list[dict[str, Any]]) -> tuple[list[LayerEntry], dict[tuple[int, LayerKind], str]]:
+def message_entries(
+    messages: list[dict[str, Any]], *, counter: TokenCounter
+) -> tuple[list[LayerEntry], dict[tuple[int, LayerKind], str]]:
     """Measure text, reasoning, tool-call arguments and tool results in chat messages, with a preview of each."""
     entries: list[LayerEntry] = []
     previews: dict[tuple[int, LayerKind], str] = {}
 
     def add(index: int, kind: LayerKind, text: str) -> None:
         if text:
-            entries.append(LayerEntry(index=index, kind=kind, chars=len(text)))
+            entries.append(LayerEntry(index=index, kind=kind, tokens=counter.count(text)))
             previews.setdefault((index, kind), _preview_text(text))
 
     for index, message in enumerate(messages):
@@ -425,25 +453,27 @@ def message_entries(messages: list[dict[str, Any]]) -> tuple[list[LayerEntry], d
     return entries, previews
 
 
-def decision_entries(state: Mapping[str, Any]) -> list[LayerEntry]:
+def decision_entries(state: Mapping[str, Any], *, counter: TokenCounter) -> list[LayerEntry]:
     """Measure message text, tool inputs and tool results in a decision state, in its order."""
+
+    def tokens(value: object) -> int:
+        return counter.count(str(value or ''))
+
     entries: list[LayerEntry] = []
     for entry in state.get('messages') or []:
         index, kind = int(entry.get('index', 0)), entry.get('type')
         if kind == 'message':
             entries.append(
-                LayerEntry(index=index, kind=_role_kind(entry.get('role')), chars=len(str(entry.get('text') or '')))
+                LayerEntry(index=index, kind=_role_kind(entry.get('role')), tokens=tokens(entry.get('text')))
             )
         elif kind == 'tool_call':
-            entries.append(LayerEntry(index=index, kind='tool_input', chars=len(str(entry.get('input') or ''))))
+            entries.append(LayerEntry(index=index, kind='tool_input', tokens=tokens(entry.get('input'))))
             entries.extend(
-                LayerEntry(
-                    index=int(result.get('index', index)), kind='tool_result', chars=len(str(result.get('text') or ''))
-                )
+                LayerEntry(index=int(result.get('index', index)), kind='tool_result', tokens=tokens(result.get('text')))
                 for result in entry.get('results') or []
             )
         elif kind == 'orphan_result':
-            entries.append(LayerEntry(index=index, kind='tool_result', chars=len(str(entry.get('text') or ''))))
+            entries.append(LayerEntry(index=index, kind='tool_result', tokens=tokens(entry.get('text'))))
     return entries
 
 
@@ -493,17 +523,25 @@ def preview_document(
     body = render_readable(coverage=False)
     readable = render_readable(coverage=True) if knobs.coverage else body
     original, note = _original(document, knobs.original_view, readable, source_path)
-    full_json_chars = len(document.model_dump_json())
+    full_json = document.model_dump_json()
+    full_json_chars = len(full_json)
     compressed_chars = serialized_chars(compressed)
-    source_entries, previews = message_entries(messages)
+    counter = token_counter()
+    full_json_tokens = counter.count(full_json)
+    readable_tokens = counter.count(readable)
+    # The same compact rendering `serialized_chars` measures.
+    compressed_tokens = counter.count(json.dumps(compressed, ensure_ascii=False, separators=(',', ':'), sort_keys=True))
+    source_entries, previews = message_entries(messages, counter=counter)
+    rendered = full_conversation_view_entries(document, **view_options)
     view_entries = [
-        LayerEntry(index=entry.index, kind=entry.kind, chars=entry.chars)
-        for entry in full_conversation_view_entries(document, **view_options)
+        LayerEntry(index=entry.index, kind=entry.kind, tokens=counter.count(entry.text)) for entry in rendered
     ]
+    # The entries are measured before the budget cut; more rendered characters than the view keeps means a cut.
+    view_cut = sum(entry.chars for entry in rendered) > len(readable)
     layers = (
-        _layer('Full trace JSON', full_json_chars, source_entries, previews),
-        _layer('Readable view', len(readable), view_entries, previews),
-        _layer('Decision state', compressed_chars, decision_entries(compressed), previews),
+        _layer('Full trace JSON', full_json_tokens, source_entries, previews),
+        _layer('Readable view', readable_tokens, view_entries, previews, estimated=view_cut),
+        _layer('Decision state', compressed_tokens, decision_entries(compressed, counter=counter), previews),
     )
     return CompressionPreview(
         readable=readable,
@@ -521,6 +559,12 @@ def preview_document(
         global_cap=knobs.global_char_cap,
         readable_body_present=bool(body),
         layers=layers,
+        original_tokens=counter.count(original),
+        full_json_tokens=full_json_tokens,
+        transcript_tokens=counter.count(full),
+        readable_tokens=readable_tokens,
+        compressed_tokens=compressed_tokens,
+        tokens_estimated=counter.estimated,
     )
 
 

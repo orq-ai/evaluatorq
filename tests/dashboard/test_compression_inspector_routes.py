@@ -16,7 +16,7 @@ from starlette.testclient import TestClient
 
 from evaluatorq.common.model_input import DECISION_STATE_ALL_QUESTIONS_CHARS, DECISION_STATE_CHARS, DECISION_STATE_QUESTION_CHARS
 from evaluatorq.common.trace_document import TraceDocument
-from evaluatorq.dashboard import compression_inspector
+from evaluatorq.dashboard import compression_inspector, token_count
 from evaluatorq.dashboard.compression_inspector import TRACE_ID_MAX_LENGTH, SESSION_REF_MAX_LENGTH
 from evaluatorq.dashboard.app import build_app
 from evaluatorq.dashboard.compression_inspector_data import CompressionKnobs
@@ -250,7 +250,7 @@ def test_local_search_and_load_use_real_claude_and_codex_readers_and_escape_cont
     assert '<script>alert(' not in loaded.text
     assert '<img src=x onerror=' not in loaded.text
     assert 'decision state' in loaded.text
-    assert 'serialized decision state characters' in loaded.text.lower()
+    assert 'serialized decision state tokens' in loaded.text.lower()
     assert 'global character cap' in loaded.text.lower()
     assert 'question-aware' in loaded.text.lower()
 
@@ -327,17 +327,18 @@ def test_rendered_preview_uses_exact_backend_counts_and_structured_state(client:
     state = html.escape(json.dumps(preview.compressed, ensure_ascii=False, indent=2), quote=True)
 
     assert response.headers['cache-control'] == 'no-store'
-    assert f'{preview.transcript_chars:,}' in response.text
-    assert f'{preview.original_chars:,}' in response.text
-    assert f'{preview.readable_chars:,}' in response.text
-    assert f'{preview.compressed_chars:,}' in response.text
+    assert f'{preview.transcript_tokens:,}' in response.text
+    assert f'{preview.original_tokens:,}' in response.text
+    assert f'{preview.readable_tokens:,}' in response.text
+    assert f'{preview.compressed_tokens:,}' in response.text
+    assert 'o200k_base' in response.text
     assert str(preview.omitted_messages) in response.text
     assert state in response.text
     assert 'Size by layer' in response.text
     assert 'class="compression-tip' in response.text
     assert 'is-by-message' in response.text
     for layer in preview.layers:
-        assert f'aria-label="{html.escape(layer.label, quote=True)}: {layer.total:,} characters.' in response.text
+        assert f'aria-label="{html.escape(layer.label, quote=True)}: {layer.total:,} tokens.' in response.text
 
 
 @pytest.mark.parametrize(
@@ -447,3 +448,15 @@ def test_no_session_roots_message_names_searched_folders(client: TestClient, mon
     assert 'claude desktop' in text_lower
     assert 'codex' in text_lower
     assert 'session folders' in text_lower
+
+
+def test_the_page_says_when_token_counts_are_an_estimate(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(token_count, '_encoding', lambda: None)
+    path = _claude_session('estimate-check', prompt='a prompt', answer='an answer')
+
+    response = client.post(
+        '/compression-inspector/sessions/load',
+        data={'csrf': _csrf(client), 'session': f'claude-code:{path}'},
+    )
+
+    assert 'Tokens estimated at 4 characters each' in response.text

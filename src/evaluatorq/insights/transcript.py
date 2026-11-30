@@ -426,11 +426,15 @@ def full_conversation_view(
 
 @dataclass(frozen=True)
 class ViewEntry:
-    """One rendered entry of a conversation view: its source message, message kind and rendered length."""
+    """One rendered entry of a conversation view: its source message, message kind and rendered text."""
 
     index: int
     kind: MessageKind
-    chars: int
+    text: str
+
+    @property
+    def chars(self) -> int:
+        return len(self.text)
 
 
 def full_conversation_view_entries(
@@ -938,7 +942,7 @@ class _ConversationRenderer:
     def entries(self) -> tuple[ViewEntry, ...]:
         """Each rendered entry in order, after `render`; joins and the working-directory note are left out."""
         return tuple(
-            ViewEntry(index=index, kind=kind, chars=len(line))
+            ViewEntry(index=index, kind=kind, text=line)
             for (line, index), kind in zip(self.lines, self.line_kinds, strict=True)
             if kind is not None
         )
