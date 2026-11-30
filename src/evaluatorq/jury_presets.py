@@ -304,7 +304,7 @@ STRONG_JURY = JuryPreset(
 CHEAP_AGGREGATE = JuryPreset(
     name='cheap-aggregate',
     # Derived, not hand-picked: the best default-effort index of each model
-    # family whose 3:1 blend is under MAX_BLEND, from the live catalogue plus
+    # family whose agentic price is under MAX_BLEND, from the live catalogue plus
     # the reviewed MANUAL_MODEL_CARDS and AA_FILLS registers, minus anything
     # superseded by a newer version of itself (model_frontier.rank_cheapest_top).
     # test_cheap_aggregate_matches_the_live_derivation fails with a readable
@@ -316,8 +316,8 @@ CHEAP_AGGREGATE = JuryPreset(
     judges=(
         # Default effort max; the live card has no ladder, so 41.8 is the AA
         # API value for the same slug (AA_FILLS). PRICE HOLD: the card says
-        # $0.075/$0.25 per 1M ($0.119 blend), while judge-endpoint usage was
-        # billed at $0.15/$0.50 ($0.2375 blend), twice the card. The live card
+        # $0.075/$0.25 per 1M ($0.119 3:1 list blend), while judge-endpoint usage was
+        # billed at $0.15/$0.50 ($0.2375 3:1 list blend), twice the card. The live card
         # leads here and the estimate uses it; at the billed rate this seat
         # costs $0.475 per 1k instead of $0.2375 and the panel estimate is
         # $3.83 instead of $3.59. Replace the registry rate the day Zai billing
@@ -344,7 +344,7 @@ OPEN_WEIGHT_PORTABLE = JuryPreset(
         # cheapest reviewed route at the same 46.5 index. (verified 2026-11-23:
         # https://www.kimi.ai/blog/kimi-k3-1-pro)
         'wafer/Kimi-K3.1-Pro',
-        # Reseated 2026-11-10 from glm-5.2 (33.7, $2.15 blend), which
+        # Reseated 2026-11-10 from glm-5.2 (33.7, $2.15 3:1 list blend), which
         # SUPERSEDED already retired: 41.8 at max on the card rate. Same
         # billing hold as cheap-aggregate's seat.
         'zai/glm-5.3-flash',
@@ -410,8 +410,7 @@ PRESETS: MappingProxyType[str, JuryPreset] = MappingProxyType({
 })
 
 # Flat estimate behind every published cost, the same for every seat whatever
-# its reasoning effort: 3:1 input to output, the ratio the garden's blended
-# price is ranked on. Measured usage runs above this when a judge reasons
+# its reasoning effort: 3:1 input to output, uncached. Measured usage runs above this when a judge reasons
 # without being asked (RES-996), so treat it as a floor.
 ESTIMATED_PROMPT_TOKENS = 1500
 ESTIMATED_COMPLETION_TOKENS = 500

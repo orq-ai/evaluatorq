@@ -16,7 +16,9 @@ from tests.common.garden_fakes import card
 
 from evaluatorq.common.model_frontier import (
     AA_FILLS,
+    CONTRIBUTOR_REASON,
     MAX_BLEND,
+    PRICE_MIXES,
     MIN_SEAT_INDEX,
     NEVER_SEAT,
     SUPERSEDED,
@@ -171,15 +173,16 @@ class TestDefaultEffortRanking:
 
 
 class TestPrice:
-    def test_price_is_the_three_to_one_blend_of_the_rates(self):
+    def test_price_is_the_agentic_blend_of_the_rates(self):
         m = ScoredModel(router_id='x/a', intelligence_index=40.0, input_price=1.0, output_price=5.0)
 
-        assert m.price == pytest.approx(2.0)
+        # No cache rate on the card, so reads price at the input rate: (7 * 1 + 2 * 1 + 1 * 5) / 10.
+        assert m.price == pytest.approx(1.4)
 
     def test_pareto_score_is_default_index_per_blended_dollar(self):
         m = ScoredModel(router_id='x/a', intelligence_index=40.0, input_price=1.0, output_price=5.0)
 
-        assert m.pareto_score == pytest.approx(20.0)
+        assert m.pareto_score == pytest.approx(40.0 / 1.4)
 
     def test_pareto_score_is_none_only_for_a_free_card(self):
         free = ScoredModel(router_id='x/a', intelligence_index=40.0, input_price=0.0, output_price=5.0)
@@ -317,11 +320,26 @@ def test_default_ceiling_is_the_published_max_blend():
     assert [m.router_id for m in rank_cheapest_top(garden, lambda rid: rid.split('/')[0])] == ['a/in']
 
 
+def test_the_ceiling_is_on_the_agentic_price_not_the_list_price():
+    """A cheap cache read seats a card whose 3:1 list price is over the ceiling, and the lack of one refuses the reverse."""
+    cached = ScoredModel(router_id='a/cached', intelligence_index=30.0, input_price=1.0, output_price=1.0, cache_read_price=0.1)
+    uncached = ScoredModel(router_id='b/uncached', intelligence_index=40.0, input_price=0.8, output_price=0.05)
+    assert PRICE_MIXES['list'].price(cached) > MAX_BLEND > cached.price
+    assert PRICE_MIXES['list'].price(uncached) < MAX_BLEND < uncached.price
+    garden = {m.router_id: m for m in (cached, uncached)}
+    assert [m.router_id for m in rank_cheapest_top(garden, lambda rid: rid.split('/')[0])] == ['a/cached']
+
+
 class TestManualModelCards:
     def test_every_entry_is_comparable(self):
         for router_id, model in with_manual_cards({}).items():
             assert model.router_id in MANUAL_MODEL_CARDS
             assert not model.free, router_id
+
+    def test_an_entry_without_a_cache_rate_says_its_reads_bill_at_input(self):
+        for router_id, model in with_manual_cards({}).items():
+            if 'cache_read_price' not in MANUAL_MODEL_CARDS[router_id]:
+                assert model.cache_read_rate() == (model.input_price, 'input'), router_id
 
     def test_the_live_catalogue_leads_when_it_lists_the_route(self):
         router_id = next(iter(MANUAL_MODEL_CARDS))
@@ -702,3 +720,8 @@ class TestSmallRobustness:
             'a/ok-1': scored('a/ok-1', 40, 0.5),
         }
         assert [m.router_id for m in rank_cheapest_top(garden, family_of, 1.0)] == ['a/ok-1']
+
+
+def test_a_contributor_listing_is_never_seated():
+    contributor = scored('meta/muse-spark-1.3-contributor', 40.0, 0.1)
+    assert unseatable_reason(contributor) == CONTRIBUTOR_REASON

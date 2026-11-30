@@ -39,7 +39,7 @@ import math
 import re
 import time
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeVar, cast
 
 import httpx
 from loguru import logger
@@ -53,7 +53,11 @@ from evaluatorq.common.llm_client import (
 )
 from evaluatorq.contracts import DEFAULT_CLASSIFIER_MODEL
 
+T = TypeVar('T')
+
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from openai import AsyncOpenAI
 
     from evaluatorq.contracts import Usage
@@ -187,6 +191,17 @@ _failed_catalogues: set[tuple[str, str]] = set()
 # The same fetches unparsed, for readers that need card fields `ModelInfo` drops
 # (the benchmark scores the model garden ranks on, `enabled`, `metadata.region`).
 _raw_catalogues: dict[tuple[str, str], tuple[dict[str, object], ...]] = {}
+# OAuth card reads, kept for a minute: the session can switch workspace under the
+# same key, so they are not kept for the process, but a page that re-sorts the
+# same catalogue on every filter change must not refetch it (about 0.6 s).
+_OAUTH_CARDS_TTL_S = 60.0
+_oauth_cards: dict[tuple[str, str], tuple[float, tuple[dict[str, object], ...]]] = {}
+# Bumped by `forget_catalogue`, so a fetch already in flight when the catalogue
+# changed does not store the old copy (it still returns what it read).
+_generation = 0
+# Values built from one card tuple (the parsed model garden), one per builder.
+# ponytail: one slot per builder; a process alternating two credentials re-parses each switch.
+_derived: dict[Callable[..., object], tuple[tuple[dict[str, object], ...], object]] = {}
 # Built lazily: a module-level asyncio.Lock() binds to the loop running at import
 # time, and the CLI and test suite both drive several asyncio.run() loops, where
 # a lock bound to a dead loop raises "attached to a different loop".
@@ -251,6 +266,23 @@ async def _fetch_catalogue_payload(host: str, api_key: str | None, oauth_fetch: 
             ) from exc
 
 
+def forget_catalogue() -> None:
+    """Drop every cached catalogue, so the next read of each refetches it.
+
+    For a caller that just changed a catalogue, such as enabling a model. Every
+    host and credential is dropped, not only the one that changed: working out
+    the changed one would mean building a client, which can fail, and a stale
+    API-key catalogue is kept for the life of the process.
+    """
+    global _generation
+    _catalogues.clear()
+    _raw_catalogues.clear()
+    _oauth_cards.clear()
+    _failed_catalogues.clear()
+    _derived.clear()
+    _generation += 1
+
+
 def reset_catalogue_cache() -> None:
     """Clear the process-lifetime catalogues; exists for test isolation.
 
@@ -260,6 +292,8 @@ def reset_catalogue_cache() -> None:
     global _lock
     _catalogues.clear()
     _raw_catalogues.clear()
+    _oauth_cards.clear()
+    _derived.clear()
     _failed_catalogues.clear()
     _fetch_failures.clear()
     _classify_fallback_warned.clear()
@@ -812,17 +846,28 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
     disables Responses routing for the run, so it is logged at WARNING with that
     consequence spelled out.
     """
+    return (await _read_catalogue(client, strict=strict))[0]
+
+
+async def _read_catalogue(
+    client: AsyncOpenAI | None, *, strict: bool
+) -> tuple[dict[str, ModelInfo], tuple[dict[str, object], ...] | None]:
+    """`_load_catalogue`, plus the raw cards it read (None when it read none).
+
+    The cards come back to the caller even when a `forget_catalogue` during the
+    fetch stopped them being cached, so a read racing a switch still succeeds.
+    """
     host, api_key, oauth_fetch, cache_key = _catalogue_source(client)
     cacheable = not callable(oauth_fetch)
     if cacheable:
         cached = _catalogues.get(cache_key)
         if cached is not None and (not strict or cache_key not in _failed_catalogues):
-            return cached
+            return cached, _raw_catalogues.get(cache_key)
     async with _catalogue_lock():
         if cacheable:
             cached = _catalogues.get(cache_key)
             if cached is not None and (not strict or cache_key not in _failed_catalogues):
-                return cached
+                return cached, _raw_catalogues.get(cache_key)
         if not callable(oauth_fetch) and not api_key:
             logger.debug('No ORQ_API_KEY and no client credential; model catalogue unavailable')
             if strict:
@@ -831,7 +876,8 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
                 )
             _catalogues[cache_key] = {}
             _failed_catalogues.add(cache_key)
-            return _catalogues[cache_key]
+            return _catalogues[cache_key], None
+        generation = _generation
         try:
             payload = await _fetch_catalogue_payload(host=host, api_key=api_key, oauth_fetch=oauth_fetch)
         except (httpx.HTTPError, ValueError, RuntimeError) as exc:
@@ -842,7 +888,7 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
                 raise
             if not cacheable:
                 logger.warning('Orq OAuth model catalogue unavailable ({}): {}', type(exc).__name__, exc)
-                return {}
+                return {}, None
             # Narrow on purpose: a bug inside _parse_catalogue must not be cached
             # away as "the network was down", so parsing happens outside the try.
             failures = _fetch_failures[cache_key] = _fetch_failures.get(cache_key, 0) + 1
@@ -861,9 +907,9 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
             if give_up:
                 _catalogues[cache_key] = {}
                 _failed_catalogues.add(cache_key)
-                return _catalogues[cache_key]
+                return _catalogues[cache_key], None
             # Not cached: a transient hiccup must not degrade the whole run.
-            return {}
+            return {}, None
         _fetch_failures.pop(cache_key, None)
         parsed = _parse_catalogue(payload)
         malformed = not isinstance(payload, list) or (bool(payload) and not parsed)
@@ -873,11 +919,12 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
             _failed_catalogues.add(cache_key)
         else:
             _failed_catalogues.discard(cache_key)
-        if cacheable:
+        cards = _cards(payload)
+        if cacheable and _generation == generation:
             _catalogues[cache_key] = parsed
-            _raw_catalogues[cache_key] = _cards(payload)
+            _raw_catalogues[cache_key] = cards
         logger.debug('Loaded catalogue for {} models from {}', len(parsed), host)
-        return parsed
+        return parsed, cards
 
 
 def _cards(payload: object) -> tuple[dict[str, object], ...]:
@@ -897,25 +944,42 @@ async def model_cards(client: AsyncOpenAI | None = None) -> tuple[dict[str, obje
     Always strict: a garden derived from an empty table would seat nothing and
     report every preset as retired, so a missing key raises
     `MissingLLMCredentialsError` and a failed or malformed fetch raises
-    `ModelCatalogueError`. OAuth reads are fetched every call, as elsewhere.
+    `ModelCatalogueError`. OAuth reads are kept for a minute
+    (`_OAUTH_CARDS_TTL_S`), not for the process.
     """
     host, _api_key, oauth_fetch, cache_key = _catalogue_source(client)
     if callable(oauth_fetch):
+        hit = _oauth_cards.get(cache_key)
+        if hit is not None and hit[0] > time.monotonic():
+            return hit[1]
+        generation = _generation
         try:
             payload = await _fetch_catalogue_payload(host=host, api_key=None, oauth_fetch=oauth_fetch)
         except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             raise ModelCatalogueError(f'Orq model catalogue fetch failed: {exc}') from exc
         if not isinstance(payload, list) or not payload:
             raise ModelCatalogueError('Orq returned an unreadable or empty model catalogue.')
-        return _cards(payload)
+        cards = _cards(payload)
+        if _generation == generation:
+            _oauth_cards[cache_key] = (time.monotonic() + _OAUTH_CARDS_TTL_S, cards)
+        return cards
     cached = _raw_catalogues.get(cache_key)
     if cached is not None and cache_key not in _failed_catalogues:
         return cached
-    await _load_catalogue(client, strict=True)
-    cards = _raw_catalogues.get(cache_key)
+    _parsed, cards = await _read_catalogue(client, strict=True)
     if cards is None:
-        raise ModelCatalogueError('Orq model catalogue was not cached after a successful read.')
+        raise ModelCatalogueError('Orq model catalogue was not read.')
     return cards
+
+
+def derived_from_cards(cards: tuple[dict[str, object], ...], build: Callable[[tuple[dict[str, object], ...]], T]) -> T:
+    """`build(cards)`, reused while *cards* is the cached tuple; `forget_catalogue` drops it with the cards."""
+    hit = _derived.get(build)
+    if hit is not None and hit[0] is cards:
+        return cast('T', hit[1])
+    value = build(cards)
+    _derived[build] = (cards, value)
+    return value
 
 
 ModelKind = Literal['chat', 'classify', 'embedding']
@@ -1207,6 +1271,7 @@ __all__ = [
     'get_model_info',
     'is_known_classify_model',
     'model_cards',
+    'models_by_provider',
     'price_usage',
     'qualified_model',
     'register_model',
