@@ -21,11 +21,11 @@ Hosting in brackets is the region the catalog lists for each endpoint on 2026-12
 | Preset | Judges (hosting) | Aggregation | $ / 1k | Reserve (hosting) |
 | --- | --- | --- | --- | --- |
 | **`balanced-trio`** (default) | `deepseek/deepseek-flash` (Global)<br>`openai/gpt-6-luna` (US)<br>`google-ai/gemini-3.8-flash` (Global) | majority | 4.19 | `wafer/DeepSeek-V4.1-Flash-1017` (Global) |
-| **`strong-jury`** | `anthropic/claude-opus-5-5` (Global)<br>`openai/gpt-6.1-sol` (US)<br>`google-ai/gemini-4-carbon` (Global) | majority | 40.00 | `tencent/deepseek-v4.1-flash` (Singapore) |
+| **`strong-jury`** | `anthropic/claude-opus-5-5` (Global)<br>`openai/gpt-6.2-sol` (US)<br>`google-ai/gemini-4-neon` (Global) | majority | 36.00 | `tencent/deepseek-v4.1-flash` (Singapore) |
 | **`cheap-aggregate`** | `nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017` (Global)<br>`google-ai/gemini-3.8-flash` (Global)<br>`nebius/MiniMaxAI/MiniMax-M3.1-Flash` (Global) | majority | 4.58 | `wafer/GLM-5.3-Flash` (Global) |
 | **`open-weight-portable`** | `tencent/deepseek-v4.1-flash` (Singapore)<br>`moonshotai/kimi-k3.1-pro` (Global)<br>`wafer/GLM-5.3-Flash` (Global) | majority | 8.96 | `wafer/MiniMax-M3.1-Flash` (Global) |
 | **`eu-region`** | `aws/eu.anthropic.claude-haiku-5-5` (EU)<br>`google/eu.gemini-3.7-flash` (EU)<br>`openai/eu.gpt-6-luna` (EU) | majority | 4.18 | `google/eu.claude-sonnet-5` (EU) |
-| **`single-provider-trio`** | `openai/gpt-6.1-sol` (US)<br>`openai/gpt-6.1-terra` (US)<br>`openai/gpt-6-luna` (US) | majority | 12.40 | `openai/gpt-6-sol` (US) |
+| **`single-provider-trio`** | `openai/gpt-6.2-sol` (US)<br>`openai/gpt-6.1-terra` (US)<br>`openai/gpt-6-luna` (US) | majority | 12.40 | `openai/gpt-6-sol` (US) |
 
 `balanced-trio` and `single-provider-trio` use GPT-6 Luna at its `medium` default, and `eu-region` seats the same model on the OpenAI EU endpoint (`openai/eu.gpt-6-luna`, $0.11/$0.55 per million input/output tokens). Every score on this page is the Artificial Analysis Intelligence Index v5 as Orq's prod model catalog carried it on 2026-12-01; v5 runs lower than v4.3, so do not compare these numbers with older v4.3 figures.
 
@@ -33,7 +33,7 @@ Hosting in brackets is the region the catalog lists for each endpoint on 2026-12
 
 **`balanced-trio`** is the default and the right answer for most subjective evaluation. Three lineages means three different ways of being wrong, which is the whole reason to run a panel instead of one judge three times.
 
-**`strong-jury`** costs about ten times as much and is for verdicts that compound: customer-facing benchmarks, preference data you will train on, anything where a wrong label outlives the run that produced it. For the strongest Anthropic seat, list the panel by hand with `anthropic/claude-fable-5-2` in place of Opus 5.5: it scores 61.8 against 48.2 and raises the panel to about $56 per 1,000 items. Gemini 4 Carbon's catalog card doubles its rate to $4/$20 per million tokens from 2026-12-01, which is most of the rise from $32.
+**`strong-jury`** costs about nine times as much and is for verdicts that compound: customer-facing benchmarks, preference data you will train on, anything where a wrong label outlives the run that produced it. For the strongest Anthropic seat, list the panel by hand with `anthropic/claude-fable-5-2` in place of Opus 5.5: it scores 61.8 against 48.2 and raises the panel to about $52 per 1,000 items. The Google seat is Gemini 4 Neon, which scores 59.6 at its high default for $3/$15 per million tokens, above Gemini 4 Carbon (58.3 for $4/$20 from 2026-12-01).
 
 **`cheap-aggregate`** is for volume: nightly reruns, regression suites and triage feeders. Its seats are derived rather than picked: the strongest model of each lineage whose `agentic` price (7 parts cache read, 2 fresh input, 1 output) is under $0.70 per million tokens, ranked at its default reasoning effort, or on its headline index where the card has no score at that effort. On the current catalog it seats the same Gemini model as `balanced-trio` and DeepSeek V4.1 Flash 1017 on Nebius, which scores higher than DeepSeek's own route (32.6 against 28.6) for a little more; the difference is the third lineage (MiniMax instead of OpenAI). The Nebius MiniMax host ties Wafer's on score and price, and the ranking keeps Nebius.
 
@@ -41,7 +41,7 @@ Hosting in brackets is the region the catalog lists for each endpoint on 2026-12
 
 **`eu-region`** seats every judge on an EU endpoint, at about the price of `balanced-trio`. It is not `balanced-trio` relocated: the DeepSeek seat has no EU endpoint newer than v3.1, so the panel is Anthropic, Google and OpenAI, which is what the EU catalog can field at the current generation.
 
-**`single-provider-trio`** exists for workspaces locked to one provider contract. It seats the three tiers of the newest OpenAI generation, with GPT-6 Luna standing in because no GPT-6.1 Luna is listed. It is the honest version of that constraint rather than a recommendation: three OpenAI tiers correlate, and an OpenAI-generated output faces a self-preference risk the panel cannot vote away.
+**`single-provider-trio`** exists for workspaces locked to one provider contract. It seats the newest listed OpenAI model of each tier: GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna. It is the honest version of that constraint rather than a recommendation: three OpenAI tiers correlate, and an OpenAI-generated output faces a self-preference risk the panel cannot vote away.
 
 ## What a preset fills in
 
@@ -64,7 +64,7 @@ A preset sends no reasoning effort, so each seat runs at its provider's default.
 from evaluatorq import get_preset
 
 get_preset("strong-jury").seated_efforts()
-# {'anthropic/claude-opus-5-5': 'medium', 'openai/gpt-6.1-sol': 'medium', 'google-ai/gemini-4-carbon': 'medium'}
+# {'anthropic/claude-opus-5-5': 'medium', 'openai/gpt-6.2-sol': 'medium', 'google-ai/gemini-4-neon': 'high'}
 ```
 
 Seats are ranked on their Artificial Analysis score at that default effort. Where a card has no score at its default, it ranks on its headline index, which carries no reasoning level: `tencent/deepseek-v4.1-flash` runs at `high` while Artificial Analysis measures it only at `max` and `none`, so it ranks on its `max` headline although it runs lower, `nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017` lists no default effort at all, and `wafer/GLM-5.3-Flash`'s card carries a headline with no rungs. Gemini 4 Hydrogen is listed by Google as a stable Gemini 4 model, but stays out of the panel until its live card carries an Artificial Analysis score.

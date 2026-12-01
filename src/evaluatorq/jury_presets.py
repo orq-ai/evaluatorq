@@ -287,20 +287,20 @@ STRONG_JURY = JuryPreset(
     name='strong-jury',
     judges=(
         'anthropic/claude-opus-5-5',
-        # Reseated 2026-11-10 from gpt-5.6-sol ($8.00 blend): on AA v5 GPT-6.1
-        # Sol is 46.3 at medium for $4.00 against 29.0 (estimated). 2026-11-17.
-        'openai/gpt-6.1-sol',
-        # Reseated 2026-11-23 from gemini-3.8-flash (v5 30.1, $1.50 blend):
-        # Gemini 4 Carbon is 58.3 at its medium default. Its card doubles the
-        # rate to $4/$20 from 2026-12-01, so it now costs $13 more per 1k
-        # items than the Flash seat it replaced.
-        'google-ai/gemini-4-carbon',
+        # Reseated 2026-12-01 from gpt-6.1-sol: GPT-6.2 Sol is AA v5 52.7 at
+        # medium against 46.3, at the same $2/$10. Structured verdicts 10/10.
+        'openai/gpt-6.2-sol',
+        # Reseated 2026-11-23 from gemini-3.8-flash to gemini-4-carbon, then
+        # 2026-12-01 to Gemini 4 Neon: AA v5 59.6 at its high default for
+        # $3/$15, against Carbon's 58.3 at $4/$20 from 2026-12-01.
+        # Structured verdicts 10/10.
+        'google-ai/gemini-4-neon',
     ),
     # Reseated 2026-11-10 from deepseek-v4-pro, then to Tencent 2026-11-17 for
     # price; a reserve only runs when a seat retires.
     reserve_judges=('tencent/deepseek-v4.1-flash',),
     use_when='Customer-facing benchmarks, preference data, anything that compounds.',
-    estimated_cost_per_1k=40.00,
+    estimated_cost_per_1k=36.00,
 )
 
 CHEAP_AGGREGATE = JuryPreset(
@@ -379,11 +379,11 @@ EU_REGION = JuryPreset(
 SINGLE_PROVIDER_TRIO = JuryPreset(
     name='single-provider-trio',
     # The three tiers of the newest OpenAI generation (user decision
-    # 2026-11-10): 6.1 Sol and 6.1 Terra, and GPT-6 Luna since no 6.1 Luna is
-    # listed. 6.1 Sol medium 46.3 (v5, live card) at $2/$10; 6.1 Terra has
-    # no medium score and ranks on its v5.0.1 headline.
+    # 2026-11-10): the newest Sol, 6.1 Terra, and GPT-6 Luna since no 6.1 or
+    # 6.2 Luna or 6.2 Terra is listed. Sol reseated 2026-12-01 from 6.1 to
+    # 6.2: medium 52.7 against 46.3 (v5, live card) at the same $2/$10.
     judges=(
-        'openai/gpt-6.1-sol',
+        'openai/gpt-6.2-sol',
         'openai/gpt-6.1-terra',
         'openai/gpt-6-luna',
     ),
@@ -462,7 +462,6 @@ _OLDER_GENERATION = (
     'An older generation than the seat in its lineage, first listed here late; '
     'a listing date is not a release date. Public catalogue 2026-11-10.'
 )
-_UNSCORED = 'No AA index on the public card (2026-11-17), so there is nothing to rank it on. Review again once scored.'
 
 DOMINANCE_EXEMPTIONS: dict[str, str] = {
     'deepseek/deepseek-flash': (
@@ -470,11 +469,6 @@ DOMINANCE_EXEMPTIONS: dict[str, str] = {
         'v5 headline of 29.4 against 28.6 at the same averaged rate, but serve only '
         'from Singapore, and balanced-trio is the default, so it does not route '
         'there unasked. Drop if Tencent lists a non-Singapore endpoint. 2026-12-01.'
-    ),
-    'openai/gpt-6.1-sol': (
-        'openai/gpt-6.2-sol scores 52.7 against 46.3 at the same $2/$10 rate. '
-        'Kept pending the cost and benchmark comparison REVIEWED_SUCCESSORS '
-        'records for gpt-6.2-sol. 2026-12-01.'
     ),
 }
 """Seats knowingly kept despite a computed in-family upgrade.
@@ -485,19 +479,22 @@ why not. An empty register means the arithmetic and the shipped presets agree.
 
 
 REVIEWED_SUCCESSORS: dict[str, str] = {
-    'gemini-4-hydrogen': _UNSCORED,
-    'gpt-6.2-astra': (
-        'OpenAI documents GPT-6.2 Astra as its flagship model, so this is a new '
-        'generation rather than a relisting. Keep it out because the current '
-        'presets deliberately retain the cheaper Sol/Luna trade-offs; revisit with '
-        'a replacement decision when the score scales are comparable. (verified '
-        '2026-11-23: https://platform.openai.com/docs/models/gpt-6.2-astra)'
+    'gpt-live-1.1': (
+        'A full-duplex voice model billed per audio minute, with no structured outputs '
+        '(verified 2026-12-01: https://developers.openai.com/api/docs/models/gpt-live-1.1).'
     ),
-    'gpt-6.2-sol': (
-        'OpenAI documents GPT-6.2 Sol as a new go-to model, not a serving variant '
-        'of the seated GPT-6.1 Sol. Keep it out pending a deliberate cost and '
-        'benchmark comparison with the current seats. (verified 2026-11-23: '
-        'https://platform.openai.com/docs/models/gpt-6.2-sol)'
+    'gemini-3.8-flash-tts': (
+        'A text-to-speech model: it returns audio, not a verdict (verified 2026-12-01: '
+        'https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-tts).'
+    ),
+    'gemini-3.8-flash-lite-tts': (
+        'The low-latency sibling of gemini-3.8-flash-tts: it returns audio, not a verdict (verified 2026-12-01: '
+        'https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-8-text-to-speech/).'
+    ),
+    'deepseek-v4.1-flash-1017-fast': (
+        'The seated DeepSeek V4.1 Flash 1017 on Baseten Fast capacity at twice the rate, $0.60/$2.40 against '
+        "Nebius's $0.30/$1.20, and it ranks lower (28.6 at its high default against the 32.6 headline). "
+        '(verified 2026-12-01: https://www.baseten.co/library/deepseek-v41-flash-1017-fast/)'
     ),
     'glm-4-32b-0414-128k': _OLDER_GENERATION,
     'glm-4.5-airx': _OLDER_GENERATION,
