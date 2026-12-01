@@ -24,7 +24,7 @@ from evaluatorq.common.llm_client import orq_base_url as _orq_base_url
 from evaluatorq.common.replay import REPLAY_VERSION
 from evaluatorq.common.run_store_dir import get_store_dir
 from evaluatorq.contracts import _coerce_text
-from evaluatorq.simulation.contracts import DEFAULT_RUN_NAME, AgentInfoSnapshot, SimulationRun
+from evaluatorq.simulation.contracts import DEFAULT_RUN_NAME, AgentInfoSnapshot, SimulationRun, run_target_token_usage
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +181,7 @@ def build_simulation_run(
     target: str | None = None,
     target_model: str | None = None,
     max_turns: int | None = None,
+    repetitions: int = 1,
     agent_info: AgentInfoSnapshot | None = None,
     run_id: str | None = None,
     experiment_url: str | None = None,
@@ -216,6 +217,7 @@ def build_simulation_run(
         target=target,
         target_model=target_model,
         max_turns=max_turns,
+        repetitions=repetitions,
         agent_info=agent_info,
         orq_base_url=orq_base_url,
         run_id=run_id,
@@ -223,6 +225,7 @@ def build_simulation_run(
         evaluator_names=evaluator_names,
         total_results=len(results),
         scorer_averages=scorer_averages,
+        target_token_usage=run_target_token_usage(results),
         results=results,
         datapoints=list(datapoints) if datapoints else None,
         replay_version=REPLAY_VERSION if datapoints else None,

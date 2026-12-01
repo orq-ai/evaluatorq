@@ -254,13 +254,16 @@ BALANCED_TRIO = JuryPreset(
         # luna on this same panel at 38.1 for $0.45. The only argument for
         # keeping it was an Anthropic vote, and this panel is sold on three
         # families rather than three brands, which deepseek satisfies.
-        # Reseated 2026-11-10 from deepseek-v4-pro to v4.1 Flash on Baseten.
-        # Tencent serves the same weights for half ($0.263 blend against
-        # $0.525, AA v5 headline 29.4 either way) but only from Singapore, and
-        # the default preset should not route there unasked; the cheap and
-        # portable presets seat Tencent and say so. The card does not score its
-        # high default, so it ranks on the headline index.
-        'baseten/deepseek-v4.1-flash',
+        # Reseated 2026-11-10 from deepseek-v4-pro to v4.1 Flash on Baseten,
+        # then 2026-11-23 to DeepSeek's own route when Baseten's card left the
+        # catalogue. Tencent serves the same weights on a higher headline but
+        # only from Singapore, and the default preset should not route there
+        # unasked (DOMINANCE_EXEMPTIONS).
+        # The undated id is the one DeepSeek moves to its newest Flash, so the
+        # upgrade check can see it. AA v5 28.6 at its high default; card rate
+        # $0.14/$0.28, with weekday peak windows at $0.30/$1.20, priced at
+        # the average of the two.
+        'deepseek/deepseek-flash',
         # Accepted evaluatorq reseat on coherent measured AA v4.3.2 medium:
         # GPT-6 Luna 29.9251773515762 vs GPT-5.6 Luna 25.0358741440784,
         # $0.20 vs $0.45 blended. Never compare the unversioned cached pair.
@@ -273,9 +276,11 @@ BALANCED_TRIO = JuryPreset(
     # Same lineage as the seat it backs, on purpose: a retirement is usually a
     # version bump, and flash keeps the panel at three families where a
     # fourth-vendor reserve would quietly reshape it.
-    reserve_judges=('deepseek/deepseek-flash',),
+    # Same weights on another host since 2026-11-23, so an outage at DeepSeek
+    # itself still leaves a route.
+    reserve_judges=('wafer/DeepSeek-V4.1-Flash-1017',),
     use_when='Default subjective eval. Three families, three error surfaces.',
-    estimated_cost_per_1k=4.45,
+    estimated_cost_per_1k=4.19,
 )
 
 STRONG_JURY = JuryPreset(
@@ -286,41 +291,42 @@ STRONG_JURY = JuryPreset(
         # Sol is 46.3 at medium for $4.00 against 29.0 (estimated). 2026-11-17.
         'openai/gpt-6.1-sol',
         # Reseated 2026-11-23 from gemini-3.8-flash (v5 30.1, $1.50 blend):
-        # Gemini 4 Carbon is 58.3 at its medium default for $4.00, level with
-        # the other two seats for $5 more per 1k items.
+        # Gemini 4 Carbon is 58.3 at its medium default. Its card doubles the
+        # rate to $4/$20 from 2026-12-01, so it now costs $13 more per 1k
+        # items than the Flash seat it replaced.
         'google-ai/gemini-4-carbon',
     ),
     # Reseated 2026-11-10 from deepseek-v4-pro, then to Tencent 2026-11-17 for
     # price; a reserve only runs when a seat retires.
     reserve_judges=('tencent/deepseek-v4.1-flash',),
     use_when='Customer-facing benchmarks, preference data, anything that compounds.',
-    estimated_cost_per_1k=32.00,
+    estimated_cost_per_1k=40.00,
 )
 
 CHEAP_AGGREGATE = JuryPreset(
     name='cheap-aggregate',
     # Derived, not hand-picked: the best default-effort index of each model
-    # family whose 3:1 blend is under MAX_BLEND, from the live catalogue plus
+    # family whose agentic price is under MAX_BLEND, from the live catalogue plus
     # the reviewed MANUAL_MODEL_CARDS and AA_FILLS registers, minus anything
     # superseded by a newer version of itself (model_frontier.rank_cheapest_top).
     # test_cheap_aggregate_matches_the_live_derivation fails with a readable
     # diff when the live ranking moves; a change here is a deliberate edit.
-    # Ranked 2026-11-17 on the AA index v5 staging catalogue, with headline
-    # fallback for cards unscored at their default: gemini-3.8-flash 30.1
-    # (medium), deepseek-v4.1-flash 29.4, MiniMax-M3.1-Flash 29.1 (on Wafer:
-    # the minimax host answers schemas in prose, NO_STRUCTURED_VERDICT); then
-    # glm-5.3-flash 27.8 (Wafer). Meta's Contributor tier ranked first (36.6)
-    # but is in NEVER_SEAT, and standard muse-spark-1.3 blends exactly $2.00,
-    # not under the ceiling.
+    # Ranked 2026-12-01 on the AA index v5 prod catalogue, with headline
+    # fallback for cards unscored at their default: DeepSeek V4.1 Flash 1017
+    # 32.6 (headline, on Nebius; the Particle host is in NEVER_SEAT),
+    # gemini-3.8-flash 30.1 (medium), MiniMax-M3.1-Flash 29.1 (Nebius and
+    # Wafer tie on score and price and the ranking keeps Nebius; the minimax
+    # host answers schemas in prose, NO_STRUCTURED_VERDICT); then
+    # glm-5.3-flash 27.8 (Wafer). Meta's Contributor tier is in NEVER_SEAT.
     judges=(
+        'nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017',
         'google-ai/gemini-3.8-flash',
-        'tencent/deepseek-v4.1-flash',
-        'wafer/MiniMax-M3.1-Flash',
+        'nebius/MiniMaxAI/MiniMax-M3.1-Flash',
     ),
     # Next-ranked family under the ceiling.
     reserve_judges=('wafer/GLM-5.3-Flash',),
     use_when='High volume regression eval, nightly reruns, HITL triage feeders.',
-    estimated_cost_per_1k=4.05,
+    estimated_cost_per_1k=4.58,
 )
 
 OPEN_WEIGHT_PORTABLE = JuryPreset(
@@ -329,7 +335,7 @@ OPEN_WEIGHT_PORTABLE = JuryPreset(
         # Held by gpt-oss-120b until the family entered NEVER_SEAT (PR #330
         # review, 2026-08-24), then deepseek-v4-pro; reseated 2026-11-10 to
         # v4.1 Flash and 2026-11-17 to Tencent for half the Baseten price
-        # (Singapore only; balanced-trio keeps Baseten).
+        # (Singapore only; balanced-trio seats DeepSeek's own route).
         'tencent/deepseek-v4.1-flash',
         # Reseated 2026-11-17 from kimi-k3 on Baseten (v5 max 35.2, $6.00
         # blend) by the in-family check: K3.1 Pro is 46.5 for $4.00. Its card
@@ -345,7 +351,7 @@ OPEN_WEIGHT_PORTABLE = JuryPreset(
     # MiniMax is a lineage the panel lacks: v5 29.1 for $0.15/$0.60.
     reserve_judges=('wafer/MiniMax-M3.1-Flash',),
     use_when='No dependence on a closed frontier vendor; migration path to self-hosting.',
-    estimated_cost_per_1k=8.70,
+    estimated_cost_per_1k=8.96,
 )
 
 EU_REGION = JuryPreset(
@@ -406,8 +412,7 @@ PRESETS: MappingProxyType[str, JuryPreset] = MappingProxyType({
 })
 
 # Flat estimate behind every published cost, the same for every seat whatever
-# its reasoning effort: 3:1 input to output, the ratio the garden's blended
-# price is ranked on. Measured usage runs above this when a judge reasons
+# its reasoning effort: 3:1 input to output, uncached. Measured usage runs above this when a judge reasons
 # without being asked (RES-996), so treat it as a floor.
 ESTIMATED_PROMPT_TOKENS = 1500
 ESTIMATED_COMPLETION_TOKENS = 500
@@ -457,27 +462,19 @@ _OLDER_GENERATION = (
     'An older generation than the seat in its lineage, first listed here late; '
     'a listing date is not a release date. Public catalogue 2026-11-10.'
 )
-_NOT_A_JUDGE = 'Not a general text judge (translation, vision, omni, image, speech or classify-only endpoint). Public catalogue 2026-11-10.'
 _UNSCORED = 'No AA index on the public card (2026-11-17), so there is nothing to rank it on. Review again once scored.'
-_ALIBABA_RESERVE = (
-    'No panel seats a Qwen: the Alibaba host of qwen3.6-35b-a3b answered 0 of 10 '
-    'judge prompts with a verdict (2026-11-20), and the Qwen hosts that pass are '
-    'EUR-priced. This one is pricier per 1M or europe-pinned and unprobed, so it '
-    'is not a reserve candidate either. Public catalogue 2026-11-17.'
-)
 
 DOMINANCE_EXEMPTIONS: dict[str, str] = {
-    'baseten/deepseek-v4.1-flash': (
-        'tencent/deepseek-v4.1-flash serves the same weights at half the 3:1 '
-        'blend ($0.263 against $0.525, AA v5 headline 29.4 on both) but only '
+    'deepseek/deepseek-flash': (
+        'tencent/deepseek/deepseek-flash and tencent/deepseek-v4.1-flash rank on a '
+        'v5 headline of 29.4 against 28.6 at the same averaged rate, but serve only '
         'from Singapore, and balanced-trio is the default, so it does not route '
-        'there unasked. Drop if Tencent lists a non-Singapore endpoint. 2026-11-17.'
+        'there unasked. Drop if Tencent lists a non-Singapore endpoint. 2026-12-01.'
     ),
     'openai/gpt-6.1-sol': (
-        'openai/gpt-6.1-terra ranks on a hand-written 51.0 headline measured at '
-        'max, while Sol ranks on its measured medium default (v5 46.3), so its '
-        '"upgrade" compares two efforts. Drop once Terra\'s card scores its '
-        'medium default. 2026-11-17.'
+        'openai/gpt-6.2-sol scores 52.7 against 46.3 at the same $2/$10 rate. '
+        'Kept pending the cost and benchmark comparison REVIEWED_SUCCESSORS '
+        'records for gpt-6.2-sol. 2026-12-01.'
     ),
 }
 """Seats knowingly kept despite a computed in-family upgrade.
@@ -488,68 +485,27 @@ why not. An empty register means the arithmetic and the shipped presets agree.
 
 
 REVIEWED_SUCCESSORS: dict[str, str] = {
-    'gemini-4-carbon': (
-        'google-ai/gemini-4-carbon scores 58.3 at its medium default for $2/$10 per 1M '
-        '($4.00 blend). Seated on strong-jury 2026-11-23; balanced-trio and '
-        'cheap-aggregate keep gemini-3.8-flash at a $1.50 blend, since they are priced '
-        'as budget panels.'
-    ),
     'gemini-4-hydrogen': _UNSCORED,
-    'gemini-decision-1': _UNSCORED,
-    'qwen4-max': _UNSCORED,
-    'qwen3.7-flash': (
-        'alibaba/qwen3.7-flash is europe-pinned and unscored in the live catalogue (2026-10-26); the Portable reserve cannot take a region-pinned or unscored seat.'
+    'gpt-6.2-astra': (
+        'OpenAI documents GPT-6.2 Astra as its flagship model, so this is a new '
+        'generation rather than a relisting. Keep it out because the current '
+        'presets deliberately retain the cheaper Sol/Luna trade-offs; revisit with '
+        'a replacement decision when the score scales are comparable. (verified '
+        '2026-11-23: https://platform.openai.com/docs/models/gpt-6.2-astra)'
     ),
-    'qwen3.8-flash': (
-        'alibaba/qwen3.8-flash is europe-pinned and unscored in the live catalogue (2026-10-26), so it has no index to rank on and no non-EU route.'
+    'gpt-6.2-sol': (
+        'OpenAI documents GPT-6.2 Sol as a new go-to model, not a serving variant '
+        'of the seated GPT-6.1 Sol. Keep it out pending a deliberate cost and '
+        'benchmark comparison with the current seats. (verified 2026-11-23: '
+        'https://platform.openai.com/docs/models/gpt-6.2-sol)'
     ),
-    'qwen-3.8-27b': (
-        "cerebras/qwen-3.8-27b scores 33.7 live but at $0.99/$1.49 per 1M; a reserve held for price, not strength, so it stays out. Revisit if Portable's reserve is ever chosen by pareto rather than by cost."
-    ),
-    'qwen3.8-flash-next': (
-        'tensorix/qwen/qwen3.8-flash-next is europe-pinned and unscored in the live catalogue (2026-10-26).'
-    ),
-    'qwen-mt-flash': _NOT_A_JUDGE,
-    'qwen-mt-lite': _NOT_A_JUDGE,
-    'qwen3-vl-flash-2025-10-15': _NOT_A_JUDGE,
-    'qwen3-vl-235b-a22b-instruct': _NOT_A_JUDGE,
-    'qwen3.8-omni-flash': _NOT_A_JUDGE,
-    'qwen3.5-2b': _NOT_A_JUDGE,
-    'decision-model-preview': _NOT_A_JUDGE,
-    'qwen-plus-2025-12-01': _OLDER_GENERATION,
-    'qwen3.5-flash-2026-02-23': _OLDER_GENERATION,
-    'qwen3-30b-a3b-instruct-2507': _OLDER_GENERATION,
-    'qwen3.6-flash': _UNSCORED,
-    'qwen3.6-flash-2026-04-16': _UNSCORED,
-    'qwen3.7-flash-2026-07-15': _UNSCORED,
-    'qwen3.6-27b': _ALIBABA_RESERVE,
-    'qwen3.6-plus-2026-04-02': _ALIBABA_RESERVE,
-    'qwen3.7-plus': _ALIBABA_RESERVE,
-    'qwen3.7-plus-2026-05-26': _ALIBABA_RESERVE,
-    'qwen3.7-max': _ALIBABA_RESERVE,
-    'qwen3.7-max-2026-05-20': _ALIBABA_RESERVE,
-    'qwen3.7-max-2026-06-08': _ALIBABA_RESERVE,
-    'qwen3.8-27b': _ALIBABA_RESERVE,
-    'qwen3.8-27b-fp8': _ALIBABA_RESERVE,
-    'qwen3.8-2.4t-a95b': _ALIBABA_RESERVE,
-    'qwen3.8-max': _ALIBABA_RESERVE,
     'glm-4-32b-0414-128k': _OLDER_GENERATION,
     'glm-4.5-airx': _OLDER_GENERATION,
     'glm-4.5-x': _OLDER_GENERATION,
     'claude-fable-5-2': 'AA v5 61.8 at its high default for $8/$40 per 1M ($16.00 blend), against the seated Opus 5.5 at 48.2 for $4/$20: twice the rate for a seat already level with the other two. Kept as an opt-in for strong-jury (docs/jury-presets.md), seated in the Anthropic Only router pool. 2026-11-23.',
     'claude-mythos-5-2': '$8/$40 per 1M, the Fable 5.2 rate, with no AA index on the public card (2026-11-17). Review for strong-jury once scored.',
-    'deepseek-v4.1-flash-1017': _UNSCORED,
-    'gemini-nano-banana-2.1': _NOT_A_JUDGE,
-    'gemma-4-12b': 'munito EU host only, AA v5 index 2.6, under the 5.0 floor. 2026-11-17.',
-    'qwen3.8-max-0902': "AA v5 index 33.7 at max (its xhigh default unscored), $1.65/$4.95 per 1M, europe/us/apac. No panel seats a Qwen (the Alibaba host gave 0 of 10 verdicts, 2026-11-20), so a stronger, pricier Qwen would be a fourth-family judge, which no panel has a seat for. 2026-11-17.",
     'glm-5.3-fast': 'AA v5 index 31.7 at $2.10/$6.60 per 1M against the seated wafer/GLM-5.3-Flash at 27.8 for $0.05/$0.20: stronger, far pricier. 2026-11-17.',
     'glm-5.3-flashx': 'Same 27.8 AA v5 index as the seated wafer/GLM-5.3-Flash at $0.37/$1.25 against $0.05/$0.20: same score, seven times the price. 2026-11-17.',
-    'deepseek-v4.1-flash-fast': 'Baseten fast variant at $0.60/$2.40 per 1M, AA v5 index 29.4, the same as the seated tencent/deepseek-v4.1-flash at four times its 3:1 blend ($1.05 against $0.263). 2026-11-17.',
-    'gemini-4-argon': (
-        'AA v5 index 50.4 at high, $2/$10 per 1M ($4.00 blend), the price of the seated '
-        'gemini-4-carbon (58.3 at medium) for a lower score. Its card defaults to medium, '
-        'which AA does not score (2026-11-17).'
-    ),
 }
 
 

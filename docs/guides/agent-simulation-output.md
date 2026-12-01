@@ -44,10 +44,12 @@ class SimulationRun:
     agent_info: AgentInfoSnapshot | None
     orq_base_url: str | None
     max_turns: int | None
+    repetitions: int
     evaluator_names: list[str]
     total_results: int
     scorer_averages: dict[str, float]
     token_usage_total: TokenUsage | None
+    target_token_usage: TokenUsage | None
     executive_summary: str | None
     recommendations: list[SimulationRecommendation] | None
     applied_suggestions: list[str]
@@ -74,6 +76,7 @@ class SimulationResult:
     turn_metrics: list[TurnMetrics]
     token_usage: TokenUsage
     token_usage_known: bool
+    target_token_usage: TokenUsage | None
     evaluator_details: dict[str, dict[str, Any]]
     metadata: dict[str, Any]
     thread_id: str | None
@@ -105,7 +108,9 @@ Check `criteria_verified` before trusting `criteria_results`. When it is `false`
 | `persona_traits` | the persona's patience, assertiveness, politeness, technical level, style and background |
 | `scenario_goal`, `scenario_context` | the scenario's goal and context |
 | `criteria_meta` | one entry per criterion: `id`, `description`, `type`, `passed`, `audited`, `evidence` |
-| `datapoint_id` | the datapoint this conversation ran |
+| `datapoint_id` | the datapoint this conversation ran. With `repetitions` above 1 it is unique per conversation: the case id plus `#r<repetition_index>` |
+| `base_datapoint_id` | the case this conversation belongs to. Equal to `datapoint_id` unless the run used `repetitions` above 1 |
+| `repetition_index` | position of this conversation among the repetitions of its case, counting from 0. Runs saved by 1.97.0 call it `trial_index`; it is read as `repetition_index` when they load |
 | `evaluator_scores` | evaluator name to numeric score, for this conversation |
 | `evaluator_errors` | evaluator name to the reason its score was unusable, when one failed |
 | `target_model` | the model the target used, when the client knows it |
@@ -117,7 +122,11 @@ Check `criteria_verified` before trusting `criteria_results`. When it is `false`
 
 `token_usage_known` is `false` when usage could only be partly collected. Treat `token_usage` as unknown then, not as a cheap run.
 
+`token_usage` adds up every call the conversation made: the simulated user, the judge and the target agent. `target_token_usage` is the target agent's own part of it, so you can see what the agent under test costs when an expensive judge model drives the total up. It is `null` when the target reported no usage, for example a plain callable target, and on runs saved before the field existed. Read `null` as unknown, not as free. When the target reports usage on some turns but not others, each silent turn counts as a call with no price, so `calls` is the number of target calls and `priced_calls` the ones that came with a cost. The reports then mark the cost as a lower bound, for example "$0.0010 (1 of 2 calls)".
+
 ## Reading the run
+
+`token_usage_total` is everything the run spent. `target_token_usage` on the run is the sum of the conversations' `target_token_usage`, skipping conversations that have none, and is `null` when none of them have one. It is a part of `token_usage_total`, not an addition to it. The dashboard shows both in the report header and the target cost per conversation on the run comparison page, and the token usage table of the dashboard and of the HTML and Markdown exports has a "Target Agent Cost" row.
 
 `scorer_averages` is the mean of each evaluator's `metadata["evaluator_scores"]` over the results that have one. A conversation where an evaluator failed is left out of that evaluator's average rather than counted as zero, so a run with many failures can still show a high average. Count `metadata["evaluator_errors"]` to see how many were left out.
 
@@ -199,4 +208,4 @@ sys.exit(1 if problems else 0)
 
 ## Runs from older versions
 
-Fields added after a run was saved load as their default: `criteria_verified`, `thread_id`, `response_traces`, `run_id`, `datapoints`, `token_usage_total` and `orq_base_url` are `null` or empty. A `null` there means "not recorded". `criteria_verified: null` in particular does not mean verified.
+Fields added after a run was saved load as their default: `criteria_verified`, `thread_id`, `response_traces`, `run_id`, `datapoints`, `token_usage_total`, `target_token_usage` and `orq_base_url` are `null` or empty. A `null` there means "not recorded". `criteria_verified: null` in particular does not mean verified.

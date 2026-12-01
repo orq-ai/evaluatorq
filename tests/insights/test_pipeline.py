@@ -120,7 +120,7 @@ async def test_snapshot_capture_sidecars_are_excluded_from_saved_review_coverage
     snapshot_path = tmp_path / 'snapshot.json'
     snapshot_path.write_text(Snapshot(traces=(trace,)).model_dump_json(), encoding='utf-8')
 
-    run = await pipeline.insights(
+    await pipeline.insights(
         InsightsPopulation.from_snapshot(snapshot_path),
         dimensions=(),
         labels=(),
@@ -1758,6 +1758,10 @@ async def test_insights_wraps_a_raw_anthropic_llm_client_and_keeps_the_embedding
         dimensions=('intent',),
         labels=(),
         runs_dir=tmp_path / 'runs',
+        # An Anthropic client needs Claude ids: the default summary model and the default classifier model, which
+        # merges the clusters of a dimension, are ids it refuses before any work.
+        summary_model='claude-sonnet-5-5',
+        classifier_model='claude-haiku-5-5',
         llm_client=cast('Any', anthropic.AsyncAnthropic(api_key='test')),
         embedding_client=cast('Any', embed),
     )

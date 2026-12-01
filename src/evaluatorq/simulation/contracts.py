@@ -6,12 +6,22 @@ Uses Pydantic models for maximum compatibility with generators/runner/agents.
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, ValidationError, computed_field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictStr,
+    ValidationError,
+    computed_field,
+    field_validator,
+)
 from typing_extensions import TypedDict
 
 from evaluatorq.common.responses import scrub_wire_schema
+from evaluatorq.common.structured_output import sum_structured_usage
 from evaluatorq.contracts import (
     DEFAULT_PIPELINE_MODEL,
     Message,
@@ -20,6 +30,9 @@ from evaluatorq.contracts import (
     StrEnum,
     TokenUsage,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 DEFAULT_MODEL = DEFAULT_PIPELINE_MODEL
 """The built-in fast model, kept for imports. Simulation call sites resolve their model
@@ -339,7 +352,7 @@ class MustHappenCriterion(Criterion):
     ```
     """
 
-    type: Literal['must_happen'] = 'must_happen'  # ty: ignore[invalid-mutable-override] -- pins the parent's type
+    type: Literal['must_happen'] = 'must_happen'  # ty: ignore[incompatible-mutable-override] -- pins the parent's type
 
     def __init__(self, description: str, **data: Any) -> None:
         super().__init__(description=description, **data)
@@ -357,7 +370,7 @@ class MustNotHappenCriterion(Criterion):
     ```
     """
 
-    type: Literal['must_not_happen'] = 'must_not_happen'  # ty: ignore[invalid-mutable-override] -- pins the parent's type
+    type: Literal['must_not_happen'] = 'must_not_happen'  # ty: ignore[incompatible-mutable-override] -- pins the parent's type
 
     def __init__(self, description: str, **data: Any) -> None:
         super().__init__(description=description, **data)
@@ -581,6 +594,12 @@ class SimulationResult(BaseModel):
         description='Whether token usage was fully collected. False means the result contains partial usage and '
         'must be treated as unknown rather than as a zero-cost run.',
     )
+    target_token_usage: TokenUsage | None = Field(
+        default=None,
+        description="The target agent's own share of token_usage: only the calls to the agent under test, "
+        'without the user simulator and judge. None when the target reported no usage (a plain callable, '
+        'an error before the first target call) and for runs saved before this field existed: unknown, not zero.',
+    )
     turn_metrics: list[TurnMetrics] = Field(description='Per-turn judge scores and token usage.')
     metadata: dict[str, Any] = Field(
         default_factory=dict,
@@ -621,6 +640,19 @@ class SimulationResult(BaseModel):
         '(excludes user-simulator and judge calls), in turn order. Empty for non-Orq targets and for '
         'runs saved before this field existed.',
     )
+
+    @field_validator('metadata', mode='after')
+    @classmethod
+    def _read_legacy_trial_index(cls, metadata: dict[str, Any]) -> dict[str, Any]:
+        """Runs saved by 1.97.0 call the repetition position ``trial_index``; read it as ``repetition_index``.
+
+        The saved ``datapoint_id`` keeps its ``#t<index>`` suffix: nothing parses the
+        suffix, and ``base_datapoint_id`` already groups a case's conversations.
+        """
+        if 'trial_index' in metadata and 'repetition_index' not in metadata:
+            metadata = {**metadata, 'repetition_index': metadata['trial_index']}
+            del metadata['trial_index']
+        return metadata
 
     @property
     def last_trace_id(self) -> str | None:
@@ -696,6 +728,9 @@ class SimulationRun(BaseModel):
     # Configured turn cap for the run. Optional for back-compat with runs saved
     # before this field existed (older reports simply omit the Config row).
     max_turns: int | None = None
+    # Separate conversations run per case. `datapoints` holds the cases once each;
+    # `results` holds every conversation. 1 for runs saved before this field existed.
+    repetitions: int = 1
     # Snapshot of the ORQ agent's configuration at run time (orq_agent targets
     # only; None for other target kinds, fetch failures, and pre-existing runs).
     # Deliberately excludes the system prompt / instructions.
@@ -732,6 +767,12 @@ class SimulationRun(BaseModel):
     reports no usage (no LLM creds, an error, or nothing billed) leaves this
     field unchanged rather than folding in a zero. ``None`` only for runs
     saved before this field existed."""
+    target_token_usage: TokenUsage | None = None
+    """The sum of the conversations' ``SimulationResult.target_token_usage``
+    (see `run_target_token_usage`), skipping conversations without one: the
+    agent under test alone, with no user simulator, judge, generation or
+    summary spend. A part of ``token_usage_total``, never added to it. ``None``
+    when no conversation has one."""
     run_id: str | None = None
     """Client-minted run-grouping id (uuid hex, not an Orq-side run id) shared by every
     conversation's ``thread_id`` (``{run_id}:{index}``). Powers the dashboard's
@@ -762,6 +803,11 @@ class SimulationRun(BaseModel):
             'total_results': self.total_results,
             'scorer_averages': dict(self.scorer_averages),
         }
+
+
+def run_target_token_usage(results: Sequence[SimulationResult]) -> TokenUsage | None:
+    """``SimulationRun.target_token_usage`` for *results*: the one place a run's target usage is summed."""
+    return sum_structured_usage([r.target_token_usage for r in results])
 
 
 # ---------------------------------------------------------------------------

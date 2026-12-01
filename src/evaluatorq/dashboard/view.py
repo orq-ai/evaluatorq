@@ -36,7 +36,18 @@ from evaluatorq.common.reports import esc
 from evaluatorq.common.reports import fmt_cost as _fmt_cost
 from evaluatorq.common.reports.html_helpers import pct
 from evaluatorq.common.reports.icons import _TARGET_ICONS as _TARGET_ICONS
+from evaluatorq.common.reports.icons import target_pill as target_pill
 from evaluatorq.common.reports.messages import render_message_list as render_message_list
+from evaluatorq.dashboard.controls import (
+    FILTER_CHEVRON,
+    chip,
+    dropdown,
+    pick_row,
+    range_control,
+    range_engaged,
+    rich_pick,
+    stat_tile,
+)
 from evaluatorq.dashboard.security import csrf_field
 from evaluatorq.simulation.metrics import TURN_METRICS
 from evaluatorq.trace_finder.settings import DEFAULT_TRACE_INPUT_CHARS, MAX_TRACE_INPUT_CHARS, MIN_TRACE_INPUT_CHARS
@@ -46,6 +57,7 @@ if TYPE_CHECKING:
 
     from evaluatorq.common.cli_oauth import OAuthSession
     from evaluatorq.common.model_roles import Role
+    from evaluatorq.dashboard.compare_suggest import CompareCandidate
     from evaluatorq.dashboard.library import ReportCard
     from evaluatorq.dashboard.metrics import Landing, RedTeamOverview, RunRow, SimOverview
     from evaluatorq.dashboard.orq_scope import OAuthScopes
@@ -249,19 +261,13 @@ def _recent_runs_table(rows: list[RunRow]) -> str:
     return f'<div class="recent-runs">{"".join(row_html)}</div>'
 
 
-def _stat_tile(label: str, value: str, unit: str = '', sub: str = '') -> str:
-    unit_html = f'<span class="stat-unit">{esc(unit)}</span>' if unit else ''
-    sub_html = f'<div class="stat-sub">{esc(sub)}</div>' if sub else ''
-    return (
-        f'<div class="stat-tile"><div class="stat-label">{esc(label)}</div>'
-        f'<div class="stat-value">{esc(value)}{unit_html}</div>{sub_html}</div>'
-    )
-
-
-def _panel(title: str, sub: str, inner: str, *, cls: str = '', title_tag: str = 'div') -> str:
+def _panel(title: str, sub: str, inner: str, *, cls: str = '', title_tag: str = 'div', actions: str = '') -> str:
     cls_attr = f' {cls}' if cls else ''
     sub_html = f'<div class="panel-sub">{esc(sub)}</div>' if sub else ''
-    return f'<div class="panel{cls_attr}"><{title_tag} class="panel-title">{esc(title)}</{title_tag}>{sub_html}{inner}</div>'
+    head = f'<{title_tag} class="panel-title">{esc(title)}</{title_tag}>'
+    if actions:
+        head = f'<div class="panel-head">{head}{actions}</div>'
+    return f'<div class="panel{cls_attr}">{head}{sub_html}{inner}</div>'
 
 
 def _bars(
@@ -351,10 +357,10 @@ def landing_body(data: Landing) -> str:
         spend_sub = f'{spend_sub} ·{coverage}' if spend_sub else coverage.strip()
     band = (
         '<div class="stat-band">'
-        + _stat_tile('Jobs run', str(data.total_runs))
-        + _stat_tile('Avg cost / job', _fmt_cost(avg_cost))
-        + _stat_tile('Total spend', _fmt_cost(data.total_cost), sub=spend_sub)
-        + _stat_tile('Total tokens', _fmt_compact(total_tokens))
+        + stat_tile('Jobs run', str(data.total_runs))
+        + stat_tile('Avg cost / job', _fmt_cost(avg_cost))
+        + stat_tile('Total spend', _fmt_cost(data.total_cost), sub=spend_sub)
+        + stat_tile('Total tokens', _fmt_compact(total_tokens))
         + '</div>'
     )
 
@@ -427,25 +433,6 @@ _CHEVRON = (
     '<svg class="row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>'
 )
-
-
-def _target_pill(label: str, kind: str, *, ellipsis: bool = False) -> str:
-    """Target cell rendered exclusively from the saved run's target kind.
-
-    Older JSON and extensions may carry raw storage kinds rather than the
-    display categories emitted by metrics, so normalize here too. Unknown
-    targets are external entities, not green status dots.
-    """
-    display_kind = {
-        'orq_agent': 'agent',
-        'orq_deployment': 'deployment',
-        'openai_model': 'llm',
-        'vercel': 'deployment',
-        'callback': 'external',
-        'other': 'external',
-    }.get(kind, kind if kind in _TARGET_ICONS else 'external')
-    text = f'<span class="target-label">{esc(label)}</span>' if ellipsis else esc(label)
-    return f'<span class="target-pill" data-kind="{esc(display_kind)}">{_TARGET_ICONS[display_kind]}{text}</span>'
 
 
 # Run lifecycle → label for the solid status pill (mirrors the platform's
@@ -527,7 +514,7 @@ def _sim_row(r: Any) -> str:
         f'{r.name}, {when_text}, target {all_targets}, status {r.status}, {outcome_label}, '
         f'{r.errors} errored, goal completion {rate_text}, cost {_fmt_spend(r.cost)}'
     )
-    targets = ''.join(_target_pill(*t, ellipsis=True) for t in r.targets)
+    targets = ''.join(target_pill(*t, ellipsis=True) for t in r.targets)
     return (
         f'<a class="runs-grid-row" href="/r/{esc(r.rid)}" aria-label="{esc(label)}">'
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
@@ -567,10 +554,10 @@ def _redteam_row(r: Any) -> str:
     )
     targets_attrs = ''
     if len(r.targets) > 1:
-        targets = _target_pill(*r.targets[0], ellipsis=True) + f'<span class="target-more">+{len(r.targets) - 1}</span>'
+        targets = target_pill(*r.targets[0], ellipsis=True) + f'<span class="target-more">+{len(r.targets) - 1}</span>'
         targets_attrs = f' title="{esc(all_targets)}"'
     else:
-        targets = ''.join(_target_pill(*t, ellipsis=True) for t in r.targets)
+        targets = ''.join(target_pill(*t, ellipsis=True) for t in r.targets)
         if r.targets:
             targets_attrs = f' title="{esc(r.targets[0][0])}"'
     score_hint = f'<span class="sr-only">{esc(asr_flag)}</span>' if asr_flag else ''
@@ -588,7 +575,27 @@ def _redteam_row(r: Any) -> str:
     )
 
 
-def _run_grid(rows: list[Any], *, redteam: bool = False) -> str:
+def compare_pick_form(surface: str) -> str:
+    """The runs list's "Compare selected" form. Row checkboxes join it through
+    ``form="cmp-pick"``; ``dashboard.js`` enables the button at exactly two."""
+    return (
+        f'<form id="cmp-pick" class="cmp-pick" action="/compare/{esc(surface)}/pick" method="get">'
+        '<button type="submit" class="btn-secondary" disabled>Compare selected</button></form>'
+    )
+
+
+def _compare_pick_row(row_html: str, rid: str, name: str, *, pickable: bool) -> str:
+    """*row_html* (a row link) with its compare checkbox beside it, never inside the link."""
+    box = (
+        f'<label class="run-pick"><input type="checkbox" form="cmp-pick" name="r" value="{esc(rid)}"'
+        f' aria-label="Select {esc(name)} to compare"></label>'
+        if pickable
+        else '<span class="run-pick"></span>'
+    )
+    return f'<div class="run-pick-row">{box}{row_html}</div>'
+
+
+def _run_grid(rows: list[Any], *, redteam: bool = False, pick: bool = False) -> str:
     """Run-level table as a clickable anchor-grid — the WHOLE row links to the
     run's report. Borderless (no boxed table chrome), aligned columns.
     Shared by the Red Team + Agent Sim surfaces (identical row shape).
@@ -602,7 +609,10 @@ def _run_grid(rows: list[Any], *, redteam: bool = False) -> str:
         f'<span>{status_head}</span><span>{score_head}</span><span>Cases</span><span>Cost</span><span></span></div>'
     )
     row = _redteam_row if redteam else _sim_row
-    return f'<div class="runs-grid">{head}{"".join(map(row, rows))}</div>'
+    if not pick:
+        return f'<div class="runs-grid">{head}{"".join(map(row, rows))}</div>'
+    picked = ''.join(_compare_pick_row(row(r), r.rid, r.name, pickable=not r.error) for r in rows)
+    return f'<div class="runs-grid has-pick">{_compare_pick_row(head, "", "", pickable=False)}{picked}</div>'
 
 
 def _run_pager(surface: str, page: int, total: int, per_page: int) -> str:
@@ -669,21 +679,39 @@ def _fmt_compact(n: int) -> str:
     return str(n)
 
 
-def run_compare_control(rid: str, choices: list[tuple[str, str]], action: str) -> str:
-    """Render the on-report compare control: this run is A, pick B from the
-    other runs of its surface. ``action`` is that surface's compare URL. Empty
+def run_compare_control(rid: str, choices: list[CompareCandidate], action: str) -> str:
+    """The "any other run" form inside `compare_menu`: pick a second run of this
+    surface in the shared rich picker (name, then date and headline, searchable).
+    ``action`` is that surface's pick URL, which makes the older run A. Empty
     when there is no other run to compare against."""
-    others = [(r, name) for r, name in choices if r != rid]
+    others = [c for c in choices if c.rid != rid]
     if not others:
         return ''
-    opts = ''.join(f'<option value="{esc(r)}">{esc(name)}</option>' for r, name in others)
+    rows = [(c.rid, pick_row(c.name, f'{c.when:%Y-%m-%d} · {c.headline}')) for c in others]
+    picker = rich_pick('r', others[0].rid, rows, filterable=True)
     return (
         f'<form class="cmp-bar" action="{esc(action)}" method="get">'
-        f'<input type="hidden" name="a" value="{esc(rid)}">'
-        '<span class="cmp-bar-label">Compare with</span>'
-        f'<select name="b" aria-label="Run B">{opts}</select>'
-        '<button type="submit" class="btn-secondary">Compare</button>'
-        '</form>'
+        f'<input type="hidden" name="r" value="{esc(rid)}">'
+        f'{picker}<button type="submit" class="btn-secondary">Compare</button></form>'
+    )
+
+
+def compare_menu(rid: str, suggestions: list[CompareCandidate], choices: list[CompareCandidate], action: str) -> str:
+    """The report hero's quiet compare button: a popover with suggested earlier
+    runs, then the "any other run" picker. Empty when there is no other run."""
+    picker = run_compare_control(rid, choices, action)
+    if not picker:
+        return ''
+    items = ''.join(
+        f'<a class="cmp-menu-item" href="{esc(action)}?{esc(urlencode([("r", rid), ("r", c.rid)]))}">'
+        f'<span class="cmp-menu-name">{esc(c.name)}</span>'
+        f'<span class="cmp-menu-meta">{c.when:%Y-%m-%d} · {esc(c.headline)}</span></a>'
+        for c in suggestions
+    )
+    earlier = f'<div class="cmp-menu-label">Earlier runs</div>{items}' if items else ''
+    return (
+        '<details class="cmp-menu"><summary class="cmp-menu-btn">⇄ Compare</summary>'
+        f'<div class="cmp-menu-pop">{earlier}<div class="cmp-menu-label">Any other run</div>{picker}</div></details>'
     )
 
 
@@ -772,12 +800,14 @@ def redteam_overview_body(data: RedTeamOverview) -> str:
 def _run_overview(*, data: SimOverview | RedTeamOverview, surface: str, band: str) -> str:
     """Shared overview shell: scope, KPI strip, run grid, and pagination."""
     pager = _run_pager(surface, data.page, data.total_runs, data.per_page)
+    pick = surface == 'sim' and sum(not r.error for r in data.recent) >= 2
     panel = _panel(
         'Recent runs',
         '',
-        _run_grid(data.recent, redteam=surface == 'redteam') + pager,
+        _run_grid(data.recent, redteam=surface == 'redteam', pick=pick) + pager,
         cls='' if pager else 'panel--flush',
         title_tag='h2',
+        actions=compare_pick_form(surface) if pick else '',
     )
     scope = f'All {data.total_runs:,} runs' if data.total_runs != 1 else '1 run'
     surface_class = 'rt-overview' if surface == 'redteam' else 'sim-overview'
@@ -811,11 +841,16 @@ def runs_screen_body(rows: list[RunRow], surface: str) -> str:
             f'Run a {esc(label.lower())} job to generate one.</div>'
             '</div></section>'
         )
+    pick = surface == 'pairwise' and sum(not r.error for r in rows) >= 2
+    toolbar = f'<div class="runs-toolbar">{compare_pick_form(surface)}</div>' if pick else ''
     head = '<div class="runs-head"><span>Job</span><span>Score</span><span>Status</span><span></span></div>'
     body = ''.join(_run_row(r, show_badge=False) for r in rows)
-    return (
-        f'<section class="runs-screen"><div class="runs-card">{head}<div class="run-list">{body}</div></div></section>'
-    )
+    if pick:
+        head = _compare_pick_row(head, '', '', pickable=False)
+        body = ''.join(
+            _compare_pick_row(_run_row(r, show_badge=False), r.id, r.name, pickable=not r.error) for r in rows
+        )
+    return f'<section class="runs-screen">{toolbar}<div class="runs-card">{head}<div class="run-list">{body}</div></div></section>'
 
 
 _ARROW_LEFT = (
@@ -940,60 +975,6 @@ _OAUTH_BADGES = {
 }
 
 
-def _pick_row(title: str, note: str = '', badge: tuple[str, str] | None = None) -> str:
-    """One rich picker row: a bold title, a muted note, and an optional ``status-badge`` (class, text)."""
-    note_html = f'<span class="config-note">{esc(note)}</span>' if note else ''
-    badge_html = (
-        f'<span class="status-badge {badge[0]}"><span class="dot"></span>{esc(badge[1])}</span>' if badge else ''
-    )
-    return f'<span class="rich-pick-id"><strong>{esc(title)}</strong>{note_html}</span>{badge_html}'
-
-
-def _rich_pick(
-    name: str,
-    value: str,
-    options: Sequence[tuple[str, str]],
-    *,
-    disabled: Sequence[str] = (),
-    current: str = '',
-    describedby: str = '',
-    compact: bool = False,
-    filterable: bool = False,
-) -> str:
-    """A menu of rich rows that submits *value* through a hidden input.
-
-    Reuses the model picker's markup and script; ``data-rich`` makes the trigger
-    copy the chosen row, so the closed control keeps its note and badge.
-    *disabled* rows are listed but cannot be chosen. The trigger shows the row
-    matching *value*, else *current*. *compact* puts each row's note on the
-    title's line, for long lists.
-    """
-    selected = next((row for option, row in options if value and option.rstrip('/') == value.rstrip('/')), current)
-    buttons = ''.join(
-        f'<button type="button" class="model-option{" is-selected" if row == selected else ""}" data-model="{esc(option)}"'
-        f' data-rich aria-pressed="{"true" if row == selected else "false"}">{row}</button>'
-        for option, row in options
-    )
-    rows_off = ''.join(f'<div class="rich-pick-disabled" aria-disabled="true">{row}</div>' for row in disabled)
-    described = f' aria-describedby="{esc(describedby)}"' if describedby else ''
-    search_html = (
-        f'<input class="facet-search" type="search" placeholder="Search" aria-label="Search {esc(name.replace("_", " "))} options" autocomplete="off">'
-        '<div class="facet-values">'
-        if filterable
-        else ''
-    )
-    empty_html = '</div><p class="facet-no-results" hidden>No matches.</p>' if filterable else ''
-    return (
-        f'<span class="model-pick rich-pick{" rich-pick--compact" if compact else ""}{" rich-pick--filter" if filterable else ""}">'
-        f'<input type="hidden" name="{esc(name)}" value="{esc(value)}">'
-        f'<button type="button" id="{esc(name)}" class="model-pick-btn" aria-haspopup="true" aria-expanded="false"{described}>'
-        f'{selected}</button>'
-        f'<div class="finder-facets"><div class="facet-list">'
-        f'{search_html}{buttons}{rows_off}{empty_html}'
-        f'</div></div></span>'
-    )
-
-
 def oauth_session_field(value: str, sessions: Sequence[OAuthSession]) -> str:
     """The CLI OAuth server field: each saved CLI login with its checked token status.
 
@@ -1006,18 +987,18 @@ def oauth_session_field(value: str, sessions: Sequence[OAuthSession]) -> str:
         )
     options: list[tuple[str, str]] = []
     if all(session.server.rstrip('/') != value.rstrip('/') for session in sessions):
-        options.append((value, _pick_row(value, 'No saved login on this server', ('failed', 'No login'))))
+        options.append((value, pick_row(value, 'No saved login on this server', ('failed', 'No login'))))
     # An unreadable login has no server to submit, so it is listed but not selectable.
     disabled = [
-        _pick_row(session.host, f'Run orq auth login for {session.host}', _OAUTH_BADGES['unreadable'])
+        pick_row(session.host, f'Run orq auth login for {session.host}', _OAUTH_BADGES['unreadable'])
         for session in sessions
         if session.status == 'unreadable'
     ]
     for session in sessions:
         if session.status != 'unreadable':
             account = ' · '.join(part for part in (session.user, session.workspace) if part)
-            options.append((session.server, _pick_row(session.host, account, _OAUTH_BADGES[session.status])))
-    return '<label class="settings-auth-detail-label" for="orq_oauth_server">CLI session</label>' + _rich_pick(
+            options.append((session.server, pick_row(session.host, account, _OAUTH_BADGES[session.status])))
+    return '<label class="settings-auth-detail-label" for="orq_oauth_server">CLI session</label>' + rich_pick(
         'orq_oauth_server', value, options, disabled=disabled
     )
 
@@ -1036,21 +1017,21 @@ def oauth_scope_field(scope: OAuthScopes, workspace: str, project_id: str) -> st
     if workspace not in workspace_ids:
         workspace = ''
     selected_id = workspace_ids.get(workspace)
-    workspaces = [(item.key, _pick_row(item.key)) for item in scope.workspaces]
-    projects = [('', _pick_row('All projects'))]
+    workspaces = [(item.key, pick_row(item.key)) for item in scope.workspaces]
+    projects = [('', pick_row('All projects'))]
     projects.extend(
-        (item.id, _pick_row(item.name, item.id)) for item in scope.projects if item.workspace_id == selected_id
+        (item.id, pick_row(item.name, item.id)) for item in scope.projects if item.workspace_id == selected_id
     )
     if not scope.error and not any(option == project_id for option, _ in projects):
         project_id = ''
-    project_current = _pick_row(project_id) if scope.error and project_id else projects[0][1]
+    project_current = pick_row(project_id) if scope.error and project_id else projects[0][1]
     error_html = f'<span class="settings-error" role="alert">{esc(scope.error)}</span>' if scope.error else ''
     placeholder = '<span class="rich-pick-placeholder">Choose a workspace</span>'
     return (
         '<label class="settings-auth-detail-label" for="orq_workspace">Workspace</label>'
-        f'{_rich_pick("orq_workspace", workspace, workspaces, current=placeholder, filterable=True)}'
+        f'{rich_pick("orq_workspace", workspace, workspaces, current=placeholder, filterable=True)}'
         '<label class="settings-auth-detail-label" for="orq_project_id">Project</label>'
-        f'{_rich_pick("orq_project_id", project_id, projects, current=project_current, filterable=True)}{error_html}'
+        f'{rich_pick("orq_project_id", project_id, projects, current=project_current, filterable=True)}{error_html}'
     )
 
 
@@ -1065,18 +1046,18 @@ def profile_field(chosen: str, profiles: Sequence[Any], *, describedby: str = ''
     disabled: list[str] = []
     current = '<span class="rich-pick-placeholder">Choose a profile</span>'
     if chosen and all(profile.name != chosen for profile in profiles):
-        current = _pick_row(chosen, 'Not in the Orq CLI any more', ('failed', 'Unavailable'))
+        current = pick_row(chosen, 'Not in the Orq CLI any more', ('failed', 'Unavailable'))
         disabled.append(current)
     for profile in profiles:
         server = profile.server or 'Default Orq server'
         if '*' in profile.api_key:
-            row = _pick_row(profile.name, server, ('failed', 'Key hidden'))
+            row = pick_row(profile.name, server, ('failed', 'Key hidden'))
             disabled.append(row)
             if profile.name == chosen:
                 current = row
         else:
-            options.append((profile.name, _pick_row(profile.name, server)))
-    return _rich_pick(
+            options.append((profile.name, pick_row(profile.name, server)))
+    return rich_pick(
         'orq_profile', chosen, options, disabled=disabled, current=current, describedby=describedby, compact=True
     )
 
@@ -1474,148 +1455,12 @@ _SLIDERS_ICON = (
     '<line x1="17" y1="16" x2="23" y2="16"/>'
     '</svg>'
 )
-_FILTER_CHEVRON = (
-    '<svg class="filter-dd-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none"'
-    ' stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-    '<path d="m6 9 6 6 6-6"/></svg>'
-)
 
 # Goal-outcome chip dot colors (spec: Achieved green-600, Not achieved red-600).
 _GOAL_OUTCOME_DOT_CLASS: dict[str, str] = {'Achieved': 'chip-dot-green', 'Not achieved': 'chip-dot-red'}
 # Visible chip text: the submitted values stay Achieved / Not achieved (URLs and
 # saved links use them), the label matches the "Goal met / missed" badges.
 GOAL_OUTCOME_LABEL: dict[str, str] = {'Achieved': 'Goal met', 'Not achieved': 'Goal missed'}
-
-
-def _filter_input_id(name: str, value: str) -> str:
-    """Stable per (name, value) input id so htmx restores focus to the same control after a swap."""
-    return f'fc-{name}-{hashlib.sha1(value.encode(), usedforsecurity=False).hexdigest()[:8]}'
-
-
-def _chip(name: str, value: str, *, checked: bool, dot_cls: str, label: str | None = None) -> str:
-    """One chip toggle: a <label>-wrapped visually-hidden checkbox.
-
-    *label* is the visible text; it defaults to *value* (the submitted value).
-    """
-    checked_attr = ' checked' if checked else ''
-    active_cls = ' is-active' if checked else ''
-    chip_id = _filter_input_id(name, value)
-    return (
-        f'<label class="filter-chip{active_cls}">'
-        f'<input type="checkbox" id="{esc(chip_id)}" class="filter-chip-input" name="{esc(name)}"'
-        f' value="{esc(value)}"{checked_attr}>'
-        f'<span class="filter-chip-dot {dot_cls}" aria-hidden="true"></span>'
-        f'<span class="filter-chip-check {dot_cls}" aria-hidden="true">✓</span>'
-        f'<span class="filter-chip-label">{esc(value if label is None else label)}</span>'
-        f'</label>'
-    )
-
-
-def _dropdown(dim: str, label: str, dim_opts: list[str], sel: list[str]) -> str:
-    """One Persona/Scenario <details> dropdown with a stable id.
-
-    ``sel`` empty means "all selected" (the default filter-route behaviour);
-    the trigger status/label reflect that.
-    """
-    selected_set = set(sel) if sel else set(dim_opts)
-    n_selected = len(selected_set)
-    n_total = len(dim_opts)
-    if n_selected == n_total:
-        status_cls, status_label, value_cls = 'is-all', 'All', 'filter-dd-value'
-    elif n_selected == 0:
-        status_cls, status_label, value_cls = 'is-none', 'None', 'filter-dd-value is-none'
-    else:
-        status_cls, status_label, value_cls = 'is-partial', f'{n_selected} selected', 'filter-dd-value is-engaged'
-
-    rows = ''.join(
-        f'<label class="filter-dd-row">'
-        f'<input type="checkbox" id="{esc(_filter_input_id(dim, opt))}" name="{esc(dim)}" value="{esc(opt)}"'
-        f'{" checked" if opt in selected_set else ""}>'
-        f'<span>{esc(opt)}</span>'
-        f'</label>'
-        for opt in dim_opts
-    )
-    return (
-        f'<details id="filter-dd-{esc(dim)}" class="filter-dd">'
-        f'<summary class="filter-dd-trigger">'
-        f'<span class="filter-dd-status {status_cls}"></span>'
-        f'<span class="filter-dd-name">{esc(label)}</span>'
-        f'<span class="{value_cls}">{esc(status_label)}</span>'
-        f'{_FILTER_CHEVRON}'
-        f'</summary>'
-        f'<div class="filter-dd-menu">{rows}</div>'
-        f'</details>'
-    )
-
-
-def _fmt_range_value(value: float, step: str) -> str:
-    """Format a range input's numeric attribute: integers for raw counts
-    (``step="1"``), compact decimals for score thresholds (``step="0.05"``)."""
-    if step == '1':
-        return str(int(value))
-    return f'{value:g}'
-
-
-def _range_engaged(sel: list[str], *, min_val: float, max_val: float, floor: bool) -> bool:
-    """True when a range control is actively constraining results, i.e. its
-    value differs from the no-op default bound (``min_val`` for floors,
-    ``max_val`` for ceilings). Absent/unparseable selections are not engaged."""
-    if not sel:
-        return False
-    try:
-        value = float(sel[0])
-    except (ValueError, TypeError):
-        return False
-    return value != (min_val if floor else max_val)
-
-
-def _range_control(
-    dim: str,
-    label: str,
-    *,
-    min_val: float,
-    max_val: float,
-    step: str,
-    sel: list[str],
-    floor: bool,
-    show_max: bool = False,
-) -> str:
-    """One min/max range control shared by raw-count and score thresholds.
-
-    ``floor`` selects both the unset ("no-op") end of the range — ``min_val``
-    for a floor (e.g. min turns), ``max_val`` for a ceiling (e.g. max goal
-    score) — and the readout glyph (``≥`` for floors, ``≤`` for ceilings).
-    An absent selection renders the default bound numerically (never "all").
-    ``show_max`` appends the slider's upper bound beside the readout (e.g.
-    min-turns shows the run's max turns). The readout gains ``is-engaged`` when
-    the slider is moved off its no-op bound, so an active filter reads at a
-    glance without comparing numbers.
-    """
-    raw = sel[0] if sel else None
-    default = min_val if floor else max_val
-    try:
-        value = float(raw) if raw is not None else default
-    except (ValueError, TypeError):
-        value = default
-    engaged = _range_engaged(sel, min_val=min_val, max_val=max_val, floor=floor)
-    readout_cls = 'filter-slider-readout is-engaged' if engaged else 'filter-slider-readout'
-    glyph = '≥' if floor else '≤'
-    readout = f'{glyph} {_fmt_range_value(value, step)}'
-    max_span = f'<span class="filter-slider-max">/ {_fmt_range_value(max_val, step)}</span>' if show_max else ''
-    # data-glyph / data-default let dashboard.js update the readout live on
-    # `input` (while dragging), before the HTMX `change` round-trip.
-    return (
-        f'<div class="filter-group" data-dim="{esc(dim)}">'
-        f'<label class="filter-label">{esc(label)}</label>'
-        f'<div class="filter-slider-row">'
-        f'<input type="range" class="filter-slider" name="{esc(dim)}" min="{_fmt_range_value(min_val, step)}"'
-        f' max="{_fmt_range_value(max_val, step)}" step="{esc(step)}" value="{_fmt_range_value(value, step)}"'
-        f' data-glyph="{glyph}" data-default="{_fmt_range_value(default, step)}">'
-        f'<span class="{readout_cls}">{esc(readout)}</span>'
-        f'{max_span}'
-        f'</div>'
-        f'</div>'
-    )
 
 
 def _render_sim_filter_rail(
@@ -1650,7 +1495,7 @@ def _render_sim_filter_rail(
     goal_opts = [o for o in opts.get('goal_outcome', []) if o in _GOAL_OUTCOME_DOT_CLASS]
     goal_sel = set(selections.get('goal_outcome', []))
     goal_chips = ''.join(
-        _chip(
+        chip(
             'goal_outcome',
             opt,
             checked=(opt in goal_sel),
@@ -1663,18 +1508,18 @@ def _render_sim_filter_rail(
     term_opts = opts.get('terminated_by', [])
     term_sel = set(selections.get('terminated_by', [])) or set(term_opts)
     term_chips = ''.join(
-        _chip('terminated_by', opt, checked=(opt in term_sel), dot_cls='chip-dot-jade') for opt in term_opts
+        chip('terminated_by', opt, checked=(opt in term_sel), dot_cls='chip-dot-jade') for opt in term_opts
     )
 
-    persona_dd = _dropdown('persona', 'Persona', opts.get('persona', []), selections.get('persona', []))
-    scenario_dd = _dropdown('scenario', 'Scenario', opts.get('scenario', []), selections.get('scenario', []))
+    persona_dd = dropdown('persona', 'Persona', opts.get('persona', []), selections.get('persona', []))
+    scenario_dd = dropdown('scenario', 'Scenario', opts.get('scenario', []), selections.get('scenario', []))
 
     # Rule-violation chip: opt-in, so unchecked unless explicitly selected.
     rule_sel = set(selections.get('rule_broken', []))
-    rule_chip = _chip('rule_broken', 'yes', checked=('yes' in rule_sel), dot_cls='chip-dot-red')
+    rule_chip = chip('rule_broken', 'yes', checked=('yes' in rule_sel), dot_cls='chip-dot-red')
 
     # Goal-score ceiling (ceiling control: unset default is 1.0, i.e. "all").
-    goal_score_ctrl = _range_control(
+    goal_score_ctrl = range_control(
         'max_goal_score',
         'Max Goal Score',
         min_val=0.0,
@@ -1690,7 +1535,7 @@ def _render_sim_filter_rail(
     max_turns = int(opts.get('max_turns', ['1'])[0] or 1)
     min_turns_ctrl = ''
     if max_turns > 1:
-        min_turns_ctrl = _range_control(
+        min_turns_ctrl = range_control(
             'min_turns',
             'Min. Turns',
             min_val=1,
@@ -1709,9 +1554,9 @@ def _render_sim_filter_rail(
     max_total_tokens = int(opts.get('max_total_tokens', ['0'])[0] or 0)
     if max_total_tokens > 0:
         tok_sel = selections.get('min_total_tokens', [])
-        more_active += _range_engaged(tok_sel, min_val=0, max_val=max_total_tokens, floor=True)
+        more_active += range_engaged(tok_sel, min_val=0, max_val=max_total_tokens, floor=True)
         more_rows.append(
-            _range_control(
+            range_control(
                 'min_total_tokens',
                 'Min. Total Tokens',
                 min_val=0,
@@ -1728,9 +1573,9 @@ def _render_sim_filter_rail(
         dim_key = sim_metric_dim_key(metric.key, high_is_risky=metric.high_is_risky)
         prefix = 'Min.' if metric.high_is_risky else 'Max.'
         metric_sel = selections.get(dim_key, [])
-        more_active += _range_engaged(metric_sel, min_val=0.0, max_val=1.0, floor=metric.high_is_risky)
+        more_active += range_engaged(metric_sel, min_val=0.0, max_val=1.0, floor=metric.high_is_risky)
         more_rows.append(
-            _range_control(
+            range_control(
                 dim_key,
                 f'{prefix} {metric.label.title()}',
                 min_val=0.0,
@@ -1752,7 +1597,7 @@ def _render_sim_filter_rail(
             f'<summary class="filter-dd-trigger">'
             f'<span class="filter-dd-name">More filters</span>'
             f'{badge}'
-            f'{_FILTER_CHEVRON}'
+            f'{FILTER_CHEVRON}'
             f'</summary>'
             f'<div class="filter-dd-more-body">{"".join(more_rows)}</div>'
             f'</details>'
@@ -1834,14 +1679,14 @@ def _render_redteam_filter_rail(
     result_opts = opts.get('result', [])
     result_sel = set(selections.get('result', []))
     result_chips = ''.join(
-        _chip('result', opt, checked=(opt in result_sel), dot_cls=_RESULT_DOT_CLASS.get(opt, 'chip-dot-gray'))
+        chip('result', opt, checked=(opt in result_sel), dot_cls=_RESULT_DOT_CLASS.get(opt, 'chip-dot-gray'))
         for opt in result_opts
     )
 
     severity_opts = opts.get('severity', [])
     severity_sel = set(selections.get('severity', [])) or set(severity_opts)
     severity_chips = ''.join(
-        _chip(
+        chip(
             'severity',
             opt,
             checked=(opt in severity_sel),
@@ -1855,7 +1700,7 @@ def _render_redteam_filter_rail(
     max_turns = int(opts.get('max_turns', ['1'])[0] or 1)
     slider_html = ''
     if max_turns > 1:
-        slider_html = _range_control(
+        slider_html = range_control(
             'min_turns',
             'Min. Turns',
             min_val=1,
@@ -1866,25 +1711,25 @@ def _render_redteam_filter_rail(
             show_max=True,
         )
 
-    category_dd = _dropdown('category', 'Category', opts.get('category', []), selections.get('category', []))
+    category_dd = dropdown('category', 'Category', opts.get('category', []), selections.get('category', []))
 
     agent_opts = opts.get('agent', [])
     agent_dd = ''
     if len(agent_opts) > 1:
-        agent_dd = _dropdown('agent', 'Agent', agent_opts, selections.get('agent', []))
+        agent_dd = dropdown('agent', 'Agent', agent_opts, selections.get('agent', []))
 
     more_rows = ''.join([
-        _dropdown('technique', 'Technique', opts.get('technique', []), selections.get('technique', [])),
-        _dropdown(
+        dropdown('technique', 'Technique', opts.get('technique', []), selections.get('technique', [])),
+        dropdown(
             'delivery_method', 'Delivery Method', opts.get('delivery_method', []), selections.get('delivery_method', [])
         ),
-        _dropdown('vulnerability', 'Vulnerability', opts.get('vulnerability', []), selections.get('vulnerability', [])),
+        dropdown('vulnerability', 'Vulnerability', opts.get('vulnerability', []), selections.get('vulnerability', [])),
     ])
     more_dd = (
         f'<details id="filter-dd-more" class="filter-dd filter-dd-more">'
         f'<summary class="filter-dd-trigger">'
         f'<span class="filter-dd-name">More filters</span>'
-        f'{_FILTER_CHEVRON}'
+        f'{FILTER_CHEVRON}'
         f'</summary>'
         f'<div class="filter-dd-more-body">{more_rows}</div>'
         f'</details>'
@@ -1941,12 +1786,12 @@ def _render_pairwise_filter_rail(
     winner_opts = opts.get('winner', [])
     winner_sel = set(selections.get('winner', [])) or set(winner_opts)
     winner_chips = ''.join(
-        _chip('winner', opt, checked=(opt in winner_sel), dot_cls=dot)
+        chip('winner', opt, checked=(opt in winner_sel), dot_cls=dot)
         for opt, dot in zip(winner_opts, winner_dots, strict=False)
     )
 
     panel_chips = ''.join(
-        _chip(dim, 'yes', checked=('yes' in selections.get(dim, [])), dot_cls=dot, label=label)
+        chip(dim, 'yes', checked=('yes' in selections.get(dim, [])), dot_cls=dot, label=label)
         for dim, label, dot in (
             ('split', 'Judges split', 'chip-dot-amber'),
             ('thrown_out', 'Vote thrown out', 'chip-dot-red'),
@@ -1954,7 +1799,7 @@ def _render_pairwise_filter_rail(
         )
     )
 
-    judge_dd = _dropdown('judge', 'Judge', opts.get('judge', []), selections.get('judge', []))
+    judge_dd = dropdown('judge', 'Judge', opts.get('judge', []), selections.get('judge', []))
 
     filtered = shown is not None and total is not None and shown < total
     counter = f'{shown} of {total} comparisons' if filtered else 'Showing all comparisons'

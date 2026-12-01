@@ -27,7 +27,7 @@ from evaluatorq.common.orq_client import (
 )
 from evaluatorq.common.private_files import ensure_private_directory, write_private_atomic
 from evaluatorq.common.run_store_dir import get_store_dir
-from evaluatorq.dashboard.auth import DashboardAuth, build_auth_clients, resolve_dashboard_auth
+from evaluatorq.dashboard.auth import DashboardAuth, auth_or_reason, build_auth_clients, resolve_dashboard_auth
 from evaluatorq.dashboard.insights_launch import (
     FINDER_EXPORT_REFERENCE_DIR,
     get_finder_exports_dir,
@@ -313,12 +313,9 @@ def _api_available(app: Any) -> bool:
 
 
 def _unavailable_reason(app: Any) -> str:
-    try:
-        auth = selected_dashboard_auth(app)
-    except ValueError as exc:
-        return str(exc)
-    if auth.method == 'environment' and not auth.api_key:
-        return 'ORQ_API_KEY is not set. Choose an authentication method in Settings.'
+    _, reason = auth_or_reason(lambda: selected_dashboard_auth(app))
+    if reason is not None:
+        return reason
     failure = getattr(app.state, 'finder_unavailable_reason', None)
     if failure:
         return str(failure)
@@ -1048,9 +1045,9 @@ def register_finder_routes(app: Any) -> None:  # noqa: C901
                 return tuple(record for record in records.values() if record is not None)
 
             if str(form.get('scope') or 'new') == 'within':
-                explorer = store.explorer
-                explorer_view = await explorer.view() if explorer is not None else None
-                if explorer is None or explorer_view is None or not explorer_view.rows:
+                within_explorer = store.explorer
+                explorer_view = await within_explorer.view() if within_explorer is not None else None
+                if within_explorer is None or explorer_view is None or not explorer_view.rows:
                     current_snapshot = await store.snapshot()
                     return _html(
                         render_fragment(
@@ -1083,7 +1080,7 @@ def register_finder_routes(app: Any) -> None:  # noqa: C901
                     return await hydrate_explorer_rows(ids)
 
                 async def loaded_traces_limited(limit: int) -> tuple[TraceRecord, ...]:
-                    records, missing = await explorer.records_until_usable(
+                    records, missing = await within_explorer.records_until_usable(
                         ids, generation=explorer_view.generation, limit=limit
                     )
                     if missing:

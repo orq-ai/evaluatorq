@@ -17,7 +17,9 @@ from evaluatorq.common import model_catalogue, model_frontier, retry
 from tests.common.garden_fakes import card
 
 from evaluatorq.common.model_frontier import (
+    CONTRIBUTOR_REASON,
     MAX_BLEND,
+    PRICE_MIXES,
     MIN_SEAT_INDEX,
     NEVER_SEAT,
     NO_STRUCTURED_VERDICT,
@@ -168,15 +170,16 @@ class TestDefaultEffortRanking:
 
 
 class TestPrice:
-    def test_price_is_the_three_to_one_blend_of_the_rates(self):
+    def test_price_is_the_agentic_blend_of_the_rates(self):
         m = ScoredModel(router_id='x/a', intelligence_index=40.0, input_price=1.0, output_price=5.0)
 
-        assert m.price == pytest.approx(2.0)
+        # No cache rate on the card, so reads price at the input rate: (7 * 1 + 2 * 1 + 1 * 5) / 10.
+        assert m.price == pytest.approx(1.4)
 
     def test_pareto_score_is_default_index_per_blended_dollar(self):
         m = ScoredModel(router_id='x/a', intelligence_index=40.0, input_price=1.0, output_price=5.0)
 
-        assert m.pareto_score == pytest.approx(20.0)
+        assert m.pareto_score == pytest.approx(40.0 / 1.4)
 
     def test_pareto_score_is_none_only_for_a_free_card(self):
         free = ScoredModel(router_id='x/a', intelligence_index=40.0, input_price=0.0, output_price=5.0)
@@ -323,14 +326,34 @@ def test_a_host_that_answers_schemas_in_prose_loses_the_cheap_seat_to_one_that_d
     assert [m.router_id for m in rank_cheapest_top(garden, lambda rid: 'm')] == ['host/m-1']
 
 
+def test_the_ceiling_is_on_the_agentic_price_not_the_list_price():
+    """A cheap cache read seats a card whose 3:1 list price is over the ceiling, and the lack of one refuses the reverse."""
+    cached = ScoredModel(
+        router_id='a/cached', intelligence_index=30.0, input_price=1.0, output_price=1.0, cache_read_price=0.1
+    )
+    uncached = ScoredModel(router_id='b/uncached', intelligence_index=40.0, input_price=0.8, output_price=0.05)
+    assert PRICE_MIXES['list'].price(cached) > MAX_BLEND > cached.price
+    assert PRICE_MIXES['list'].price(uncached) < MAX_BLEND < uncached.price
+    garden = {m.router_id: m for m in (cached, uncached)}
+    assert [m.router_id for m in rank_cheapest_top(garden, lambda rid: rid.split('/')[0])] == ['a/cached']
+
+
 class TestManualModelCards:
     def test_every_entry_is_comparable(self):
         for router_id, model in with_manual_cards({}).items():
             assert model.router_id in MANUAL_MODEL_CARDS
             assert not model.free, router_id
 
-    def test_the_live_catalogue_leads_when_it_lists_the_route(self):
-        router_id = next(iter(MANUAL_MODEL_CARDS))
+    def test_an_entry_without_a_cache_rate_says_its_reads_bill_at_input(self):
+        for router_id, model in with_manual_cards({}).items():
+            if 'cache_read_price' not in MANUAL_MODEL_CARDS[router_id]:
+                assert model.cache_read_rate() == (model.input_price, 'input'), router_id
+
+    def test_the_live_catalogue_leads_when_it_lists_the_route(self, monkeypatch):
+        router_id = 'vendor/manual'
+        monkeypatch.setitem(
+            MANUAL_MODEL_CARDS, router_id, {'input_price': 1.0, 'output_price': 5.0, 'intelligence_index': 40.0}
+        )
         live = scored(router_id, 99.0, 0.5)
 
         assert with_manual_cards({router_id: live})[router_id] is live
@@ -502,7 +525,10 @@ class TestEffortCapture:
 
     def test_a_headline_is_placed_on_the_one_rung_with_its_index(self):
         """Without a scored default, an equal index is the only evidence of where the headline was measured."""
-        rungs = {'none': {'intelligence_index': 11.7, 'index_version': 'v5'}, 'reasoning': {'intelligence_index': 14.8, 'index_version': 'v5'}}
+        rungs = {
+            'none': {'intelligence_index': 11.7, 'index_version': 'v5'},
+            'reasoning': {'intelligence_index': 14.8, 'index_version': 'v5'},
+        }
         model = scored_model_from_card(card('p', 'm', index=14.8, reasoning_efforts=rungs))
 
         assert model is not None
@@ -510,7 +536,10 @@ class TestEffortCapture:
         assert not headline_contradicts_its_own_rung(model)
 
     def test_a_scored_default_wins_over_an_equal_index_on_another_rung(self):
-        rungs = {'medium': {'intelligence_index': 30.0, 'index_version': 'v5'}, 'high': {'intelligence_index': 40.0, 'index_version': 'v5'}}
+        rungs = {
+            'medium': {'intelligence_index': 30.0, 'index_version': 'v5'},
+            'high': {'intelligence_index': 40.0, 'index_version': 'v5'},
+        }
         model = scored_model_from_card(
             _effort_card(40.0, default_effort='medium', default_effort_scored=True, reasoning_efforts=rungs)
         )
@@ -525,7 +554,10 @@ class TestEffortCapture:
         assert model is None
 
     def test_two_rungs_on_the_headline_index_place_it_nowhere(self):
-        rungs = {'high': {'intelligence_index': 30.0, 'index_version': 'v5'}, 'max': {'intelligence_index': 30.0, 'index_version': 'v5'}}
+        rungs = {
+            'high': {'intelligence_index': 30.0, 'index_version': 'v5'},
+            'max': {'intelligence_index': 30.0, 'index_version': 'v5'},
+        }
         model = scored_model_from_card(_effort_card(30.0, default_effort='medium', reasoning_efforts=rungs))
 
         assert model is None
@@ -655,7 +687,10 @@ class TestLiveGarden:
     @pytest.mark.asyncio
     async def test_a_persistent_503_raises_and_is_not_cached(self, monkeypatch):
         monkeypatch.setattr(retry.asyncio, 'sleep', _no_sleep)
-        _serve(monkeypatch, [httpx.Response(503)] * retry.MAX_RETRY_ATTEMPTS + [{'data': [card('a', 'one')], 'has_more': False}])
+        _serve(
+            monkeypatch,
+            [httpx.Response(503)] * retry.MAX_RETRY_ATTEMPTS + [{'data': [card('a', 'one')], 'has_more': False}],
+        )
 
         with pytest.raises(httpx.HTTPStatusError):
             await model_frontier.public_cards()
@@ -770,7 +805,11 @@ class TestLiveGarden:
                         card('c', 'free-text', pricing={}),
                         card('d', 'unscored', index=None, pricing={}),
                         card('e', 'plain', **NO_LADDER),
-                        card('f', 'off-rung', reasoning_efforts={'high': {'intelligence_index': 12.0, 'index_version': 'v5'}}),
+                        card(
+                            'f',
+                            'off-rung',
+                            reasoning_efforts={'high': {'intelligence_index': 12.0, 'index_version': 'v5'}},
+                        ),
                     ],
                     'has_more': False,
                 }
@@ -843,7 +882,13 @@ class TestMalformedScores:
 
     @pytest.mark.parametrize('rung', ['n/a', True, float('nan')])
     def test_a_bad_rung_is_dropped_and_the_card_survives(self, rung):
-        card_ = self.card_with(40, {'low': {'intelligence_index': rung, 'index_version': 'v5'}, 'high': {'intelligence_index': 40, 'index_version': 'v5'}})
+        card_ = self.card_with(
+            40,
+            {
+                'low': {'intelligence_index': rung, 'index_version': 'v5'},
+                'high': {'intelligence_index': 40, 'index_version': 'v5'},
+            },
+        )
         garden = model_frontier.garden_from_cards([card_, card('q', 'other')])
         assert set(garden) == {'p/m', 'q/other'}
         assert garden['p/m'].effort_indices == {'high': 40.0}
@@ -885,3 +930,8 @@ class TestSmallRobustness:
             'a/ok-1': scored('a/ok-1', 40, 0.5),
         }
         assert [m.router_id for m in rank_cheapest_top(garden, family_of, 1.0)] == ['a/ok-1']
+
+
+def test_a_contributor_listing_is_never_seated():
+    contributor = scored('meta/muse-spark-1.3-contributor', 40.0, 0.1)
+    assert unseatable_reason(contributor) == CONTRIBUTOR_REASON

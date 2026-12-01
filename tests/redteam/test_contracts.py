@@ -116,8 +116,9 @@ class TestInferFramework:
     def test_owasp_prefixed(self) -> None:
         assert infer_framework('OWASP-ASI05') == 'OWASP-ASI'
 
-    def test_unknown(self) -> None:
-        assert infer_framework('CUSTOM01') == 'unknown'
+    def test_unmapped_code_goes_to_custom_framework(self) -> None:
+        # RES-1479: an unmapped code used to give 'unknown', which crashed report assembly.
+        assert infer_framework('CUSTOM01') == 'Custom'
 
 
 class TestNormalizeFramework:
@@ -194,7 +195,7 @@ class TestDynamicFixture:
         report2 = RedTeamReport.model_validate(dumped)
         assert report2.total_results == report.total_results
         assert len(report2.results) == len(report.results)
-        for r1, r2 in zip(report.results, report2.results):
+        for r1, r2 in zip(report.results, report2.results, strict=True):
             assert r1.attack.id == r2.attack.id
             assert r1.vulnerable == r2.vulnerable
 

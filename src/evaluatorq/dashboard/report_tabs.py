@@ -16,6 +16,7 @@ import re
 from typing import TYPE_CHECKING, Any, cast
 
 from evaluatorq.common.reports import esc
+from evaluatorq.common.structured_output import sum_usage_coverage
 from evaluatorq.dashboard.trace_links import run_trace_url, trace_link_button
 from evaluatorq.simulation.metrics import TURN_METRICS, is_errored_result
 
@@ -906,6 +907,31 @@ def _sim_breakdown_table(
     return panel(title, f'<div class="sim-bd-table">{table}</div>', sub=denominator_note)
 
 
+def _sim_heat_cell_count(cell: dict) -> str:
+    """The conversation count under a heatmap value, with the cell's counts and both rates on hover.
+
+    Empty for a cell of one conversation: there is nothing to average, and a
+    count of 1 must not read as evidence of reliability.
+    """
+    from evaluatorq.common.reports.html_helpers import pct
+    from evaluatorq.simulation.reports.sections import achieved_of_n
+
+    n = cell.get('n') or 0
+    if n <= 1:
+        return ''
+    completed = cell.get('completed_conversations', 0)
+    errored = cell.get('errored_conversations', 0)
+    score, rate = cell.get('avg_score'), cell.get('success_rate')
+    parts = [f'{n} conversations', f'{completed} completed', f'{errored} errored']
+    if score is not None:
+        parts.append(f'mean goal-completion score {pct(score)}')
+    if rate is not None:
+        achieved = achieved_of_n(cell).strip('()')
+        parts.append(f'goal achieved in {achieved} ({pct(rate)})')
+    title = esc(' · '.join(parts))
+    return f'<span class="rk-heat-n" style="margin-left:8px;font-size:11px;font-weight:400;opacity:.85" title="{title}">n={n}</span>'
+
+
 def _sim_heat_cell_trigger(rid: str, entity_context: dict[str, Any]) -> Callable[[dict, str], str]:
     """Heatmap cell renderer: the value opens the cell's conversations in the drawer.
 
@@ -920,13 +946,15 @@ def _sim_heat_cell_trigger(rid: str, entity_context: dict[str, Any]) -> Callable
             key=lambda e: (e.goal_completion_score, e.index),
         )
         if not entries:
-            return text
+            return text + _sim_heat_cell_count(cell)
         n = len(entries)
+        # Inside the visible button: the button fills the cell, so anything after it wraps underneath.
+        count = _sim_heat_cell_count(cell)
         label = f'Open {n} conversation{"s" if n != 1 else ""}: {cell.get("persona")} × {cell.get("scenario")}'  # noqa: RUF001
         buttons = [
             f'<button type="button" class="rk-heat-trigger" data-sim-entity-trigger data-entity-kind="conversation" '
             f'data-drawer-url="/r/{esc(rid)}/sim/transcript?idx={int(e.index)}"'
-            + (f' aria-label="{esc(label)}">{text}' if i == 0 else ' hidden tabindex="-1">')
+            + (f' aria-label="{esc(label)}">{text}{count}' if i == 0 else ' hidden tabindex="-1">')
             + '</button>'
             for i, e in enumerate(entries)
         ]
@@ -962,7 +990,9 @@ def _sim_breakdown(
                 d.get('scenarios', []),
                 d.get('cells', []),
                 value_key='avg_score',
-                render_value=None if standalone else _sim_heat_cell_trigger(rid, entity_context),
+                render_value=(lambda cell, text: text + _sim_heat_cell_count(cell))
+                if standalone
+                else _sim_heat_cell_trigger(rid=rid, entity_context=entity_context),
             ),
             sub='Red → yellow → green as the average goal-completion score rises. Click a cell to read its conversations.',
             info=(
@@ -970,7 +1000,10 @@ def _sim_breakdown(
                 "agent across that persona × scenario's conversations — a continuous measure of "  # noqa: RUF001
                 'how fully the goal was met, not a count of goals achieved. 100% = the goal was '
                 'fully accomplished in every conversation; a single half-met conversation reads '
-                '~50%. The binary pass/fail rate is shown separately as "Goal rate" in the tables below.'
+                '~50%. The binary pass/fail rate is shown separately as "Goal rate" in the tables below. '
+                'A cell that averages several conversations shows how many as n; hover it for the completed '
+                'and errored counts. A cell without n is a single conversation, which says nothing about '
+                'how often the agent gets it right.'
             ),
         )
 
@@ -1728,15 +1761,45 @@ def _sim_hero(run: SimulationRun, compare_html: str = '', *, target_label: str |
     # KPI cards intentionally omitted: the same metrics render in the 5-card
     # band inside the Overview tab (_sim_kpi_band), so a hero band duplicated
     # them above the tabs. Hero is now just title + subtitle.
+    from evaluatorq.common.reports.icons import target_pill
+    from evaluatorq.dashboard.metrics import sim_target
+    from evaluatorq.dashboard.report_kit import hero_cost_line
+
+    # Without run_name, an old report falls back to the kind label ("Orq agent")
+    # instead of repeating the title above it.
+    label, kind = sim_target({
+        'target': run.target,
+        'target_model': run.target_model,
+        'target_kind': run.target_kind,
+        'results': [{'metadata': r.metadata} for r in run.results],
+    })
+    target = (target_label or label, kind)  # an export's --target-label wins
     run_btn = trace_link_button(run_trace_url(run.run_id, run.experiment_url), 'View all run traces ↗')
-    inner = run_btn + trace_link_button(run.experiment_url, 'Open experiment in Orq') + compare_html
+    inner = run_btn + trace_link_button(run.experiment_url, 'Open experiment in Orq')
     actions = f'<div class="report-hero-actions">{inner}</div>' if inner else ''
+    # Whole-run figures, like the run's saved totals: the hero does not follow the filter.
+    # A run saved before the run-level totals existed falls back to the per-conversation
+    # sums, the same figure the runs list shows, marked as a lower bound over the
+    # conversations that reported a cost.
+    total_usage, total_missing = run.token_usage_total, 0
+    if total_usage is None or total_usage.total_cost is None:
+        total_usage, total_missing = sum_usage_coverage([r.token_usage for r in run.results], require_cost=True)
+    target_sum, target_missing = sum_usage_coverage([r.target_token_usage for r in run.results], require_cost=True)
+    cost_html = hero_cost_line(
+        total_usage,
+        target=run.target_token_usage if run.target_token_usage is not None else target_sum,
+        total_missing=total_missing,
+        target_missing=target_missing,
+        items=len(run.results),
+    )
     return (
         '<header class="report-hero">'
         '<p class="report-hero-kicker">Agent Simulation</p>'
         f'<h2 class="report-hero-title">{esc(run.run_name)}</h2>'
-        f'<p class="report-hero-sub">target {esc(target_label or run.target_kind)}</p>'
-        f'{actions}</header>'
+        '<div class="report-hero-meta">'
+        '<p class="report-hero-sub report-hero-target"><span class="report-hero-target-label">Target</span>'
+        f'{target_pill(*target)}</p>{cost_html}</div>'
+        f'{actions}{compare_html}</header>'
     )
 
 
@@ -2577,10 +2640,30 @@ def _rt_config(by_kind: dict[str, Any], report: RedTeamReport) -> str:
                 f'<section class="rt-judge-failures"><h4>Judge failure reasons</h4><ul>{reasons}</ul></section>'
             )
 
+    # Coerced verdicts are counted for one judge and for a panel, so this row does not depend on jury health.
+    from evaluatorq.redteam.reports.converters import sample_count
+
+    coerced = summary_data.get('samples_with_coerced_verdict') or 0
+    coerced_html = ''
+    if coerced:
+        coerced_html = (
+            '<div class="rt-config-methodology-row">'
+            '<span class="rt-config-methodology-label">JUDGE VERDICTS</span>'
+            + meta_grid([
+                (
+                    'Coerced verdicts',
+                    f'{sample_count(coerced)} (judge abstained and also sent a verdict; not counted under Abstentions)',
+                )
+            ])
+            + '</div>'
+        )
+
     pipeline = method_data.get('pipeline', '')
     scoring = method_data.get('scoring_method', '')
     sub = f'{pipeline} pipeline · {scoring}' if pipeline or scoring else None
-    methodology_html = panel('Methodology', f'{tested_html}{untested_html}{jury_html}{health_html}', sub=sub)
+    methodology_html = panel(
+        'Methodology', f'{tested_html}{untested_html}{jury_html}{health_html}{coerced_html}', sub=sub
+    )
 
     kept = _render_sections(by_kind, _SECTION_RENDERERS, ('severity_definitions', 'error_analysis'))
     return f'{run_config_html}{methodology_html}{kept}' or '<p class="rk-empty">No config data available.</p>'
@@ -2933,11 +3016,41 @@ def _redteam_hero(summary_section: Any, report: RedTeamReport) -> str:
     kicker = f'Red Team · {pipeline.capitalize()}' if pipeline else 'Red Team'
     run_btn = trace_link_button(run_trace_url(report.run_id, report.experiment_url), 'View all run traces ↗')
     actions = f'<div class="report-hero-actions">{run_btn}</div>' if run_btn else ''
+    from evaluatorq.common.structured_output import sum_structured_usage
+    from evaluatorq.dashboard.report_kit import hero_cost_line
+    from evaluatorq.redteam.reports.converters import target_token_usage_coverage
+
+    # Whole-run figures from the saved summary: the hero does not follow the filter.
+    # A summary without a total cost falls back to the per-attack sums (attacker and
+    # target calls plus the judge), the same figure the runs list shows, marked as a
+    # lower bound over the attacks that reported a cost.
+    total_usage, total_missing = report.summary.token_usage_total, 0
+    if total_usage is None or total_usage.total_cost is None:
+        total_usage, total_missing = sum_usage_coverage(
+            [
+                sum_structured_usage([
+                    r.execution.token_usage if r.execution else None,
+                    r.evaluation.token_usage if r.evaluation else None,
+                ])
+                for r in report.results
+            ],
+            require_cost=True,
+        )
+    target_sum, target_missing = target_token_usage_coverage(report.results, require_cost=True)
+    target_usage = report.summary.token_usage_target
+    cost_html = hero_cost_line(
+        total_usage,
+        target=target_usage if target_usage is not None else target_sum,
+        total_missing=total_missing,
+        target_missing=target_missing,
+        items=len(report.results),
+        noun='attacks',
+    )
     return (
         '<header class="report-hero rt-hero">'
         f'<p class="report-hero-kicker">{esc(kicker)}</p>'
         f'<h2 class="report-hero-title rt-hero-title">{esc(_rt_run_name(report))}{agents_pill}</h2>'
-        f'{agent_pills_html}'
+        f'<div class="report-hero-meta">{agent_pills_html}{cost_html}</div>'
         f'{actions}'
         '</header>'
     )

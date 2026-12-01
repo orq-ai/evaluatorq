@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from loguru import logger
 
 from evaluatorq.common.messages import coerce_content_text, messages_to_text
+from evaluatorq.common.structured_output import sum_usage_coverage
 from evaluatorq.contracts import ReportSection, Usage
 from evaluatorq.simulation.contracts import CriteriaRow, SimulationEntry, TranscriptMessage, criterion_id_for
 from evaluatorq.simulation.evaluators.scorers import read_criteria_meta
@@ -504,6 +505,15 @@ def _build_token_usage_section(
         'priced_calls': usage_total.priced_calls,
         'unknown_usage_conversations': sum(1 for r in results if not r.token_usage_known),
     }
+    # The target agent's own part of the totals above, from the same results, so it
+    # follows a filtered view as they do.
+    target, target_missing = sum_usage_coverage([r.target_token_usage for r in results])
+    data['target_conversations'] = len(results)
+    data['target_missing_conversations'] = target_missing
+    if target is not None:
+        data['target_total_cost'] = target.total_cost
+        data['target_calls'] = target.calls
+        data['target_priced_calls'] = target.priced_calls
     # Whole-run figure: simulation + generation + executive summary. Omitted when the
     # caller has no figure that fairly represents the run (e.g. a filtered view).
     if run_token_usage_total is not None:
@@ -588,6 +598,22 @@ def _build_errors_section(results: list[SimulationResult]) -> ReportSection | No
     )
 
 
+def achieved_of_n(cell: dict[str, Any]) -> str:
+    """``(k of n)`` for a heatmap cell that holds several conversations, else ``''``.
+
+    ``k`` counts the conversations that reached the goal. A single conversation
+    gets no count: one result says nothing about how stable the case is.
+    """
+    n = cell.get('n') or 0
+    if n <= 1:
+        return ''
+    achieved = cell.get('goal_achieved_conversations')
+    if achieved is None:
+        # A cell built before the count was stored: success_rate is exactly achieved / n.
+        achieved = round((cell.get('success_rate') or 0.0) * n)
+    return f'({achieved} of {n})'
+
+
 def _build_persona_scenario_heatmap_section(results: list[SimulationResult]) -> ReportSection:
     persona_names: dict[str, str] = {}
     scenario_names: dict[str, str] = {}
@@ -630,6 +656,8 @@ def _build_persona_scenario_heatmap_section(results: list[SimulationResult]) -> 
             'success_rate': (sum(v) / len(v)) if v else 0.0,
             'avg_score': (sum(sc) / len(sc)) if (sc := scores[persona_id, scenario_id]) else 0.0,
             'n': len(v),
+            # Conversations in the cell that reached the goal: with ``n`` the "passed k of n" a repeated case reports.
+            'goal_achieved_conversations': sum(v),
             'completed_conversations': sum(1 for r in results_by_pair[persona_id, scenario_id] if not _is_errored(r)),
             'errored_conversations': sum(1 for r in results_by_pair[persona_id, scenario_id] if _is_errored(r)),
         }

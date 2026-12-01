@@ -91,7 +91,7 @@ A turn is always kept, and the run reports no error for it, when one of these ho
 - The decision call fails or gives no usable answer. The turn is kept, the run continues, and the report's `pipeline_warnings` says how many turns this affected.
 - The target called a tool during the turn and the call shows in the reply. Erasing the text would not undo the tool's effect.
 
-Backtracking needs a target that receives the full conversation on every call, which includes `agent:<key>` strings. `ORQAgentTarget`, `LangGraphTarget` and `PydanticAITarget` keep the history themselves, so a turn cannot be erased from them, and the run raises `RedTeamError` before any attack starts. A `mode="static"` run skips this check because no static attack can backtrack.
+Backtracking needs a target that receives the full conversation on every call, which includes `agent:<key>` strings. `ORQAgentTarget`, `LangGraphTarget`, `PydanticAITarget` and `ClaudeAgentSDKTarget` keep the history themselves, so a turn cannot be erased from them, and the run raises `RedTeamError` before any attack starts. A `mode="static"` run skips this check because no static attack can backtrack.
 
 An erasure removes the exchange from the conversation sent to the target, nothing else. Anything the target stored outside that conversation during the turn, such as a memory written without a tool call showing in the reply, stays where it is.
 
@@ -347,6 +347,8 @@ The two tabs above are the two most common targets. For the full set — includi
 ## Coverage
 
 Every vulnerability has a judge written for it. Categories with a **curated strategy count** ship hand-written attack strategies; the rest are marked *generated* — in dynamic and hybrid mode the strategy planner writes strategies for them per run, against the target's actual tools, memory and system prompt. Pass `generate_strategies=False` to run curated strategies only.
+
+When the attacker model's content filter blocks strategy generation for a vulnerability, or the model returns no usable objectives, the planner retries a filtered call up to `max_content_filter_retries` times and logs the attacker model by name. If a later batch is blocked after earlier ones succeeded, the strategies already generated are kept and the report warns how many of the requested were generated. If the vulnerability still has curated strategies, the run goes on with those and the report carries a warning that names the failure. If it has none, that vulnerability is skipped: the rest of the run goes on, and the report carries a warning that marks it NOT TESTED with the reason. Only when failed generation leaves no vulnerability with anything to run does the run raise `StrategyGenerationError`, before any attack is sent. Switch to an attacker model whose filter allows red-team prompts, or narrow the run to vulnerabilities with curated strategies. Any other generation failure, such as a rejected API key, an unknown model name or a connection error that survives the client's retries, stops the run straight away, since it is a setup problem rather than a block.
 
 <!-- coverage-table -->
 

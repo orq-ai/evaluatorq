@@ -14,28 +14,28 @@ correctness = llm_jury(
 
 ## The presets
 
-Costs are USD per 1,000 pointwise items at 1,500 input and 500 output tokens, uncached, one call per judge per item. The token counts are a flat 3:1 assumption, the same for every seat whatever its reasoning effort, and the same ratio the seats are ranked on. Every figure is recomputed by a weekly check from the live model catalog's rates (seats priced from `MANUAL_MODEL_CARDS` use that register's dated rates), so a repricing shows up as a failing run rather than a quietly wrong table.
+Costs are USD per 1,000 pointwise items at 1,500 input and 500 output tokens, uncached, one call per judge per item. The token counts are a flat 3:1 assumption, the same for every seat whatever its reasoning effort. Seats are ranked on a different, cache-aware price (below). Every figure is recomputed by a weekly check from the live model catalog's rates (seats priced from `MANUAL_MODEL_CARDS` use that register's dated rates), so a repricing shows up as a failing run rather than a quietly wrong table.
 
-Hosting in brackets is the region the catalog lists for each endpoint on 2026-11-17. `cheap-aggregate` and `open-weight-portable` seat `tencent/deepseek-v4.1-flash`, which is served only from Singapore, and `strong-jury` keeps it in reserve. `balanced-trio`, the default, seats the same model on Baseten instead at twice the rate, so the default never routes to Singapore unasked. Tencent doubles its rate on weekdays from 01:00 to 04:00 and from 06:00 to 10:00 UTC, which adds about $0.53 per 1,000 items for each Tencent seat, so the 4.05 and 8.70 figures are best-case costs and run to about 4.58 and 9.23 inside those hours. If you do not want a judge served from Singapore, list the panel by hand with `baseten/deepseek-v4.1-flash` in place of the Tencent seat, as `balanced-trio` does; it serves the same weights for about $0.53 more per 1,000 items.
+Hosting in brackets is the region the catalog lists for each endpoint on 2026-12-01. `open-weight-portable` seats `tencent/deepseek-v4.1-flash`, which is served only from Singapore, and `strong-jury` keeps it in reserve. `balanced-trio`, the default, seats DeepSeek's own route (`deepseek/deepseek-flash`) instead, so the default never routes to Singapore unasked, and `cheap-aggregate` seats DeepSeek V4.1 Flash 1017 on Nebius. Tencent and DeepSeek both bill a higher rate in weekday peak windows (Tencent doubles from 01:00 to 04:00 and from 06:00 to 10:00 UTC), and the table prices those seats at the average of the off-peak and peak rates. If you do not want a judge served from Singapore, list the panel by hand with `deepseek/deepseek-flash` in place of the Tencent seat, as `balanced-trio` does; it costs the same at the averaged rate and scores 28.6 against 29.4.
 
 | Preset | Judges (hosting) | Aggregation | $ / 1k | Reserve (hosting) |
 | --- | --- | --- | --- | --- |
-| **`balanced-trio`** (default) | `baseten/deepseek-v4.1-flash` (Global)<br>`openai/gpt-6-luna` (US)<br>`google-ai/gemini-3.8-flash` (Global) | majority | 4.45 | `deepseek/deepseek-flash` (Global) |
-| **`strong-jury`** | `anthropic/claude-opus-5-5` (Global)<br>`openai/gpt-6.1-sol` (US)<br>`google-ai/gemini-4-carbon` (Global) | majority | 32.00 | `tencent/deepseek-v4.1-flash` (Singapore) |
-| **`cheap-aggregate`** | `google-ai/gemini-3.8-flash` (Global)<br>`tencent/deepseek-v4.1-flash` (Singapore)<br>`wafer/MiniMax-M3.1-Flash` (Global) | majority | 4.05 | `wafer/GLM-5.3-Flash` (Global) |
-| **`open-weight-portable`** | `tencent/deepseek-v4.1-flash` (Singapore)<br>`moonshotai/kimi-k3.1-pro` (Global)<br>`wafer/GLM-5.3-Flash` (Global) | majority | 8.70 | `wafer/MiniMax-M3.1-Flash` (Global) |
+| **`balanced-trio`** (default) | `deepseek/deepseek-flash` (Global)<br>`openai/gpt-6-luna` (US)<br>`google-ai/gemini-3.8-flash` (Global) | majority | 4.19 | `wafer/DeepSeek-V4.1-Flash-1017` (Global) |
+| **`strong-jury`** | `anthropic/claude-opus-5-5` (Global)<br>`openai/gpt-6.1-sol` (US)<br>`google-ai/gemini-4-carbon` (Global) | majority | 40.00 | `tencent/deepseek-v4.1-flash` (Singapore) |
+| **`cheap-aggregate`** | `nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017` (Global)<br>`google-ai/gemini-3.8-flash` (Global)<br>`nebius/MiniMaxAI/MiniMax-M3.1-Flash` (Global) | majority | 4.58 | `wafer/GLM-5.3-Flash` (Global) |
+| **`open-weight-portable`** | `tencent/deepseek-v4.1-flash` (Singapore)<br>`moonshotai/kimi-k3.1-pro` (Global)<br>`wafer/GLM-5.3-Flash` (Global) | majority | 8.96 | `wafer/MiniMax-M3.1-Flash` (Global) |
 | **`eu-region`** | `aws/eu.anthropic.claude-haiku-5-5` (EU)<br>`google/eu.gemini-3.7-flash` (EU)<br>`openai/eu.gpt-6-luna` (EU) | majority | 4.18 | `google/eu.claude-sonnet-5` (EU) |
 | **`single-provider-trio`** | `openai/gpt-6.1-sol` (US)<br>`openai/gpt-6.1-terra` (US)<br>`openai/gpt-6-luna` (US) | majority | 12.40 | `openai/gpt-6-sol` (US) |
 
-`balanced-trio` and `single-provider-trio` use GPT-6 Luna at its `medium` default, and `eu-region` seats the same model on the OpenAI EU endpoint (`openai/eu.gpt-6-luna`, $0.11/$0.55 per million input/output tokens). Every score on this page is the Artificial Analysis Intelligence Index v5 as Orq's model catalog carried it on 2026-11-17; v5 runs lower than v4.3, so do not compare these numbers with older v4.3 figures.
+`balanced-trio` and `single-provider-trio` use GPT-6 Luna at its `medium` default, and `eu-region` seats the same model on the OpenAI EU endpoint (`openai/eu.gpt-6-luna`, $0.11/$0.55 per million input/output tokens). Every score on this page is the Artificial Analysis Intelligence Index v5 as Orq's prod model catalog carried it on 2026-12-01; v5 runs lower than v4.3, so do not compare these numbers with older v4.3 figures.
 
 ## Which one to pick
 
 **`balanced-trio`** is the default and the right answer for most subjective evaluation. Three lineages means three different ways of being wrong, which is the whole reason to run a panel instead of one judge three times.
 
-**`strong-jury`** costs about seven times as much and is for verdicts that compound: customer-facing benchmarks, preference data you will train on, anything where a wrong label outlives the run that produced it. For the strongest Anthropic seat, list the panel by hand with `anthropic/claude-fable-5-2` in place of Opus 5.5: it scores 61.8 against 48.2 and raises the panel to about $48 per 1,000 items.
+**`strong-jury`** costs about ten times as much and is for verdicts that compound: customer-facing benchmarks, preference data you will train on, anything where a wrong label outlives the run that produced it. For the strongest Anthropic seat, list the panel by hand with `anthropic/claude-fable-5-2` in place of Opus 5.5: it scores 61.8 against 48.2 and raises the panel to about $56 per 1,000 items. Gemini 4 Carbon's catalog card doubles its rate to $4/$20 per million tokens from 2026-12-01, which is most of the rise from $32.
 
-**`cheap-aggregate`** is for volume: nightly reruns, regression suites and triage feeders. Its seats are derived rather than picked: the strongest model of each lineage whose 3:1 blended price is under $2.00 per million tokens, ranked at its default reasoning effort, or on its headline index where the card has no score at that effort. On the current catalog it seats the same Gemini model and the same DeepSeek weights as `balanced-trio` (DeepSeek on Tencent instead of Baseten) and costs a little less; the difference is the third lineage (MiniMax instead of OpenAI).
+**`cheap-aggregate`** is for volume: nightly reruns, regression suites and triage feeders. Its seats are derived rather than picked: the strongest model of each lineage whose `agentic` price (7 parts cache read, 2 fresh input, 1 output) is under $0.70 per million tokens, ranked at its default reasoning effort, or on its headline index where the card has no score at that effort. On the current catalog it seats the same Gemini model as `balanced-trio` and DeepSeek V4.1 Flash 1017 on Nebius, which scores higher than DeepSeek's own route (32.6 against 28.6) for a little more; the difference is the third lineage (MiniMax instead of OpenAI). The Nebius MiniMax host ties Wafer's on score and price, and the ranking keeps Nebius.
 
 **`open-weight-portable`** buys independence from any closed frontier vendor, and a migration path if you later want to serve the judges yourself. It is not the cheap option: it costs about twice the default trio, almost all of it the Kimi K3.1 Pro seat.
 
@@ -67,7 +67,7 @@ get_preset("strong-jury").seated_efforts()
 # {'anthropic/claude-opus-5-5': 'medium', 'openai/gpt-6.1-sol': 'medium', 'google-ai/gemini-4-carbon': 'medium'}
 ```
 
-Seats are ranked on their Artificial Analysis score at that default effort. Where a card has no score at its default, it ranks on its headline index, which carries no reasoning level: `tencent/deepseek-v4.1-flash` runs at `high` while Artificial Analysis measures it only at `max` and `none`, so it ranks on its `max` headline although it runs lower, and `wafer/GLM-5.3-Flash`'s card carries a headline with no rungs at all. `openai/gpt-6.1-terra` has no score in the catalog, so it is priced and ranked from its `MANUAL_MODEL_CARDS` entry. Gemini 4 Hydrogen is listed by Google as a stable Gemini 4 model, but stays out of the panel until its live card carries an Artificial Analysis score; Gemini 4 Carbon is scored and waits on a reviewer decision about which preset takes it.
+Seats are ranked on their Artificial Analysis score at that default effort. Where a card has no score at its default, it ranks on its headline index, which carries no reasoning level: `tencent/deepseek-v4.1-flash` runs at `high` while Artificial Analysis measures it only at `max` and `none`, so it ranks on its `max` headline although it runs lower, `nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017` lists no default effort at all, and `wafer/GLM-5.3-Flash`'s card carries a headline with no rungs. Gemini 4 Hydrogen is listed by Google as a stable Gemini 4 model, but stays out of the panel until its live card carries an Artificial Analysis score.
 
 `llm_jury()` takes one `reasoning_effort` for the whole panel, so passing one overrides every seat's default. Per-judge call settings are a schema change and a separate ticket.
 
@@ -78,7 +78,7 @@ Two more limits worth knowing before you quote a number:
 
 ## How a preset stays current
 
-Seats are chosen in this package. `evaluatorq.common.model_frontier` reads the keyless public `/v2/model-catalog`, where scored cards carry Artificial Analysis intelligence scores per reasoning effort beside their rates, and ranks each model at its default effort on a 3:1 blended price. Compare seats within each lineage, because lineage diversity is the point of a panel: comparing seats against the whole catalog and choosing only the cheapest vendor would recreate the correlated errors the panel exists to cancel.
+Seats are chosen in this package. `evaluatorq.common.model_frontier` reads the keyless public `/v2/model-catalog`, where scored cards carry Artificial Analysis intelligence scores per reasoning effort beside their rates, and ranks each model at its default effort on the `agentic` blended price, 7 parts cache read to 2 fresh input to 1 output, as [the Pareto frontier](model-pareto.md) does. Compare seats within each lineage, because lineage diversity is the point of a panel: comparing seats against the whole catalog and choosing only the cheapest vendor would recreate the correlated errors the panel exists to cancel.
 
 The public catalog lists every model on the platform, not the ones your workspace has enabled, so a preset can seat a model your workspace has switched off; that judge then fails at call time with the router's error. Enable the model, or list the panel by hand.
 
@@ -101,7 +101,7 @@ A preset that is not in `PRESETS` still owes you a reason. `DROPPED_PRESETS` rec
 
 ## Router pools
 
-`evaluatorq.router_pools` derives candidate pools for the autorouter from the same live garden. A router calls one model per request rather than every member, so a pool is chosen for value under a constraint rather than for independent errors: each pool is three models on the Pareto frontier of what the constraint allows, with adjacent price tiers at least 2.75x apart. Membership is derived on first use, never committed.
+`evaluatorq.router_pools` derives candidate pools for the autorouter from the same live garden. A router calls one model per request rather than every member, so a pool is chosen for value under a constraint rather than for independent errors: each pool is three models on the Pareto frontier of what the constraint allows, with adjacent price tiers at least 2x apart. Membership is derived on first use, never committed.
 
 ```python
 from evaluatorq.router_pools import get_pools, get_underivable_pools

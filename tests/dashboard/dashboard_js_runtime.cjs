@@ -377,6 +377,69 @@ test('open filter dropdown survives a fragment swap', () => {
   assert.equal(replacement.open, false);
 });
 
+function paretoMenus() {
+  const node = name => ({ name, closest() { return null; }, matches() { return false; } });
+  const inside = node('inside');
+  const outside = node('chart');
+  const summary = { focused: false, focus() { this.focused = true; } };
+  const menu = (id, { models = true } = {}) => ({
+    id, open: true, models,
+    contains(target) { return target === this || target === inside; },
+    querySelector(selector) { return selector === 'summary' ? summary : null; },
+  });
+  const more = menu('filter-dd-more');
+  const lab = menu('filter-dd-lab');
+  const rail = menu('filter-dd-persona', { models: false });
+  const all = [more, lab, rail];
+  const app = loadDashboard({
+    pathname: '/models',
+    queryAll(selector) {
+      if (selector === 'form.models-filters details.filter-dd[open]') return all.filter(m => m.open && m.models);
+      return [];
+    },
+  });
+  return { app, more, lab, rail, inside, outside, summary };
+}
+
+test('Pareto toolbar pop-overs close on a click outside them, not inside, and leave report rails alone', () => {
+  const { app, more, lab, rail, inside, outside } = paretoMenus();
+  lab.open = false;
+  click(app, inside);
+  assert.equal(more.open, true, 'a click inside More filters keeps it open');
+  click(app, outside, { stopBubbling: true });
+  assert.equal(more.open, false, 'a click on the chart closes More filters, even when the chart stops bubbling');
+  assert.equal(rail.open, true, 'a report rail dropdown is not a Pareto pop-over');
+});
+
+test('Escape closes the open Pareto toolbar pop-overs and returns focus to the trigger', () => {
+  const { app, more, lab, rail, summary } = paretoMenus();
+  app.documentEvents.emit('keydown', keyEvent('Escape'));
+  assert.equal(more.open, false);
+  assert.equal(lab.open, false);
+  assert.equal(rail.open, true);
+  assert.equal(summary.focused, true);
+});
+
+test('the Pareto toolbar sends no lab values when every lab box is ticked', () => {
+  const app = loadDashboard({ pathname: '/models' });
+  const box = checked => ({ checked });
+  const form = boxes => ({
+    matches: selector => selector === 'form.models-filters',
+    querySelectorAll: selector => selector === 'input[type="checkbox"][name="lab"]' ? boxes : [],
+  });
+  const request = elt => {
+    const detail = { elt, parameters: { lab: ['a', 'b'], disabled: '1' } };
+    app.body.emit('htmx:configRequest', { detail });
+    return detail.parameters;
+  };
+  const all = request(form([box(true), box(true)]));
+  assert.equal('lab' in all, false, 'all ticked is no filter, so labs that appear later stay shown');
+  assert.equal(all.disabled, '1');
+  assert.deepEqual(request(form([box(true), box(false)])).lab, ['a', 'b']);
+  const rail = { matches: () => false, querySelectorAll: () => [box(true)] };
+  assert.deepEqual(request(rail).lab, ['a', 'b'], 'other filter forms keep their parameters');
+});
+
 for (const pathname of ['/traces', '/insights/new']) {
   test(`date menus on ${pathname} stay open inside and close outside, including after replacement`, () => {
     const inside = { closest() { return null; }, matches() { return false; } };
@@ -1023,4 +1086,59 @@ test('an outerHTML swap of a trace block scrolls the replacement, not the detach
   app.body.emit('htmx:afterSwap', { target: root, detail: { target: placeholder } });
 
   assert.equal(thread.scrollTop, 400 - 100 / 2 + 40 / 2);
+});
+
+test('runs-list compare enables the button only at exactly two ticked runs', () => {
+  const box = () => ({ checked: false, matches: sel => sel === 'input[form="cmp-pick"]', closest: () => null });
+  const boxes = [box(), box(), box()];
+  const button = { disabled: true };
+  const app = loadDashboard({
+    query: sel => (sel === '#cmp-pick button' ? button : null),
+    queryAll: sel => (sel === 'input[form="cmp-pick"]:checked' ? boxes.filter(b => b.checked) : []),
+  });
+  const pick = (i, on) => { boxes[i].checked = on; app.body.emit('change', { target: boxes[i] }); };
+  pick(2, true);
+  assert.equal(button.disabled, true);
+  pick(0, true);
+  assert.equal(button.disabled, false);
+  pick(1, true);
+  assert.equal(button.disabled, true);
+  pick(1, false);
+  assert.equal(button.disabled, false);
+});
+
+test('report compare menu closes on Escape and on a click outside it', () => {
+  const summary = { focus() { this.focused = true; } };
+  const menu = { open: true, contains: node => node === inside, querySelector: sel => (sel === 'summary' ? summary : null) };
+  const inside = { closest: sel => (sel === '.cmp-menu' ? menu : null), matches: () => false };
+  const outside = { closest: () => null, matches: () => false };
+  const app = loadDashboard({ queryAll: sel => (sel === 'details.cmp-menu[open]' ? [menu].filter(m => m.open) : []) });
+  click(app, inside);
+  assert.equal(menu.open, true);
+  click(app, outside);
+  assert.equal(menu.open, false);
+  menu.open = true;
+  app.documentEvents.emit('keydown', { key: 'Escape', target: outside });
+  assert.equal(menu.open, false);
+  assert.equal(summary.focused, true);
+});
+
+test('Escape inside the compare menu closes its open run picker first, not the menu', () => {
+  const summary = { focus() { this.focused = true; } };
+  const picker = {};
+  const menu = { open: true, querySelector: sel => (sel === 'summary' ? summary : sel === '.finder-facets.open' ? picker : null) };
+  const app = loadDashboard({ queryAll: sel => (sel === 'details.cmp-menu[open]' ? [menu].filter(m => m.open) : []) });
+  app.documentEvents.emit('keydown', { key: 'Escape', target: { closest: () => null, matches: () => false } });
+  assert.equal(menu.open, true);
+  assert.equal(summary.focused, undefined);
+});
+
+test('runs-list compare re-syncs ticks a back-forward restore brought back', () => {
+  const button = { disabled: true };
+  const app = loadDashboard({
+    query: sel => (sel === '#cmp-pick button' ? button : null),
+    queryAll: sel => (sel === 'input[form="cmp-pick"]:checked' ? [{}, {}] : []),
+  });
+  app.windowEvents.emit('pageshow', {});
+  assert.equal(button.disabled, false);
 });
