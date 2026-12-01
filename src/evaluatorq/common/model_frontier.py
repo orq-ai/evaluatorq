@@ -135,7 +135,8 @@ class ScoredModel(BaseModel):
     )
     is_estimated: bool = Field(
         default=False,
-        description='The headline index is estimated (`aa_index_is_estimated`), not measured on the current index version.',
+        description='The index the model ranks on is estimated (`aa_index_is_estimated` on a workspace card, '
+        '`index_is_estimated` on the public rung it ranks on), not measured on the current index version.',
     )
     category_indices: dict[str, float] = Field(
         default_factory=dict,
@@ -1019,6 +1020,8 @@ def scored_model_from_card(card: Mapping[str, Any]) -> ScoredModel | None:
     rates = _public_rates(card)
     location = card.get('location')
     provider = card.get('provider')
+    ranked_effort = default_effort if effort_parameter and default_effort in rungs else headline_effort
+    ranked_rung = _effort_ladder(card).get(ranked_effort) if ranked_effort is not None else None
     return ScoredModel(
         router_id=router_id,
         intelligence_index=headline,
@@ -1026,14 +1029,38 @@ def scored_model_from_card(card: Mapping[str, Any]) -> ScoredModel | None:
         output_price=rates['output'] if rates['output'] is not None else output_price,
         cache_read_price=rates['cache_read'],
         cache_write_price=rates['cache_write'],
+        aa_cache_read_price=_aa_cache_read_price(card, input_price=input_price, output_price=output_price),
         region='europe' if location == ['eu'] else None,
         provider=provider.get('id') if isinstance(provider, Mapping) else router_id.split('/')[0],
         headline_effort=headline_effort,
         effort_indices=rungs,
         effort_parameter=effort_parameter,
         default_effort=default_effort,
+        is_estimated=isinstance(ranked_rung, Mapping) and ranked_rung.get('index_is_estimated') is True,
         category_indices=_category_indices(scores),
     )
+
+
+def _aa_cache_read_price(card: Mapping[str, Any], *, input_price: float, output_price: float) -> float | None:
+    """The Artificial Analysis cache-hit rate behind a public card's `blended_price`, USD per 1M.
+
+    The public card gives no AA cache rate directly, only `blended_price` under
+    the 7:2:1 `agentic` mix and which source its cache-read share came from.
+    When that source is `artificial_analysis`, the rate is solved back out of
+    the blend; any other card returns None.
+    """
+    blended = card.get('blended_price')
+    if (
+        card.get('blended_price_cache_read_source') != 'artificial_analysis'
+        or card.get('blended_price_mix') != AGENTIC_MIX.name
+        or not isinstance(blended, (int, float))
+        or isinstance(blended, bool)
+        or not math.isfinite(blended)
+    ):
+        return None
+    mix = AGENTIC_MIX
+    rate = (blended * mix.total - mix.fresh * input_price - mix.output * output_price) / mix.read
+    return round(rate, 6) if rate >= 0 else None
 
 
 def garden_from_cards(cards: Iterable[Mapping[str, Any]]) -> dict[str, ScoredModel]:

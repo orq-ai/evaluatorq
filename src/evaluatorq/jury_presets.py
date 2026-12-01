@@ -379,8 +379,10 @@ EU_REGION = JuryPreset(
 
 SINGLE_PROVIDER_TRIO = JuryPreset(
     name='single-provider-trio',
-    # The newest listed model of the Sol, Terra and Luna tiers (user decision
-    # 2026-11-10): no 6.2 Terra or newer Luna is listed. Astra, OpenAI's
+    # The newest listed model of each of the Sol, Terra and Luna tiers, so the
+    # tiers can come from different generations (user decision 2026-11-10,
+    # confirmed for mixed generations 2026-12-01): no 6.2 Terra or newer Luna
+    # is listed. Astra, OpenAI's
     # flagship tier, stays out at $8/$40 per 1M. Sol reseated 2026-12-01 from
     # 6.1 to 6.2: medium 52.7 against 46.3 (v5, live card) at the same $2/$10.
     judges=(

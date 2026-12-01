@@ -433,6 +433,91 @@ def test_only_an_eu_only_card_is_region_pinned(location, region):
     assert model.region == region
 
 
+def _usd(cost: float) -> dict[str, Any]:
+    return {'cost': cost, 'currency': 'USD', 'per': 1_000_000, 'unit': 'tokens'}
+
+
+def test_an_aa_sourced_cache_rate_is_solved_from_the_blended_price():
+    """nebius/deepseek-ai/DeepSeek-V4-Flash-0731 on prod, 2026-12-01: $0.14/$0.28, blended 0.0756."""
+    model = scored_model_from_card(
+        card(
+            'p',
+            'm',
+            pricing={'input': _usd(0.14), 'output': _usd(0.28)},
+            blended_price=0.0756,
+            blended_price_mix='agentic',
+            blended_price_cache_read_source='artificial_analysis',
+        )
+    )
+
+    assert model is not None
+    assert model.aa_cache_read_price == pytest.approx(0.028)
+    assert model.cache_read_rate() == (pytest.approx(0.028), 'artificial_analysis')
+    assert model.price == pytest.approx(0.0756)
+
+
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'blended_price': 0.0756, 'blended_price_mix': 'agentic', 'blended_price_cache_read_source': 'host'},
+        {'blended_price': 0.0756, 'blended_price_mix': 'agentic', 'blended_price_cache_read_source': 'input'},
+        {
+            'blended_price': 0.0756,
+            'blended_price_mix': 'list',
+            'blended_price_cache_read_source': 'artificial_analysis',
+        },
+        {
+            'blended_price': None,
+            'blended_price_mix': 'agentic',
+            'blended_price_cache_read_source': 'artificial_analysis',
+        },
+        {
+            'blended_price': 0.001,
+            'blended_price_mix': 'agentic',
+            'blended_price_cache_read_source': 'artificial_analysis',
+        },
+    ],
+)
+def test_no_aa_cache_rate_without_an_aa_sourced_agentic_blend(fields):
+    model = scored_model_from_card(card('p', 'm', pricing={'input': _usd(0.14), 'output': _usd(0.28)}, **fields))
+
+    assert model is not None
+    assert model.aa_cache_read_price is None
+
+
+@pytest.mark.parametrize(('default_flag', 'expected'), [(True, True), (False, False), (None, False)])
+def test_is_estimated_follows_the_rung_the_card_ranks_on(default_flag, expected):
+    default_rung: dict[str, Any] = {'intelligence_index': 30.0, 'index_version': 'v5'}
+    if default_flag is not None:
+        default_rung['index_is_estimated'] = default_flag
+    rungs = {
+        'medium': default_rung,
+        'high': {'intelligence_index': 40.0, 'index_version': 'v5', 'index_is_estimated': not expected},
+    }
+    model = scored_model_from_card(
+        card(
+            'p',
+            'm',
+            reasoning_efforts=rungs,
+            default_effort='medium',
+            supported_parameters=['max_tokens', 'reasoning_effort'],
+        )
+    )
+
+    assert model is not None
+    assert model.default_index == 30.0
+    assert model.is_estimated is expected
+
+
+def test_a_card_ranked_on_its_headline_takes_the_headline_rungs_flag():
+    rungs = {'high': {'intelligence_index': 40.0, 'index_version': 'v5', 'index_is_estimated': True}}
+    model = scored_model_from_card(card('p', 'm', reasoning_efforts=rungs))
+
+    assert model is not None
+    assert model.headline_effort == 'high'
+    assert model.is_estimated is True
+
+
 def test_a_default_effort_without_the_parameter_is_ignored():
     model = scored_model_from_card(card('p', 'm', default_effort='high', default_effort_scored=True))
 
