@@ -1065,9 +1065,14 @@ async def public_cards(*, timeout_s: float | None = None) -> tuple[dict[str, Any
     async with lock:
         cached = _public_cards.get(base)
         if cached is None:
-            cached = _public_cards[base] = await with_retry(
-                lambda: _fetch_public_cards(base=base, timeout_s=timeout_s), label='public model catalogue fetch'
-            )
+            try:
+                cached = await with_retry(
+                    lambda: _fetch_public_cards(base=base, timeout_s=timeout_s), label='public model catalogue fetch'
+                )
+            except httpx.HTTPError as exc:
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                raise ModelCatalogueError(f'public model catalogue fetch failed: {exc}', status_code=status) from exc
+            _public_cards[base] = cached
     return cached
 
 

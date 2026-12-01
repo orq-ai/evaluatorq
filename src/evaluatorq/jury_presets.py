@@ -489,7 +489,7 @@ REVIEWED_SUCCESSORS: dict[str, str] = {
     'glm-4-32b-0414-128k': _OLDER_GENERATION,
     'glm-4.5-airx': _OLDER_GENERATION,
     'glm-4.5-x': _OLDER_GENERATION,
-    'claude-fable-5-2': 'AA v5 61.8 at its high default for $8/$40 per 1M ($16.00 blend), against the seated Opus 5.5 at 48.2 for $4/$20: twice the rate for a seat already level with the other two. Kept as an opt-in for strong-jury (docs/jury-presets.md), seated in the Anthropic Only router pool. 2026-11-23.',
+    'claude-fable-5-2': 'AA v5 61.8 at its high default for $8/$40 per 1M ($16.00 blend), against the seated Opus 5.5 at 48.2 for $4/$20: stronger, but at twice the rate. Kept as an opt-in for strong-jury (docs/jury-presets.md), seated in the Anthropic Only router pool. 2026-11-23.',
     'claude-mythos-5-2': '$8/$40 per 1M, the Fable 5.2 rate, with no AA index on the public card (2026-11-17). Review for strong-jury once scored.',
     'glm-5.3-fast': 'AA v5 index 31.7 at $2.10/$6.60 per 1M against the seated wafer/GLM-5.3-Flash at 27.8 for $0.05/$0.20: stronger, far pricier. 2026-11-17.',
     'glm-5.3-flashx': 'Same 27.8 AA v5 index as the seated wafer/GLM-5.3-Flash at $0.37/$1.25 against $0.05/$0.20: same score, seven times the price. 2026-11-17.',

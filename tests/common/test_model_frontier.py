@@ -13,6 +13,7 @@ import httpx
 import pytest
 from loguru import logger
 
+from evaluatorq import jury_presets
 from evaluatorq.common import model_catalogue, model_frontier, retry
 from tests.common.garden_fakes import card
 
@@ -339,15 +340,30 @@ def test_the_ceiling_is_on_the_agentic_price_not_the_list_price():
 
 
 class TestManualModelCards:
+    @pytest.fixture
+    def manual_cards(self, monkeypatch):
+        monkeypatch.setitem(
+            MANUAL_MODEL_CARDS,
+            'vendor/cached',
+            {'input_price': 1.0, 'output_price': 5.0, 'cache_read_price': 0.1, 'intelligence_index': 40.0},
+        )
+        monkeypatch.setitem(
+            MANUAL_MODEL_CARDS, 'vendor/uncached', {'input_price': 2.0, 'output_price': 8.0, 'intelligence_index': 45.0}
+        )
+
+    @pytest.mark.usefixtures('manual_cards')
     def test_every_entry_is_comparable(self):
-        for router_id, model in with_manual_cards({}).items():
-            assert model.router_id in MANUAL_MODEL_CARDS
+        cards = with_manual_cards({})
+        assert set(cards) == set(MANUAL_MODEL_CARDS)
+        for router_id, model in cards.items():
+            assert model.router_id == router_id
             assert not model.free, router_id
 
+    @pytest.mark.usefixtures('manual_cards')
     def test_an_entry_without_a_cache_rate_says_its_reads_bill_at_input(self):
-        for router_id, model in with_manual_cards({}).items():
-            if 'cache_read_price' not in MANUAL_MODEL_CARDS[router_id]:
-                assert model.cache_read_rate() == (model.input_price, 'input'), router_id
+        cards = with_manual_cards({})
+        assert cards['vendor/cached'].cache_read_rate() != (1.0, 'input')
+        assert cards['vendor/uncached'].cache_read_rate() == (2.0, 'input')
 
     def test_the_live_catalogue_leads_when_it_lists_the_route(self, monkeypatch):
         router_id = 'vendor/manual'
@@ -692,10 +708,28 @@ class TestLiveGarden:
             [httpx.Response(503)] * retry.MAX_RETRY_ATTEMPTS + [{'data': [card('a', 'one')], 'has_more': False}],
         )
 
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(model_catalogue.ModelCatalogueError) as raised:
             await model_frontier.public_cards()
 
+        assert raised.value.status_code == 503
         assert [c['id'] for c in await model_frontier.public_cards()] == ['a/one']
+
+    @pytest.mark.asyncio
+    async def test_an_unretried_read_error_raises_a_catalogue_error(self, monkeypatch):
+        _serve(monkeypatch, [httpx.ReadError('reset'), {'data': [card('a', 'one')], 'has_more': False}])
+
+        with pytest.raises(model_catalogue.ModelCatalogueError) as raised:
+            await model_frontier.public_cards()
+
+        assert raised.value.status_code is None
+        assert [c['id'] for c in await model_frontier.public_cards()] == ['a/one']
+
+    def test_judge_rates_returns_none_on_a_persistent_503(self, monkeypatch):
+        monkeypatch.setattr(retry.asyncio, 'sleep', _no_sleep)
+        _serve(monkeypatch, [httpx.Response(503)] * retry.MAX_RETRY_ATTEMPTS)
+
+        with pytest.warns(DeprecationWarning):
+            assert jury_presets.judge_rates('a/one') is None
 
     @pytest.mark.asyncio
     async def test_concurrent_cold_callers_share_one_fetch(self, monkeypatch):
