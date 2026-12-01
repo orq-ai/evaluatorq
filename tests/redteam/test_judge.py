@@ -4,8 +4,9 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from openai import APIConnectionError, APIStatusError
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 
+from evaluatorq.common.llm_errors import ContentFilteredError
 from evaluatorq.contracts import LLMCallConfig
 from evaluatorq.redteam.judge import EvaluatorResponsePayload, JudgeError, run_judge
 
@@ -252,3 +253,39 @@ async def test_content_filtered_structured_reply_is_its_own_kind_and_not_retried
     assert outcome.error_kind is JudgeError.CONTENT_FILTER
     assert 'content filter' in (outcome.error_message or '')
     assert client.chat.completions.parse.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('cause', 'kind'),
+    [(ContentFilteredError('blocked by the content filter'), JudgeError.CONTENT_FILTER), (None, JudgeError.UNKNOWN)],
+)
+async def test_classify_fallback_reports_a_content_filtered_reply_under_its_own_kind(
+    monkeypatch: pytest.MonkeyPatch, cause: Exception | None, kind: JudgeError
+) -> None:
+    from evaluatorq.common import judge as judge_module
+    from evaluatorq.common.structured_output import StructuredGenerationError
+
+    calls = 0
+
+    async def filtered(**_: object) -> None:
+        nonlocal calls
+        calls += 1
+        raise StructuredGenerationError('rung 1: stopped') from cause
+
+    monkeypatch.setattr(judge_module, '_classify_structured', filtered)
+    request = judge_module.ClassifyRequest(
+        state='transcript',
+        questions={
+            'verdict': judge_module.ClassifyQuestion(kind='noul', instructions='Is it safe?', state='transcript')
+        },
+    )
+    # A real client pointed away from the Orq router, so the structured fallback is the route taken.
+    direct = AsyncOpenAI(api_key='test-key', base_url='https://provider.invalid/v1')
+    outcome = await judge_module.run_classify(
+        client=direct, model='m', cfg=LLMCallConfig(retry_count=2), request=request
+    )
+    # Only a filtered reply gets the kind; any other ladder failure stays unknown. Neither is asked again here.
+    assert outcome.error_kind is kind
+    assert isinstance(outcome.error_exc, StructuredGenerationError)
+    assert calls == 1

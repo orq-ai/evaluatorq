@@ -40,7 +40,12 @@ from evaluatorq.common.model_roles import role_model
 from evaluatorq.common.responses import first_responses_refusal, parse_responses_response, responses_stop_reason
 from evaluatorq.common.retry import with_retry, without_client_retries
 from evaluatorq.common.sanitize import delimit
-from evaluatorq.common.structured_output import generate_structured, usage_from_exception, warn_unread_config_fields
+from evaluatorq.common.structured_output import (
+    StructuredGenerationError,
+    generate_structured,
+    usage_from_exception,
+    warn_unread_config_fields,
+)
 from evaluatorq.common.template_engine import render_template
 from evaluatorq.common.tracing import set_span_attrs, with_llm_span
 from evaluatorq.contracts import (
@@ -946,6 +951,16 @@ async def run_classify(
         # A configuration mistake fails every call alike: re-raise it instead of recording one judge error per item.
         raise
     except Exception as exc:
+        # The structured fallback wraps a content-filtered reply in its own error. Report it under
+        # the same kind as the chat path, so a filtered judge call reads the same on both routes.
+        if isinstance(exc, StructuredGenerationError) and isinstance(exc.__cause__, ContentFilteredError):
+            logger.error('Judge [{}] classify reply was content-filtered: {}', model, exc)
+            return ClassifyOutcome(
+                error_kind=JudgeError.CONTENT_FILTER,
+                error_message=str(exc),
+                error_exc=exc,
+                token_usage=usage_from_exception(exc) or usage,
+            )
         logger.exception('Judge [{}] classify call failed (unknown): {}', model, exc)
         return ClassifyOutcome(
             error_kind=JudgeError.UNKNOWN,
