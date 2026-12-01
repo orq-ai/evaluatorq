@@ -118,7 +118,10 @@ def test_log_bridge_defaults_to_info(monkeypatch: pytest.MonkeyPatch) -> None:
     from evaluatorq.dashboard import launch
 
     monkeypatch.delenv('EVALUATORQ_LOG_LEVEL', raising=False)
-    with patch('evaluatorq.dashboard.launch.logging.basicConfig') as mock_cfg, patch('evaluatorq.dashboard.launch.logger'):
+    with (
+        patch('evaluatorq.dashboard.launch.logging.basicConfig') as mock_cfg,
+        patch('evaluatorq.dashboard.launch.logger'),
+    ):
         launch._install_log_bridge()
 
     assert mock_cfg.call_args.kwargs['level'] == logging.INFO
@@ -129,7 +132,10 @@ def test_log_bridge_respects_env_override(monkeypatch: pytest.MonkeyPatch) -> No
     from evaluatorq.dashboard import launch
 
     monkeypatch.setenv('EVALUATORQ_LOG_LEVEL', 'debug')
-    with patch('evaluatorq.dashboard.launch.logging.basicConfig') as mock_cfg, patch('evaluatorq.dashboard.launch.logger'):
+    with (
+        patch('evaluatorq.dashboard.launch.logging.basicConfig') as mock_cfg,
+        patch('evaluatorq.dashboard.launch.logger'),
+    ):
         launch._install_log_bridge()
 
     assert mock_cfg.call_args.kwargs['level'] == 'DEBUG'
@@ -140,7 +146,10 @@ def test_log_bridge_writes_the_console_off_the_event_loop(monkeypatch: pytest.Mo
     from evaluatorq.dashboard import launch
 
     monkeypatch.delenv('EVALUATORQ_LOG_LEVEL', raising=False)
-    with patch('evaluatorq.dashboard.launch.logging.basicConfig'), patch('evaluatorq.dashboard.launch.logger') as mock_logger:
+    with (
+        patch('evaluatorq.dashboard.launch.logging.basicConfig'),
+        patch('evaluatorq.dashboard.launch.logger') as mock_logger,
+    ):
         launch._install_log_bridge()
 
     mock_logger.remove.assert_called_once_with()
@@ -353,10 +362,16 @@ def test_dashboard_browser_flag_reaches_launcher(extra_args: list[str], expected
 def test_dashboard_port_flag_reaches_launcher(flag: str) -> None:
     from evaluatorq.cli import app
 
-    with patch('evaluatorq.dashboard.launch.serve') as mock_serve:
+    # The probe is patched out: this test is about the flag, and a real bind fails on a machine
+    # where something already holds the port.
+    with (
+        patch('evaluatorq.dashboard.launch.serve') as mock_serve,
+        patch('evaluatorq.dashboard.launch.resolve_port', side_effect=lambda _host, *, port: port) as mock_resolve,
+    ):
         result = CliRunner().invoke(app, ['dashboard', flag, '8125', '--no-browser'])
 
     assert result.exit_code == 0, result.output
+    assert mock_resolve.call_args.kwargs['port'] == 8125
     assert mock_serve.call_args.kwargs['port'] == 8125
 
 
@@ -436,7 +451,10 @@ def test_eq_dashboard_starts_on_the_next_port_and_prints_it(
 def test_eq_dashboard_prints_an_address_to_open_for_a_wildcard_host(taken_port: int) -> None:
     from evaluatorq.cli import app
 
-    with patch('evaluatorq.dashboard.launch.serve'), patch('evaluatorq.dashboard.launch.resolve_port', return_value=8081):
+    with (
+        patch('evaluatorq.dashboard.launch.serve'),
+        patch('evaluatorq.dashboard.launch.resolve_port', return_value=8081),
+    ):
         result = CliRunner().invoke(app, ['dashboard', '--host', '0.0.0.0', '--no-browser'])
 
     assert result.exit_code == 0, result.output
@@ -604,7 +622,9 @@ def test_browser_opens_after_dashboard_listener_is_ready() -> None:
 
     connection = MagicMock()
     with (
-        patch('evaluatorq.dashboard.launch.socket.create_connection', side_effect=[ConnectionRefusedError, connection]) as connect,
+        patch(
+            'evaluatorq.dashboard.launch.socket.create_connection', side_effect=[ConnectionRefusedError, connection]
+        ) as connect,
         patch('evaluatorq.dashboard.launch.webbrowser.open', return_value=True) as open_browser,
     ):
         _open_browser_when_ready('0.0.0.0', 8125, threading.Event())
