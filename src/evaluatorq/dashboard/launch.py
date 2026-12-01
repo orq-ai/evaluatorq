@@ -206,6 +206,44 @@ def _browser_host(host: str) -> str:
 
 _BROWSER_NONCE_ENV = 'EVALUATORQ_DASHBOARD_LAUNCH_NONCE'
 
+DEFAULT_PORT = 8080
+_PORT_TRIES = 50  # ponytail: a linear scan; 50 dashboards on one machine is far past real use
+
+
+class PortInUseError(OSError):
+    """The port the dashboard was asked to use, or every port it may pick, is taken."""
+
+
+def _port_is_free(host: str, port: int) -> bool:
+    """Whether uvicorn could bind ``host:port`` now. Uses the same reuse option as uvicorn."""
+    family = socket.AF_INET6 if ':' in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def resolve_port(host: str, port: int | None) -> int:
+    """The port to serve on. ``None`` means no port was asked for: take ``DEFAULT_PORT``, or the
+    next free one after it. A port that was asked for is never moved, because a script or a
+    bookmark relies on it, so a taken one raises ``PortInUseError``."""
+    if port is not None:
+        if not _port_is_free(host, port):
+            msg = f'Port {port} on {host} is already in use. Stop what is using it, or pass another --port.'
+            raise PortInUseError(msg)
+        return port
+    for candidate in range(DEFAULT_PORT, DEFAULT_PORT + _PORT_TRIES):
+        if _port_is_free(host, candidate):
+            if candidate != DEFAULT_PORT:
+                logger.warning('Port {} is already in use; the dashboard starts on {} instead', DEFAULT_PORT, candidate)
+            return candidate
+    last = DEFAULT_PORT + _PORT_TRIES - 1
+    msg = f'No free port from {DEFAULT_PORT} to {last} on {host}. Pass a free one with --port.'
+    raise PortInUseError(msg)
+
 
 def _open_browser_when_ready(host: str, port: int, stop: threading.Event, nonce: str | None = None) -> None:
     """Open the dashboard once this server answers a bounded readiness probe."""

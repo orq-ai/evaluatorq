@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -356,6 +358,90 @@ def test_dashboard_port_flag_reaches_launcher(flag: str) -> None:
 
     assert result.exit_code == 0, result.output
     assert mock_serve.call_args.kwargs['port'] == 8125
+
+
+# ---------------------------------------------------------------------------
+# which port the dashboard starts on
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def taken_port() -> Iterator[int]:
+    """A port on 127.0.0.1 that something is listening on for the length of the test."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        yield listener.getsockname()[1]
+
+
+def test_no_port_asked_for_moves_past_a_taken_default(taken_port: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    from evaluatorq.dashboard import launch
+
+    monkeypatch.setattr(launch, 'DEFAULT_PORT', taken_port)
+
+    port = launch.resolve_port('127.0.0.1', None)
+
+    assert taken_port < port < taken_port + launch._PORT_TRIES
+    assert launch._port_is_free('127.0.0.1', port)
+
+
+def test_no_port_asked_for_keeps_a_free_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from evaluatorq.dashboard import launch
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(('127.0.0.1', 0))
+        free = probe.getsockname()[1]
+    monkeypatch.setattr(launch, 'DEFAULT_PORT', free)
+
+    assert launch.resolve_port('127.0.0.1', None) == free
+
+
+def test_a_port_that_was_asked_for_is_never_moved(taken_port: int) -> None:
+    from evaluatorq.dashboard import launch
+
+    with pytest.raises(launch.PortInUseError, match=f'Port {taken_port} on 127.0.0.1 is already in use'):
+        launch.resolve_port('127.0.0.1', taken_port)
+
+
+def test_no_free_port_in_range_says_so(taken_port: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    from evaluatorq.dashboard import launch
+
+    monkeypatch.setattr(launch, 'DEFAULT_PORT', taken_port)
+    monkeypatch.setattr(launch, '_PORT_TRIES', 1)
+
+    with pytest.raises(launch.PortInUseError, match=f'No free port from {taken_port} to {taken_port}'):
+        launch.resolve_port('127.0.0.1', None)
+
+
+def test_eq_dashboard_starts_on_the_next_port_and_prints_it(
+    taken_port: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from evaluatorq.cli import app
+    from evaluatorq.dashboard import launch
+
+    monkeypatch.setattr(launch, 'DEFAULT_PORT', taken_port)
+    report = tmp_path / 'report.json'
+    report.write_text('{}')
+
+    with patch('evaluatorq.dashboard.launch.serve') as mock_serve:
+        result = CliRunner().invoke(app, ['dashboard', str(report), '--no-browser'])
+
+    assert result.exit_code == 0, result.output
+    port = mock_serve.call_args.kwargs['port']
+    assert port != taken_port
+    assert f'Dashboard: http://127.0.0.1:{port}/' in result.output
+    assert f'Direct report URL: http://127.0.0.1:{port}/r/' in result.output
+
+
+def test_eq_dashboard_stops_when_the_port_asked_for_is_taken(taken_port: int) -> None:
+    from evaluatorq.cli import app
+
+    with patch('evaluatorq.dashboard.launch.serve') as mock_serve:
+        result = CliRunner().invoke(app, ['dashboard', '--port', str(taken_port), '--no-browser'])
+
+    assert result.exit_code == 1
+    assert f'Port {taken_port} on 127.0.0.1 is already in use' in result.output
+    mock_serve.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
