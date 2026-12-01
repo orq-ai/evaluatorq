@@ -67,7 +67,7 @@ get_preset("strong-jury").seated_efforts()
 # {'anthropic/claude-opus-5-5': 'medium', 'openai/gpt-6.2-sol': 'medium', 'google-ai/gemini-4-neon': 'high'}
 ```
 
-Seats are ranked on their Artificial Analysis score at that default effort. Where a card has no score at its default, it ranks on its headline index, which carries no reasoning level: `tencent/deepseek-v4.1-flash` runs at `high` while Artificial Analysis measures it only at `max` and `none`, so it ranks on its `max` headline although it runs lower, `nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017` lists no default effort at all, and `wafer/GLM-5.3-Flash`'s card carries a headline with no rungs. Gemini 4 Hydrogen is listed by Google as a stable Gemini 4 model, but stays out of the panel until its live card carries an Artificial Analysis score.
+Seats are ranked on their Artificial Analysis score at that default effort. Where a card has no score at its default, it ranks on its headline index, which carries no reasoning level: `tencent/deepseek-v4.1-flash` runs at `high` while Artificial Analysis measures it only at `max` and `none`, so it ranks on its `max` headline although it runs lower, `nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017` lists no default effort at all, and `wafer/GLM-5.3-Flash`'s card carries a headline with no rungs.
 
 `llm_jury()` takes one `reasoning_effort` for the whole panel, so passing one overrides every seat's default. Per-judge call settings are a schema change and a separate ticket.
 

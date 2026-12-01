@@ -387,11 +387,12 @@ SINGLE_PROVIDER_TRIO = JuryPreset(
         'openai/gpt-6.1-terra',
         'openai/gpt-6-luna',
     ),
-    # Same generation, off the panel: GPT-6 Sol AA v5 medium 29.8 (estimated) at $2/$10.
+    # GPT-6 Sol, AA v5 medium 29.8 (estimated) at $2/$10. Kept as the reserve when
+    # 6.2 Sol took the seat from 6.1 Sol on 2026-12-01.
     reserve_judges=('openai/gpt-6-sol',),
     use_when=(
-        'Workspaces locked to one provider contract. The three tiers of the '
-        'current OpenAI generation, so no family diversity: errors correlate '
+        'Workspaces locked to one provider contract. The newest listed OpenAI '
+        'model of each tier, so no family diversity: errors correlate '
         'and OpenAI-generated outputs face a self-preference risk the panel '
         'cannot vote away.'
     ),
