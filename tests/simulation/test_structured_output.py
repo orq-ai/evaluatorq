@@ -11,6 +11,7 @@ import pytest
 from openai import APIStatusError, LengthFinishReasonError
 from pydantic import BaseModel
 
+from evaluatorq.common.llm_errors import ContentFilteredError
 from evaluatorq.simulation.utils.structured_output import generate_structured
 
 
@@ -1247,7 +1248,7 @@ async def test_content_filtered_parse_reply_stops_the_ladder() -> None:
     client.chat.completions.parse = AsyncMock(side_effect=ContentFilterFinishReasonError())
     client.chat.completions.create = AsyncMock()
 
-    with pytest.raises(RuntimeError, match='Sample.generate: the content filter of model'):
+    with pytest.raises(RuntimeError, match='Sample.generate: the content filter of model') as excinfo:
         await generate_structured(
             client,
             model='local-model',
@@ -1257,5 +1258,7 @@ async def test_content_filtered_parse_reply_stops_the_ladder() -> None:
             label='Sample.generate',
         )
 
+    # run_classify reads this cause to report content_filter, so the chain must survive the wrap.
+    assert isinstance(excinfo.value.__cause__, ContentFilteredError)
     assert client.chat.completions.parse.await_count == 1
     client.chat.completions.create.assert_not_awaited()
