@@ -68,7 +68,66 @@ class RedTeamReport:
     orq_base_url: str | None
     uploaded_count: int | None
     rows_created: int | None
+    workspace_key: str | None
+    run_settings: RunSettings | None
 ```
+
+`workspace_key` is the orq workspace the results were uploaded to, taken from the upload response, and stays `null` when nothing was uploaded.
+
+### RunSettings: what the run called, in `run_settings`
+
+`run_settings` records every model and limit the run used, defaults included, so a saved run can be compared with another or replayed on the same models. Runs saved before evaluatorq recorded it have `run_settings: null`.
+
+```python
+class RunSettings:
+    evaluatorq_version: str
+    models: list[ModelSetting]
+    max_turns: int | None
+    max_per_category: int | None
+    max_dynamic_datapoints: int | None
+    max_static_datapoints: int | None
+    generate_strategies: bool | None
+    generated_strategy_count: int | None
+    strategies: list[str] | None
+    attack_techniques: list[str] | None
+    delivery_methods: list[str] | None
+    max_backtracks: int | None
+    attacker_instructions: str | None
+    datapoint_parallelism: int | None
+    llm_parallelism: int | None
+    recommendations: bool | None
+    executive_summary: bool | None
+    min_successful_judges: int | None
+    judge_repetitions: int | None
+    strict_panel: bool | None
+    dataset: DatasetIdentity | None
+    replayed_from: str | None
+    evaluator_versions: dict[str, str]
+
+class ModelSetting:
+    role: Literal['attacker', 'judge', 'replacement_judge']
+    model: str
+    source: str
+    used_for: list[str]
+    api: Literal['chat_completions', 'responses'] | None
+    temperature: float | None
+    top_p: float | None
+    seed: int | None
+    reasoning_effort: str | None
+    max_tokens: int | None
+
+class DatasetIdentity:
+    source: str
+    revision: str | None
+```
+
+Each `ModelSetting` names one model, the setting that supplied it in `source` (a flag, an environment variable, a settings file, an `LLMConfig` field, the built-in default, or `replayed from <file>` when a replay restored it), and the steps it ran in `used_for`. The attacker covers capability profiling, strategy generation, objective generation and the attacks themselves; the first judge also writes the recommendations and the executive summary. A static run has no attacker entry. `temperature`, `top_p` and `seed` are `null` when the call left them to the provider.
+
+A setting for a step the run skipped is `null` rather than its default: a static run records no `max_turns`, `max_backtracks` or `attacker_instructions`, and a replay records no strategy generation or datapoint caps, since it re-runs the stored datapoints.
+
+`dataset` is the static dataset the run loaded, `null` for a dynamic run or a replay. `revision` is the pinned Hugging Face revision for the default dataset and the sha256 of the file for a local dataset; unpinned `hf:` and `orq:` sources record no revision. `evaluator_versions` maps each evaluator id to the first 12 characters of the sha256 of its judge prompt, so two runs scored with different prompts can be told apart. `replayed_from` is the file name of the run a replay re-ran.
+
+The models are also stamped per result: on a single-judge evaluation `evaluation.model` is the judge behind its token usage (a panel evaluation leaves it `null`, since each entry in `jury.votes` names its own model), and on dynamic attacks `execution.attack_model` is the attacker behind the result's attacker token usage. The top-level `token_usage_summary` repeats `summary.token_usage_total`.
 
 ### ReportSummary: the aggregate in `summary`
 
