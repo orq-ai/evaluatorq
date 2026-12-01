@@ -8,6 +8,7 @@ so this module can be imported safely even when fasthtml / uvicorn are absent
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import queue
@@ -214,29 +215,32 @@ class PortInUseError(OSError):
     """The port the dashboard was asked to use, or every port it may pick, is taken."""
 
 
-def _port_is_free(host: str, port: int) -> bool:
-    """Whether uvicorn could bind ``host:port`` now. Uses the same reuse option as uvicorn."""
+def _port_is_free(host: str, *, port: int) -> bool:
+    """Whether uvicorn could bind ``host:port`` now. Uses the same reuse option as uvicorn. Any other
+    bind failure, such as a host this machine does not have or a port that needs rights, is raised."""
     family = socket.AF_INET6 if ':' in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind((host, port))
-        except OSError:
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
             return False
     return True
 
 
-def resolve_port(host: str, port: int | None) -> int:
+def resolve_port(host: str, *, port: int | None) -> int:
     """The port to serve on. ``None`` means no port was asked for: take ``DEFAULT_PORT``, or the
     next free one after it. A port that was asked for is never moved, because a script or a
     bookmark relies on it, so a taken one raises ``PortInUseError``."""
     if port is not None:
-        if not _port_is_free(host, port):
+        if not _port_is_free(host, port=port):
             msg = f'Port {port} on {host} is already in use. Stop what is using it, or pass another --port.'
             raise PortInUseError(msg)
         return port
     for candidate in range(DEFAULT_PORT, DEFAULT_PORT + _PORT_TRIES):
-        if _port_is_free(host, candidate):
+        if _port_is_free(host, port=candidate):
             if candidate != DEFAULT_PORT:
                 logger.warning('Port {} is already in use; the dashboard starts on {} instead', DEFAULT_PORT, candidate)
             return candidate
@@ -245,11 +249,17 @@ def resolve_port(host: str, port: int | None) -> int:
     raise PortInUseError(msg)
 
 
+def dashboard_url(host: str, *, port: int) -> str:
+    """The address a person can open: a local one for a wildcard bind, brackets around IPv6."""
+    browser_host = _browser_host(host)
+    url_host = f'[{browser_host}]' if ':' in browser_host else browser_host
+    return f'http://{url_host}:{port}/'
+
+
 def _open_browser_when_ready(host: str, port: int, stop: threading.Event, nonce: str | None = None) -> None:
     """Open the dashboard once this server answers a bounded readiness probe."""
     browser_host = _browser_host(host)
-    url_host = f'[{browser_host}]' if ':' in browser_host else browser_host
-    url = f'http://{url_host}:{port}/'
+    url = dashboard_url(host, port=port)
     for _ in range(100):
         if stop.wait(0.1):
             return

@@ -379,10 +379,10 @@ def test_no_port_asked_for_moves_past_a_taken_default(taken_port: int, monkeypat
 
     monkeypatch.setattr(launch, 'DEFAULT_PORT', taken_port)
 
-    port = launch.resolve_port('127.0.0.1', None)
+    port = launch.resolve_port('127.0.0.1', port=None)
 
     assert taken_port < port < taken_port + launch._PORT_TRIES
-    assert launch._port_is_free('127.0.0.1', port)
+    assert launch._port_is_free('127.0.0.1', port=port)
 
 
 def test_no_port_asked_for_keeps_a_free_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,14 +393,14 @@ def test_no_port_asked_for_keeps_a_free_default(monkeypatch: pytest.MonkeyPatch)
         free = probe.getsockname()[1]
     monkeypatch.setattr(launch, 'DEFAULT_PORT', free)
 
-    assert launch.resolve_port('127.0.0.1', None) == free
+    assert launch.resolve_port('127.0.0.1', port=None) == free
 
 
 def test_a_port_that_was_asked_for_is_never_moved(taken_port: int) -> None:
     from evaluatorq.dashboard import launch
 
     with pytest.raises(launch.PortInUseError, match=f'Port {taken_port} on 127.0.0.1 is already in use'):
-        launch.resolve_port('127.0.0.1', taken_port)
+        launch.resolve_port('127.0.0.1', port=taken_port)
 
 
 def test_no_free_port_in_range_says_so(taken_port: int, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -410,7 +410,7 @@ def test_no_free_port_in_range_says_so(taken_port: int, monkeypatch: pytest.Monk
     monkeypatch.setattr(launch, '_PORT_TRIES', 1)
 
     with pytest.raises(launch.PortInUseError, match=f'No free port from {taken_port} to {taken_port}'):
-        launch.resolve_port('127.0.0.1', None)
+        launch.resolve_port('127.0.0.1', port=None)
 
 
 def test_eq_dashboard_starts_on_the_next_port_and_prints_it(
@@ -431,6 +431,63 @@ def test_eq_dashboard_starts_on_the_next_port_and_prints_it(
     assert port != taken_port
     assert f'Dashboard: http://127.0.0.1:{port}/' in result.output
     assert f'Direct report URL: http://127.0.0.1:{port}/r/' in result.output
+
+
+def test_eq_dashboard_prints_an_address_to_open_for_a_wildcard_host(taken_port: int) -> None:
+    from evaluatorq.cli import app
+
+    with patch('evaluatorq.dashboard.launch.serve'), patch('evaluatorq.dashboard.launch.resolve_port', return_value=8081):
+        result = CliRunner().invoke(app, ['dashboard', '--host', '0.0.0.0', '--no-browser'])
+
+    assert result.exit_code == 0, result.output
+    assert 'Dashboard: http://127.0.0.1:8081/' in result.output
+
+
+@pytest.mark.parametrize(
+    ('host', 'expected'),
+    [
+        ('127.0.0.1', 'http://127.0.0.1:8081/'),
+        ('0.0.0.0', 'http://127.0.0.1:8081/'),
+        ('::', 'http://[::1]:8081/'),
+        ('::1', 'http://[::1]:8081/'),
+    ],
+)
+def test_the_printed_address_is_one_a_browser_can_open(host: str, expected: str) -> None:
+    from evaluatorq.dashboard.launch import dashboard_url
+
+    assert dashboard_url(host, port=8081) == expected
+
+
+def test_a_bind_failure_that_is_not_a_taken_port_is_not_reported_as_one() -> None:
+    from evaluatorq.dashboard import launch
+
+    # 192.0.2.1 is reserved for documentation, so this machine does not have it.
+    with pytest.raises(OSError, match='assign|available') as failed:
+        launch.resolve_port('192.0.2.1', port=8081)
+    assert not isinstance(failed.value, launch.PortInUseError)
+
+
+def test_eq_dashboard_reports_a_host_it_cannot_bind() -> None:
+    from evaluatorq.cli import app
+
+    with patch('evaluatorq.dashboard.launch.serve') as mock_serve:
+        result = CliRunner().invoke(app, ['dashboard', '--host', '192.0.2.1', '--no-browser'])
+
+    assert result.exit_code == 1
+    assert 'Cannot start the dashboard on 192.0.2.1' in result.output
+    assert 'already in use' not in result.output
+    mock_serve.assert_not_called()
+
+
+@pytest.mark.parametrize('port', ['0', '65536', '-1'])
+def test_eq_dashboard_rejects_a_port_outside_the_valid_range(port: str) -> None:
+    from evaluatorq.cli import app
+
+    with patch('evaluatorq.dashboard.launch.serve') as mock_serve:
+        result = CliRunner().invoke(app, ['dashboard', '--port', port, '--no-browser'])
+
+    assert result.exit_code == 2, result.output
+    mock_serve.assert_not_called()
 
 
 def test_eq_dashboard_stops_when_the_port_asked_for_is_taken(taken_port: int) -> None:

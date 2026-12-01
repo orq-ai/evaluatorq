@@ -160,6 +160,8 @@ def dashboard(
         typer.Option(
             '--port',
             '-p',
+            min=1,
+            max=65535,
             help='Port for the dashboard server. Default: 8080, or the next free port when 8080 is taken. '
             'A port passed here is never moved; the command stops if it is taken.',
         ),
@@ -206,7 +208,7 @@ def dashboard(
     resolves.  The direct URL for that report is printed so you can open it
     immediately instead of landing on the index listing.
     """
-    from evaluatorq.dashboard.launch import PortInUseError, resolve_port, serve
+    from evaluatorq.dashboard.launch import dashboard_url, resolve_port, serve
     from evaluatorq.dashboard.library import report_id
 
     _apply_model_flags(
@@ -254,14 +256,16 @@ def dashboard(
                 raise typer.BadParameter(f'Path does not exist: {path}')
 
     try:
-        bound_port = resolve_port(host, port)
-    except PortInUseError as exc:
-        typer.echo(str(exc), err=True)
+        bound_port = resolve_port(host, port=port)
+    except OSError as exc:
+        # A taken port, or a host and port this machine cannot bind at all.
+        typer.echo(f'Cannot start the dashboard on {host}: {exc}', err=True)
         raise typer.Exit(code=1) from None
 
-    typer.echo(f'Dashboard: http://{host}:{bound_port}/')
+    url = dashboard_url(host, port=bound_port)
+    typer.echo(f'Dashboard: {url}')
     for rid in direct_rids:
-        typer.echo(f'Direct report URL: http://{host}:{bound_port}/r/{rid}')
+        typer.echo(f'Direct report URL: {url}r/{rid}')
 
     serve(roots, host=host, port=bound_port, open_browser=not no_browser)
 
