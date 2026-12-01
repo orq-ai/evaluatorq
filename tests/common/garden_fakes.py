@@ -50,7 +50,6 @@ PRICES: dict[str, tuple[float, float]] = {
     'wafer/GLM-5.3-Flash': (0.05, 0.20),
     'openai/eu.gpt-6-luna': (0.11, 0.55),
     'alibaba/qwen3.6-35b-a3b': (0.248, 1.485),
-    'google-ai/gemini-4-carbon': (4.0, 20.0),  # dated rate from 2026-12-01, prod catalogue
     'wafer/DeepSeek-V4.1-Flash-1017': (0.13, 0.50),  # public /v2/model-catalog, 2026-11-23
     'nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017': (0.30, 1.20),  # prod catalogue, 2026-12-01
     'nebius/MiniMaxAI/MiniMax-M3.1-Flash': (0.15, 0.60),  # prod catalogue, 2026-12-01

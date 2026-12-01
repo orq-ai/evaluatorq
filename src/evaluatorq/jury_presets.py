@@ -287,13 +287,14 @@ STRONG_JURY = JuryPreset(
     name='strong-jury',
     judges=(
         'anthropic/claude-opus-5-5',
-        # Reseated 2026-12-01 from gpt-6.1-sol: GPT-6.2 Sol is AA v5 52.7 at
-        # medium against 46.3, at the same $2/$10. Structured verdicts 10/10.
+        # Reseated 2026-12-01 from openai/gpt-6.1-sol (46.3, $8.00 blend):
+        # gpt-6.2-sol scores 52.7 at medium for the same $8.00 blend.
         'openai/gpt-6.2-sol',
-        # Reseated 2026-11-23 from gemini-3.8-flash to gemini-4-carbon, then
-        # 2026-12-01 to Gemini 4 Neon: AA v5 59.6 at its high default for
-        # $3/$15, against Carbon's 58.3 at $4/$20 from 2026-12-01.
-        # Structured verdicts 10/10.
+        # Reseated 2026-12-01 from google-ai/gemini-4-carbon (58.3 at medium,
+        # $16.00 blend): gemini-4-neon scores 59.6 at its high default for a
+        # $12.00 blend. At high it writes more reasoning tokens, so in a
+        # 10-item verdict probe it cost about 1.5 times Carbon per item, still
+        # under the 500-token estimate below.
         'google-ai/gemini-4-neon',
     ),
     # Reseated 2026-11-10 from deepseek-v4-pro, then to Tencent 2026-11-17 for
@@ -378,21 +379,21 @@ EU_REGION = JuryPreset(
 
 SINGLE_PROVIDER_TRIO = JuryPreset(
     name='single-provider-trio',
-    # The three tiers of the newest OpenAI generation (user decision
-    # 2026-11-10): the newest Sol, 6.1 Terra, and GPT-6 Luna since no 6.1 or
-    # 6.2 Luna or 6.2 Terra is listed. Sol reseated 2026-12-01 from 6.1 to
-    # 6.2: medium 52.7 against 46.3 (v5, live card) at the same $2/$10.
+    # The newest listed model of the Sol, Terra and Luna tiers (user decision
+    # 2026-11-10): no 6.2 Terra or newer Luna is listed. Astra, OpenAI's
+    # flagship tier, stays out at $8/$40 per 1M. Sol reseated 2026-12-01 from
+    # 6.1 to 6.2: medium 52.7 against 46.3 (v5, live card) at the same $2/$10.
     judges=(
         'openai/gpt-6.2-sol',
         'openai/gpt-6.1-terra',
         'openai/gpt-6-luna',
     ),
-    # GPT-6 Sol, AA v5 medium 29.8 (estimated) at $2/$10. Kept as the reserve when
-    # 6.2 Sol took the seat from 6.1 Sol on 2026-12-01.
-    reserve_judges=('openai/gpt-6-sol',),
+    # Reseated 2026-12-01 from openai/gpt-6-sol (29.8, estimated): the GPT-6.1 Sol
+    # the panel just vacated scores 46.3 at the same $2/$10.
+    reserve_judges=('openai/gpt-6.1-sol',),
     use_when=(
         'Workspaces locked to one provider contract. The newest listed OpenAI '
-        'model of each tier, so no family diversity: errors correlate '
+        'model of the Sol, Terra and Luna tiers, so no family diversity: errors correlate '
         'and OpenAI-generated outputs face a self-preference risk the panel '
         'cannot vote away.'
     ),
@@ -480,22 +481,10 @@ why not. An empty register means the arithmetic and the shipped presets agree.
 
 
 REVIEWED_SUCCESSORS: dict[str, str] = {
-    'gpt-live-1.1': (
-        'A full-duplex voice model billed per audio minute, with no structured outputs '
-        '(verified 2026-12-01: https://developers.openai.com/api/docs/models/gpt-live-1.1).'
-    ),
-    'gemini-3.8-flash-tts': (
-        'A text-to-speech model: it returns audio, not a verdict (verified 2026-12-01: '
-        'https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-tts).'
-    ),
-    'gemini-3.8-flash-lite-tts': (
-        'The low-latency sibling of gemini-3.8-flash-tts: it returns audio, not a verdict (verified 2026-12-01: '
-        'https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-8-text-to-speech/).'
-    ),
     'deepseek-v4.1-flash-1017-fast': (
-        'The seated DeepSeek V4.1 Flash 1017 on Baseten Fast capacity at twice the rate, $0.60/$2.40 against '
-        "Nebius's $0.30/$1.20, and it ranks lower (28.6 at its high default against the 32.6 headline). "
-        '(verified 2026-12-01: https://www.baseten.co/library/deepseek-v41-flash-1017-fast/)'
+        'The weights of the seated nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017 on Baseten Fast '
+        'capacity at $0.60/$2.40 per 1M against $0.30/$1.20: same model, twice the price '
+        '(verified 2026-12-01: https://www.baseten.co/library/deepseek-v41-flash-1017-fast/).'
     ),
     'glm-4-32b-0414-128k': _OLDER_GENERATION,
     'glm-4.5-airx': _OLDER_GENERATION,

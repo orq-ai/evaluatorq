@@ -120,6 +120,9 @@ def first_listed(listed: Mapping[str, int | None]) -> dict[str, datetime]:
     return {identity: datetime.fromtimestamp(ms / 1000, UTC) for identity, ms in earliest_listing(listed).items()}
 
 
+_NOT_JUDGES = ('image', 'tts', 'gpt-live')
+
+
 def unreviewed_successors(listed: Mapping[str, int | None]) -> dict[str, str]:
     """Garden models newer than everything a preset seats from their own lineage.
 
@@ -141,8 +144,9 @@ def unreviewed_successors(listed: Mapping[str, int | None]) -> dict[str, str]:
 
     candidates: dict[str, str] = {}
     for model_id in sorted(listed):
-        # Research-workspace endpoints are not generally served, and image models are not judges.
-        if model_id.startswith('orq-research@') or 'image' in model_id:
+        # Research-workspace endpoints are not generally served, and image, speech and
+        # live-voice models return no text verdict, so none of them is a judge.
+        if model_id.startswith('orq-research@') or any(marker in model_id for marker in _NOT_JUDGES):
             continue
         identity = model_identity(model_id)
         if identity in seated_identities or identity in candidates:

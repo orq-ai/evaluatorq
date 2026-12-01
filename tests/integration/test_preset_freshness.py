@@ -204,6 +204,17 @@ class TestSuccessorDating:
         listed = {'openai/gpt-6-luna': 100 * self.DAY, 'openai/gpt-7-luna': 200 * self.DAY}
         assert _unreviewed_successors(listed)['gpt-7-luna'] == 'openai/gpt-7-luna'
 
+    @pytest.mark.parametrize(
+        'model_id', ['openai/gpt-live-1.1', 'google-ai/gemini-3.8-flash-tts', 'google-ai/gemini-4-image']
+    )
+    def test_a_model_that_returns_no_text_verdict_is_not_a_successor(self, model_id):
+        listed = {
+            'openai/gpt-6-luna': 100 * self.DAY,
+            'google-ai/gemini-4-neon': 100 * self.DAY,
+            model_id: 200 * self.DAY,
+        }
+        assert _unreviewed_successors(listed) == {}
+
     def test_an_undated_listing_is_skipped_not_a_crash(self):
         """`public_listings` returns None for a card with no `created`; one must not fail the weekly run."""
         listed = {'openai/gpt-6-luna': None, 'openai/gpt-7-luna': None, 'openai/gpt-6-sol': 100 * self.DAY}

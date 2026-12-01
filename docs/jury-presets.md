@@ -25,7 +25,7 @@ Hosting in brackets is the region the catalog lists for each endpoint on 2026-12
 | **`cheap-aggregate`** | `nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017` (Global)<br>`google-ai/gemini-3.8-flash` (Global)<br>`nebius/MiniMaxAI/MiniMax-M3.1-Flash` (Global) | majority | 4.58 | `wafer/GLM-5.3-Flash` (Global) |
 | **`open-weight-portable`** | `tencent/deepseek-v4.1-flash` (Singapore)<br>`moonshotai/kimi-k3.1-pro` (Global)<br>`wafer/GLM-5.3-Flash` (Global) | majority | 8.96 | `wafer/MiniMax-M3.1-Flash` (Global) |
 | **`eu-region`** | `aws/eu.anthropic.claude-haiku-5-5` (EU)<br>`google/eu.gemini-3.7-flash` (EU)<br>`openai/eu.gpt-6-luna` (EU) | majority | 4.18 | `google/eu.claude-sonnet-5` (EU) |
-| **`single-provider-trio`** | `openai/gpt-6.2-sol` (US)<br>`openai/gpt-6.1-terra` (US)<br>`openai/gpt-6-luna` (US) | majority | 12.40 | `openai/gpt-6-sol` (US) |
+| **`single-provider-trio`** | `openai/gpt-6.2-sol` (US)<br>`openai/gpt-6.1-terra` (US)<br>`openai/gpt-6-luna` (US) | majority | 12.40 | `openai/gpt-6.1-sol` (US) |
 
 `balanced-trio` and `single-provider-trio` use GPT-6 Luna at its `medium` default, and `eu-region` seats the same model on the OpenAI EU endpoint (`openai/eu.gpt-6-luna`, $0.11/$0.55 per million input/output tokens). Every score on this page is the Artificial Analysis Intelligence Index v5 as Orq's prod model catalog carried it on 2026-12-01; v5 runs lower than v4.3, so do not compare these numbers with older v4.3 figures.
 
@@ -33,7 +33,7 @@ Hosting in brackets is the region the catalog lists for each endpoint on 2026-12
 
 **`balanced-trio`** is the default and the right answer for most subjective evaluation. Three lineages means three different ways of being wrong, which is the whole reason to run a panel instead of one judge three times.
 
-**`strong-jury`** costs about nine times as much and is for verdicts that compound: customer-facing benchmarks, preference data you will train on, anything where a wrong label outlives the run that produced it. For the strongest Anthropic seat, list the panel by hand with `anthropic/claude-fable-5-2` in place of Opus 5.5: it scores 61.8 against 48.2 and raises the panel to about $52 per 1,000 items. The Google seat is Gemini 4 Neon, which scores 59.6 at its high default for $3/$15 per million tokens, above Gemini 4 Carbon (58.3 for $4/$20 from 2026-12-01).
+**`strong-jury`** costs about nine times as much and is for verdicts that compound: customer-facing benchmarks, preference data you will train on, anything where a wrong label outlives the run that produced it. For the strongest Anthropic seat, list the panel by hand with `anthropic/claude-fable-5-2` in place of Opus 5.5: it scores 61.8 against 48.2 and raises the panel to about $52 per 1,000 items. The OpenAI seat is GPT-6.2 Sol, which scores 52.7 at medium against GPT-6.1 Sol's 46.3 at the same $2/$10 per million tokens. GPT-6.2 Astra, OpenAI's flagship, scores 57.0 at medium but costs $8/$40, four times Sol. The Google seat is Gemini 4 Neon, which scores 59.6 at its high default for $3/$15, above Gemini 4 Carbon's 58.3 at $4/$20. Its list rate is lower, but at high it writes more reasoning tokens: in a 10-item verdict probe it cost about 1.5 times Carbon per item, still within the estimate in the table. Gemini 4 Hydrogen costs half as much as Neon ($1.50/$7.50) but scores 50.8, so it does not take the strongest seat.
 
 **`cheap-aggregate`** is for volume: nightly reruns, regression suites and triage feeders. Its seats are derived rather than picked: the strongest model of each lineage whose `agentic` price (7 parts cache read, 2 fresh input, 1 output) is under $0.70 per million tokens, ranked at its default reasoning effort, or on its headline index where the card has no score at that effort. On the current catalog it seats the same Gemini model as `balanced-trio` and DeepSeek V4.1 Flash 1017 on Nebius, which scores higher than DeepSeek's own route (32.6 against 28.6) for a little more; the difference is the third lineage (MiniMax instead of OpenAI). The Nebius MiniMax host ties Wafer's on score and price, and the ranking keeps Nebius.
 
@@ -41,7 +41,7 @@ Hosting in brackets is the region the catalog lists for each endpoint on 2026-12
 
 **`eu-region`** seats every judge on an EU endpoint, at about the price of `balanced-trio`. It is not `balanced-trio` relocated: the DeepSeek seat has no EU endpoint newer than v3.1, so the panel is Anthropic, Google and OpenAI, which is what the EU catalog can field at the current generation.
 
-**`single-provider-trio`** exists for workspaces locked to one provider contract. It seats the newest listed OpenAI model of each tier: GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna. It is the honest version of that constraint rather than a recommendation: three OpenAI tiers correlate, and an OpenAI-generated output faces a self-preference risk the panel cannot vote away.
+**`single-provider-trio`** exists for workspaces locked to one provider contract. It seats the newest listed OpenAI model of the Sol, Terra and Luna tiers: GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna. Astra, the flagship tier, stays out at four times Sol's price. It is the honest version of that constraint rather than a recommendation: three OpenAI tiers correlate, and an OpenAI-generated output faces a self-preference risk the panel cannot vote away.
 
 ## What a preset fills in
 
