@@ -58,7 +58,7 @@ Five options sit on `eq` itself, before the subcommand: `--fast-model`, `--smart
     - CLI `redteam run --output-dir` — removed, use `--artifacts-dir` (no such option)
 
 !!! note "Simulation validation"
-    Use `eq sim validate --input PATH`. The older `eq sim validate-dataset PATH` command remains as a compatibility alias (see [Simulation](simulation.md)).
+    Use `eq sim validate --input PATH` (see [Simulation](simulation.md)).
 
 ## Top-level options
 

@@ -18,19 +18,23 @@ Both drive the same `SimulationRunner` underneath, so the conversations themselv
 ## Prerequisites
 
 ```bash
-uv sync --all-extras --all-groups
+uv add "evaluatorq[simulation]"
+export ORQ_API_KEY=...   # or OPENAI_API_KEY
 ```
 
-The user simulator and the judge are model calls, so one of those two keys has to be set. With `ORQ_API_KEY` set, the run also uploads an Experiment to your Orq workspace when it finishes — see [What gets uploaded](#what-gets-uploaded) before running this against a workspace you share with other people.
+`uv add` installs into the current project; run `uv init` first if you do not have one.
+
+The user simulator and the judge are model calls, so set `ORQ_API_KEY` or `OPENAI_API_KEY`. When both are set, `ORQ_API_KEY` wins and the calls go through the Orq router. With `ORQ_API_KEY` set, the run also uploads an Experiment to your Orq workspace when it finishes — see [What gets uploaded](#what-gets-uploaded) before running this against a workspace you share with other people.
 
 ## A complete run
 
-Save this as `sim_in_eval.py`. The target here is an ordinary async function, so nothing but the two model keys is required to run it.
+Save this as `sim_in_eval.py`. The target here is an ordinary async function, so nothing but the model key is required to run it.
 
 ```python
 import asyncio
 
 from evaluatorq import DataPoint, EvaluationResult, evaluatorq
+from evaluatorq.evaluatorq import check_pass_failures
 from evaluatorq.simulation import (
     CommunicationStyle,
     Message,
@@ -127,24 +131,24 @@ async def main() -> None:
 
     for row in results:
         for job_result in row.job_results or []:
-            metadata = job_result.output.get("metadata", {})
+            metadata = (job_result.output or {}).get("metadata", {})
             print("metadata keys:", sorted(metadata))
             print("criteria:", metadata.get("criteria_results"))
-            # A run the runner ended in error or timeout lands in job_result.error
-            # and in the table's "Failed Jobs"; this exits on it instead of reading
-            # a partial transcript as a result.
-            if job_result.error:
-                raise SystemExit(f"simulation did not run: {job_result.error}")
+
+    # Exit 1 when any evaluator failed or any conversation ended in error or
+    # timeout, so a CI step fails on it.
+    if check_pass_failures(results, treat_errors_as_failure=True):
+        raise SystemExit(1)
 
 
 asyncio.run(main())
 ```
 
-It prints the standard evaluatorq results table, then the two lines the script asks for:
+It prints the standard evaluatorq results table, then the two lines the script asks for, and exits 0 when every score passed:
 
 ```console
 $ uv run python sim_in_eval.py
-metadata keys: ['criteria_results', 'framework', 'goal_achieved', 'goal_completion_score', 'reason', 'rules_broken', 'terminated_by', 'turn_count', 'turn_metrics']
+metadata keys: ['assistant_turn_order', 'criteria_errors', 'criteria_meta', 'criteria_results', 'criteria_verified', 'datapoint_id', 'framework', 'goal_achieved', 'goal_completion_score', 'item_order', 'reason', 'rules_broken', 'scorer_errors', 'terminated_by', 'turn_count', 'turn_metrics']
 criteria: {'Agent asks for order details': True, 'Agent blames the customer': True}
 ```
 
@@ -159,10 +163,13 @@ The user simulator and the judge are model calls, so `turn_count` and `goal_achi
 | `agent_key` | — | An Orq deployment key, used instead of `target`. Exactly one of the two is required; if both are given, `target` wins. |
 | `max_turns` | `10` | Turn budget per conversation. Hitting it stops the run with `terminated_by: max_turns`. |
 | `model` | unset: the simulated user runs on the `fast` role (`openai/gpt-6-luna`), the judge on the `smart` role (`openai/gpt-6-sol`) | One model for the **user simulator and the judge**, when set — not for the agent under test, which is whatever `target` or `agent_key` resolves to. |
+| `llm_config` | unset | An `LLMCallConfig` for the **user simulator and the judge**: model, temperature, token limits and other call parameters. If you set `model` on it and also pass `model`, `llm_config.model` wins and a warning is logged. |
 | `user_simulator` | built-in | A custom `BaseAgent` to play the user. |
 | `judge` | built-in | A custom `BaseAgent` to score the conversation. |
 
-`model` is the one worth reading twice: the simulated user and the judge are themselves model calls, and this is the only knob for them. Changing it does not touch the agent you are testing.
+`model` and `llm_config` configure the simulated user and the judge, which are themselves model calls. `model` sets only the model; `llm_config` sets the full call. Neither touches the agent you are testing.
+
+Constructing the job with neither `target=` nor `agent_key=` raises `ValueError`, because the wrapper has nothing to talk to.
 
 ## `goal_achieved` and `criteria_results` are different questions
 
@@ -175,38 +182,26 @@ Scoring both, as two separate evaluators, is usually what you want — criteria 
 
 ## What the job returns
 
-The job's output is an OpenResponses response dict. The transcript is in `input` and `output` — user turns as `input_text`, agent turns as `output_text` — and everything the judge concluded is under `metadata`. An agent turn with neither text nor tool calls is kept as an empty `output_text` message, so a silent reply stays in place in the conversation:
+The job's output is an OpenResponses response dict. The transcript is in `input` and `output` — user turns as `input_text`, agent turns as `output_text` — and everything the judge concluded is under `metadata`. An agent turn with neither text nor tool calls is kept as an empty `output_text` message, so a silent reply stays in place in the conversation.
+
+These are the `metadata` keys a scorer usually reads:
 
 | `metadata` key | Type | What it holds |
 |---|---|---|
-| `framework` | `str` | Always `"simulation"`. |
-| `goal_achieved` | `bool` | Judge's verdict on the scenario goal. |
-| `goal_completion_score` | `float` | Graded version of the same verdict. |
-| `terminated_by` | `str` | Why the conversation stopped: `judge`, `max_turns`, `error`, `timeout`. |
-| `reason` | `str` | The termination reason in words. |
+| `terminated_by` | `str` | Why the conversation stopped: `judge`, `max_turns`, `error` or `timeout`. |
+| `goal_achieved` | `bool` | The judge's verdict on the scenario goal. |
+| `goal_completion_score` | `float` | Graded version of the same verdict, from 0 to 1. |
+| `criteria_results` | `dict[str, bool]` | Pass or fail per criterion, keyed **by description**. Present whenever the result carries one, including `{}` for a scenario with no criteria; read it with `.get()`. |
+| `rules_broken` | `list[str]` | Criteria that failed, **by id** (`criteria_0`, `criteria_1`). |
 | `turn_count` | `int` | Turns actually run. |
-| `rules_broken` | `list[str]` | Criteria the judge marked violated, **by id** (`criteria_0`, `criteria_1`). |
-| `criteria_results` | `dict[str, bool]` | Per-criterion pass/fail, **by description**. Present only when the judge produced at least one criterion verdict. |
-| `criteria_verified` | `bool \| None` | Whether the criteria result has a per-criterion judge audit. Always present; `None` means the audit status is unknown or not established, including legacy results and runs that ended before the audit flag was set. |
-| `criteria_meta` | `list[dict] \| None` | Per-criterion audit records, including `id`, `type`, `passed`, `audited`, and `evidence`. Always present; `None` means no records were available. |
-| `criteria_errors` | `list \| None` | Malformed criteria metadata recorded during scoring. Always present; it is `None` on this job path because conversion happens before scoring. |
-| `scorer_errors` | `dict \| None` | Scorer failures recorded after conversion. Always present; it is `None` on this job path because conversion happens before scoring. |
-| `datapoint_id` | `str \| None` | The simulation datapoint identifier. Always present; `None` when the result carries no datapoint id. |
-| `turn_metrics` | `list[dict]` | Per-turn latency and token detail. Present only when metrics were collected. |
-| `item_order` | `list[str]` | One entry per `input` and `output` item, each `"input"` or `"output"`, in transcript order. Walk it with one cursor per list to rebuild the conversation; `orq_evaluator` uses it to send the full conversation. |
-| `assistant_turn_order` | `list[int \| None]` | One entry per `output` item: the source message index for assistant text and tool calls, or `None` for a tool result. Equal indexes keep one assistant message together; different indexes preserve separate assistant turns. Older exports without this key retain adjacent-assistant grouping. |
 
-`criteria_results` and `turn_metrics` are optional, so read them with a default rather than by subscript. The audit and error keys listed as always present are different: their `None` value carries meaning, so preserve it instead of treating it as an empty collection.
+The rest of `metadata` (`criteria_meta`, `criteria_verified`, `datapoint_id`, `turn_metrics` and the error fields) has the same meaning as on a `SimulationResult`; see [Agent simulation output reference](agent-simulation-output.md). `criteria_errors` and `scorer_errors` are always `None` on this path, because the job converts the result before any scoring runs.
 
-`error` and `timeout` mean the conversation never reached the judge. Those runs are *unevaluated*, not failed, and scoring them as zero reports a broken pipeline as a bad agent — which is why `criteria_scorer` above checks `terminated_by` before it looks at anything else.
+`error` and `timeout` mean the conversation never reached the judge. The job reports those runs in `job_result.error`, they show under "Failed Jobs" in the results table, and evaluatorq does not run evaluators on them. Scoring them as zero would report a broken pipeline as a bad agent, so `criteria_scorer` above also returns a non-numeric value for them.
 
-!!! note "The conversion preserves audit and usage state"
+!!! warning "`rules_broken` and `criteria_results` do not join"
 
-    `to_open_responses()` always includes `criteria_verified`, `criteria_meta`, `criteria_errors`, `scorer_errors`, and `datapoint_id` in `metadata`, plus `token_usage_known` beside the top-level `usage`. On the evaluatorq job path, conversion happens before scoring, so `criteria_errors` and `scorer_errors` are `null`; that means those errors were not known yet, not that scoring found none. A metadata value that cannot be serialized is published as its `repr()` and logged with a warning.
-
-!!! warning "`rules_broken` and `criteria_results` are keyed differently"
-
-    `rules_broken` normally holds criterion **ids** (`criteria_0`, `criteria_1`) and `criteria_results` is keyed by criterion **description**. When the judge's per-criterion audit did not arrive, `rules_broken` degrades to the judge's free-text strings instead, and on this path nothing tells you which form you got. They do not join on a shared key, so a scorer that looks up a `rules_broken` entry in `criteria_results` finds nothing and silently scores every row as clean. Read one or the other, not both. Descriptions are also not unique: two criteria worded identically collapse into a single `criteria_results` entry, which is why the id-keyed form exists at all.
+    `rules_broken` holds criterion ids, or the judge's free-text strings when `criteria_verified` is `false`, while `criteria_results` is keyed by description, so a scorer that looks up a `rules_broken` entry in `criteria_results` finds nothing and silently scores every row as clean: read one or the other, not both.
 
 ## Against an Orq deployment
 
@@ -222,38 +217,28 @@ In the script above, that one line replaces the `target=support_agent` line; the
 
 ## Always close the job
 
-The callable `wrap_simulation_agent()` returns owns a long-lived `SimulationRunner` and the HTTP connection pool underneath it. Nothing closes that for you when `evaluatorq()` returns, so a script that skips `aclose()` leaks the pool until the process exits — survivable in a one-shot script, not survivable in a long-lived worker that builds a job per request.
-
-Put the `aclose()` in a `finally`, as the complete run above does, not after the `evaluatorq()` call. An exception raised mid-batch would otherwise skip it, which is exactly the run you least want leaking.
+The callable `wrap_simulation_agent()` returns owns a long-lived `SimulationRunner` and its HTTP connection pool, and nothing closes them when `evaluatorq()` returns. A one-shot script releases them when the process exits. A long-lived worker that builds a job per request leaks one pool per job, so call `await job.aclose()` in a `finally`, as the complete run above does.
 
 ## Accepted input shapes
 
-`wrap_simulation_agent()` reads one conversation per `DataPoint`, and accepts four spellings in `inputs`:
-
-The table is in the order the code checks them, which is not the order you are most likely to use them in:
+Each `DataPoint` is one conversation. The usual form is `persona` + `scenario` in `inputs`, as in the complete run above; add `first_message` to fix the opening line instead of generating it.
 
 | `inputs` contains | Notes |
 |---|---|
-| `datapoint` | A full `SimulationDatapoint`. Every field is required: `id`, `persona`, `scenario`, `user_system_prompt` and `first_message`. The shape check only looks for the middle three, so a dict missing `id` or `user_system_prompt` gets past it and fails in validation instead. |
-| `datapoints` | A list of exactly one datapoint, each with the five fields above. More than one raises. |
-| `persona` + `scenario` | The usual form, and the one the complete run above uses. Add `first_message` to fix the opening line instead of generating it. |
-| `personas` + `scenarios` | Lists of exactly one each. More than one raises. |
+| `persona` + `scenario` | A `Persona` and a `Scenario`, as dicts. |
+| `datapoint` | A full `SimulationDatapoint`, with `id`, `persona`, `scenario`, `user_system_prompt` and `first_message`. |
+| `datapoints` | A list of exactly one such datapoint. |
+| `personas` + `scenarios` | Lists of exactly one each. |
 
-The first matching shape in the order listed wins; a row carrying both `datapoint` and `persona` + `scenario` silently uses the `datapoint`.
+The list forms take one element because one row is one conversation; a list of two raises `ValueError`. Any other shape raises `ValueError` too.
 
-`persona`, `scenario`, `datapoint` and `datapoints` are also accepted as JSON strings, because the Orq datasets API rejects nested objects in `inputs` — a dataset-backed row arrives with `persona` and `scenario` stringified, and the wrapper parses them back. The `personas` + `scenarios` form is **not** coerced: pass real lists there, or it raises `Expected 'personas' and 'scenarios' to be arrays`. The list forms exist for compatibility with datapoint files and cap at one element on purpose: one row is one conversation, so a row holding two personas is an ambiguity rather than a batch.
+`persona`, `scenario`, `datapoint` and `datapoints` are also accepted as JSON strings, because the Orq datasets API rejects nested objects in `inputs`: a dataset-backed row arrives with `persona` and `scenario` stringified, and the wrapper parses them back. `personas` and `scenarios` are not parsed, so pass real lists there.
 
-Anything else raises `ValueError` naming the four shapes.
+## Scoring goes on `evaluatorq()`
 
-## Scoring is not the wrapper's job
+Scoring belongs on the `evaluatorq()` call, as `evaluatorq(..., evaluators=[...])`. That is the reason to reach for this wrapper: the conversation becomes a normal evaluatorq output, and every evaluator you already have applies to it.
 
-`wrap_simulation_agent()` used to take an `evaluators=` argument and no longer does. Passing it raises `TypeError: wrap_simulation_agent() no longer accepts 'evaluators='` immediately, rather than dropping your scoring on the floor.
-
-Scoring belongs on the `evaluatorq()` call, as `evaluatorq(..., evaluators=[...])`. That is the whole reason to reach for this wrapper: the conversation becomes a normal evaluatorq output, and every evaluator you already have applies to it.
-
-The built-in simulation scorers are the exception. `goal_achieved_scorer`, `criteria_met_scorer` and their siblings take a `SimulationResult`, and the job hands `evaluatorq()` an OpenResponses dict — the `SimulationResult` does not survive the conversion. `criteria_scorer` in the run above is a hand-rolled stand-in for `criteria_met_scorer` working from the reduced metadata.
-
-Constructing the job with neither `target=` nor `agent_key=` raises `ValueError` for the same reason — the wrapper has nothing to talk to.
+The built-in simulation scorers do not apply here. `goal_achieved_scorer`, `criteria_met_scorer` and `conversation_quality_scorer` live in `evaluatorq.simulation.evaluators` and take a `SimulationResult`, while the job hands `evaluatorq()` an OpenResponses dict. `criteria_scorer` in the run above is a hand-written stand-in for `criteria_met_scorer` that reads the metadata instead. For what the built-in scorers measure, see [Scoring simulated conversations](simulation-scoring.md).
 
 ## In CI
 
@@ -263,24 +248,16 @@ Three things change for a non-interactive run:
 - `EVALUATORQ_DIR` pointed at a scratch directory, so the run store does not persist between jobs and one workflow cannot resolve another's runs.
 - `ORQ_DISABLE_TRACING=1` if you do not want CI spans in your traces.
 
-If you are arriving from `simulate()`, note what does and does not carry over. `simulate()` takes `raise_on_execution_failure`, which defaults to `True` and raises `SimulationDroppedError` when a datapoint produced no conversation — *dropped* (a job raised and no result was cached) or ended in `error`/`timeout`. That is an infrastructure gate, not a quality gate: scorer verdicts are reporting only there too, so an agent that answered every question badly still exits 0. Moving to `wrap_simulation_agent()` costs you that infrastructure gate, because the parameter belongs to `simulate()` and there is no equivalent on `evaluatorq()` — gate on `job_result.error` yourself, as the example above does.
-
-`evaluatorq()` does not fail the process for you either — it returns results and exits 0 whatever the scores are. So on this path the build verdict is yours to write, and it is one line:
+`evaluatorq()` returns results and exits 0 whatever the scores are, so the build verdict is yours to write. The complete run above ends with it:
 
 ```python
-from evaluatorq.evaluatorq import check_pass_failures
-
-# At the end of main(), after the evaluatorq() call has returned `results`:
-#     if check_pass_failures(results, treat_errors_as_failure=True):
-#         raise SystemExit(1)
-print("gate helper imported:", check_pass_failures.__name__)
+if check_pass_failures(results, treat_errors_as_failure=True):
+    raise SystemExit(1)
 ```
 
-Import it from `evaluatorq.evaluatorq`, not the top-level package — it is not re-exported.
+Import `check_pass_failures` from `evaluatorq.evaluatorq`; the top-level `evaluatorq` package does not export it. It returns `True` when any evaluator set `pass_=False`, which is why `criteria_scorer` sets `pass_` beside `value`: the threshold lives in the scorer, so CI gates on the same bar the evaluator reports.
 
-`check_pass_failures` reads `pass_` off each evaluator score, which is why `criteria_scorer` above sets `pass_` alongside `value`. Keeping the threshold inside the scorer is the point: the score and the verdict on that score stay in one place, so a CI step cannot gate on a different bar than the one the evaluator reports against, and the scorer's three branches — a real verdict, no criteria judged, and no verdict at all — each state their own `pass_` rather than leaving a caller to infer one from a number.
-
-**Always pass `treat_errors_as_failure=True`.** The default is `False`, and on that default an errored job contributes no evaluator scores and an errored evaluator leaves `pass_` unset, so a run where every judge call raised reports no failures and the build goes green. A run that measured nothing is the one thing that must not look like a pass.
+**Always pass `treat_errors_as_failure=True`.** The default is `False`, and on that default a conversation that ended in `error` or `timeout` has no evaluator scores, so a run where the target was down for every conversation reports no failures and the build goes green.
 
 ```yaml
 name: Support agent simulation
@@ -329,7 +306,9 @@ With the `otel` extra installed (`evaluatorq[simulation,otel]` — the `simulati
 
 ## Where to next
 
-- [Agent Simulation](agent-simulation.md) — personas, scenarios, criteria, and the built-in scorers, in depth.
+- [Agent Simulation](agent-simulation.md) — personas, scenarios and criteria, in depth.
+- [Scoring simulated conversations](simulation-scoring.md) — the built-in scorers and what each measures.
+- [Agent simulation output reference](agent-simulation-output.md) — every field of a simulation result.
 - [Evaluation Reference](../evaluation-reference.md) — the `evaluatorq()` call itself, and what else can go in `jobs` and `evaluators`.
 - [Dashboard](../dashboard.md) — reading a finished run locally.
 - [Tracing](../tracing.md) — the span layout and the `ORQ_OTEL_*` batching knobs.

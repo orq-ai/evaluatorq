@@ -1899,7 +1899,7 @@ async def _generate_impl(
 
 def _load_results_for_export(input_path: Path) -> tuple[list[Any], list[Any]]:
     """Load ``(results, stored_recommendations)`` from a results JSONL or a
-    full ``SimulationRun`` report JSON (the ``--report-output`` file)."""
+    full ``SimulationRun`` report JSON (the ``--report`` file)."""
     from evaluatorq.simulation.contracts import SimulationResult, SimulationRun
     from evaluatorq.simulation.utils.dataset_export import parse_jsonl
 
@@ -1924,7 +1924,7 @@ def export(
         typer.Option(
             '--input',
             '-i',
-            help='Path to a results JSONL file or a SimulationRun report JSON (--report / --report-output).',
+            help='Path to a results JSONL file (--results) or a SimulationRun report JSON (--report).',
         ),
     ],
     output: Annotated[

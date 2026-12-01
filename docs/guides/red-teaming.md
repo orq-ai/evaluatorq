@@ -524,7 +524,7 @@ sys.exit(0 if rate >= floor else f"resistance {rate:.0%} below the {floor:.0%} g
 
 Set `REDTEAM_MIN_RESISTANCE` to the rate the previous run scored and the step becomes a regression gate rather than an absolute floor.
 
-The same replay works for simulations: `simulate(previous_run=...)` in Python, or `eq sim simulate --from-run` on the CLI — see the [`eq sim simulate` flag table](../cli-reference/simulation.md#eq-sim-simulate). Hand a simulation run to red-team replay and it tells you which command you wanted instead.
+The same replay works for simulations: `simulate(previous_run=...)` in Python, or `eq sim simulate --from-run` on the CLI — see the [`eq sim simulate` flag table](../cli-reference/simulation.md#flags-only-on-eq-sim-simulate). Hand a simulation run to red-team replay and it tells you which command you wanted instead.
 
 ## What a run costs
 

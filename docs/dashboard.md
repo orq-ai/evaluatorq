@@ -456,7 +456,7 @@ The filter rail applies to the whole page. A pair stays when either run's conver
 
 The **Target cost / conv.** tile divides each run's target agent cost by the conversations that reported target usage, so a run where a few conversations reported nothing does not look cheaper than it is; hover it to see how many of each run's conversations count. When the two runs have usage from a different number of conversations, the tile says so and its change stays grey, because the averages cover different conversations. A run that recorded no target usage reads `unknown` with an `n/a` change, and a cost from partly priced calls reads **lower bound**.
 
-Run-level numbers always compare. For a per-conversation diff, the runs must share the same `(persona, scenario)` pairs; a low match rate shows a warning in the header. Reuse the same personas and scenarios across runs (see [Replay stored datapoints](guides/agent-simulation.md#replay-stored-datapoints)) and you get the per-conversation comparison needed for a regression gate.
+Run-level numbers always compare. For a per-conversation diff, the runs must share the same `(persona, scenario)` pairs; a low match rate shows a warning in the header. Reuse the same personas and scenarios across runs (see [Replay stored datapoints](guides/simulation-replay.md#replay-stored-datapoints)) and you get the per-conversation comparison needed for a regression gate.
 
 ![Comparing two runs of a refund agent: nine conversations regressed and five improved, the goal rate fell 8 points, with number tiles, outcome bars and scorer means for both runs, and the filter rail on the right.](assets/dashboard/sim-09-compare.png){ .dashboard-shot }
 

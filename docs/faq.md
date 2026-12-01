@@ -222,7 +222,7 @@ Both drive your agent across multi-turn conversations, but with opposite intent.
 from evaluatorq.simulation import generate_and_simulate
 
 results = await generate_and_simulate(
-    evaluation_name="support-agent-sim",
+    run_name="support-agent-sim",
     target="agent:my-support-agent",     # or pass a callable as target= for your own agent
     agent_description="Customer support agent handling refunds and orders.",
     num_personas=3,
@@ -269,8 +269,8 @@ The endpoints of each threshold's range disable that one check on purpose: a jud
 
 ### Where do the personas and scenarios come from?
 
-Your choice of control: generate them from a one-line description, seed by archetype, hand-build `Persona(...)` / `Scenario(...)` for full control, or ground new cases in your **real production traces** so they mirror how users actually behave. You can also replay stored datapoints to re-run the exact same cases against any target. See [Agent Simulation](guides/agent-simulation.md#from-existing-traces-and-data).
+Your choice of control: generate them from a one-line description, seed by archetype, hand-build `Persona(...)` / `Scenario(...)` for full control, or ground new cases in your **real production traces** so they mirror how users actually behave. You can also replay stored datapoints to re-run the exact same cases against any target. See [Cases from production traces](guides/simulation-from-traces.md) and [Reuse and replay cases](guides/simulation-replay.md).
 
 ### Which agent frameworks does simulation work with?
 
-LangGraph, the OpenAI Agents SDK, Pydantic AI, CrewAI, a plain async callback (passed as `target=`), or a hosted Orq agent (`target="agent:<key>"`) — see the [framework demos](guides/agent-simulation.md#external-framework-demos).
+LangGraph, the OpenAI Agents SDK, Pydantic AI, CrewAI, a plain async callback (passed as `target=`), or a hosted Orq agent (`target="agent:<key>"`) — see the [framework demos](guides/agent-simulation.md#framework-demos).
