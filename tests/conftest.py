@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import os
+import re
 import socket
 import sys
 import threading
@@ -263,6 +264,32 @@ class _OfflineCatalogues(dict[typing.Any, typing.Any]):
 
     def get(self, key, default=None):
         return super().get(key, {})
+
+
+class _OfflineEncoding:
+    """Stands in for the tiktoken encoding: one token per word or punctuation mark, with no download."""
+
+    def encode(self, text: str, *, disallowed_special=()) -> list[str]:
+        return re.findall(r"\w+|[^\w\s]", text)
+
+
+@pytest.fixture(autouse=True)
+def _offline_tokenizer(request, monkeypatch):
+    """Give the dashboard token counter a local encoding, so no test downloads the tiktoken vocabulary.
+
+    The first ``tiktoken.get_encoding`` call fetches a 3.6 MB file from OpenAI; on a fresh CI runner the network
+    guard above blocks it. The fake keeps counting on the exact path; the fallback test patches ``_encoding``
+    to ``None`` itself.
+    """
+    if request.node.get_closest_marker("integration"):
+        yield
+        return
+    from evaluatorq.dashboard import token_count
+
+    token_count._count.cache_clear()
+    monkeypatch.setattr(token_count, "_encoding", lambda: _OfflineEncoding())
+    yield
+    token_count._count.cache_clear()
 
 
 @pytest.fixture(autouse=True)
