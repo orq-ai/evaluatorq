@@ -31,6 +31,7 @@ from evaluatorq.common.llm_errors import (
     CONNECTION_ERRORS,
     STATUS_ERRORS,
     TIMEOUT_ERRORS,
+    ContentFilteredError,
     error_text,
 )
 from evaluatorq.common.messages import UNKNOWN_ARGUMENTS, UNKNOWN_ARGUMENTS_TEXT, coerce_content_text
@@ -233,6 +234,7 @@ class JudgeError(StrEnum):
     PARSE = 'parse'
     API_CONNECTION = 'api_connection'
     API_STATUS = 'api_status'
+    CONTENT_FILTER = 'content_filter'
     UNKNOWN = 'unknown'
 
 
@@ -1590,6 +1592,9 @@ async def run_judge(
         kind = _classify(e)
         logger.error('Judge [{}] API error ({}): {}', model, kind.value, e)
         return JudgeOutcome(error_kind=kind, error_message=str(e), error_exc=e)
+    except ContentFilteredError as e:
+        logger.error('Judge [{}] reply was content-filtered: {}', model, e)
+        return JudgeOutcome(error_kind=JudgeError.CONTENT_FILTER, error_message=str(e), error_exc=e)
     except LLMConfigurationError:
         raise
     except Exception as e:

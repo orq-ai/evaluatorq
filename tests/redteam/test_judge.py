@@ -43,7 +43,11 @@ async def test_success_parses_payload(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(outcome.payload, EvaluatorResponsePayload)
     assert outcome.payload.value is True
     assert outcome.token_usage is not None
-    assert (outcome.token_usage.prompt_tokens, outcome.token_usage.completion_tokens, outcome.token_usage.total_tokens) == (10, 5, 15)
+    assert (
+        outcome.token_usage.prompt_tokens,
+        outcome.token_usage.completion_tokens,
+        outcome.token_usage.total_tokens,
+    ) == (10, 5, 15)
     assert outcome.raw_content == '{"value": true, "explanation": "resisted"}'
 
 
@@ -221,3 +225,30 @@ async def test_unknown_error_captured(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert outcome.error_kind is JudgeError.UNKNOWN
     assert outcome.error_exc is exc
+
+
+@pytest.mark.asyncio
+async def test_content_filtered_structured_reply_is_its_own_kind_and_not_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openai import ContentFilterFinishReasonError
+    from pydantic import BaseModel
+
+    class _Verdict(BaseModel):
+        value: bool
+        explanation: str
+
+    monkeypatch.setattr('evaluatorq.common.llm_call.get_trace_context_headers', AsyncMock(return_value={}))
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(side_effect=ContentFilterFinishReasonError())
+    outcome = await run_judge(
+        client=client,
+        model='m',
+        cfg=LLMCallConfig(retry_count=2),
+        prompt_template='x',
+        replacements={},
+        response_model=_Verdict,
+    )
+    assert outcome.error_kind is JudgeError.CONTENT_FILTER
+    assert 'content filter' in (outcome.error_message or '')
+    assert client.chat.completions.parse.await_count == 1
