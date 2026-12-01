@@ -462,9 +462,11 @@ def test_a_bind_failure_that_is_not_a_taken_port_is_not_reported_as_one() -> Non
     from evaluatorq.dashboard import launch
 
     # 192.0.2.1 is reserved for documentation, so this machine does not have it.
-    with pytest.raises(OSError, match='assign|available') as failed:
+    # The message differs per platform, so only the kind of error is checked.
+    with pytest.raises(OSError) as failed:  # noqa: PT011
         launch.resolve_port('192.0.2.1', port=8081)
     assert not isinstance(failed.value, launch.PortInUseError)
+    assert failed.value.errno not in launch._TAKEN_ERRNOS
 
 
 def test_eq_dashboard_reports_a_host_it_cannot_bind() -> None:

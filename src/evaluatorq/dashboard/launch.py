@@ -211,6 +211,10 @@ DEFAULT_PORT = 8080
 _PORT_TRIES = 50  # ponytail: a linear scan; 50 dashboards on one machine is far past real use
 
 
+# What bind answers when another socket holds the port. Windows says "access denied" for it.
+_TAKEN_ERRNOS = {errno.EADDRINUSE, errno.EACCES} if sys.platform == 'win32' else {errno.EADDRINUSE}
+
+
 class PortInUseError(OSError):
     """The port the dashboard was asked to use, or every port it may pick, is taken."""
 
@@ -224,7 +228,7 @@ def _port_is_free(host: str, *, port: int) -> bool:
         try:
             probe.bind((host, port))
         except OSError as exc:
-            if exc.errno != errno.EADDRINUSE:
+            if exc.errno not in _TAKEN_ERRNOS:
                 raise
             return False
     return True
