@@ -38,7 +38,9 @@ eq dashboard /path/to/my/reports
 # Optional direct deep-link — open a single report file
 eq dashboard .evaluatorq/runs/red-team_20260626_143024.json
 
-# Bind a custom host / port (default 127.0.0.1:8080); -p is short for --port
+# Bind a custom host / port (default 127.0.0.1:8080); -p is short for --port.
+# Without --port, a taken 8080 moves to the next free port and the startup line says which.
+# With --port, a taken port stops the command instead.
 eq dashboard --host 0.0.0.0 --port 8888
 
 # Enable “View Traces” links in reports. Use the workspace slug from the
