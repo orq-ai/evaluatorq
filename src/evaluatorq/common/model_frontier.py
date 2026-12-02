@@ -984,8 +984,10 @@ def scored_model_from_card(card: Mapping[str, Any]) -> ScoredModel | None:
 
     The headline is `artificial_intelligence.artificial_analysis_intelligence_index`;
     `_headline_rung` says which rung it was measured at, when that is known. A
-    card whose `location` is only `eu` is EU-pinned (`region='europe'`); every
-    other card is unpinned, since only `europe` constrains a seat.
+    card's region is its one hosting location (`_public_region`): `europe` for an
+    EU-only card, `singapore`, `us` and so on otherwise, and None for a global or
+    multi-location card. Only `europe` constrains a seat; the EU-only checks
+    compare against it, and every other region is carried as data.
     """
     router_id = card.get('id')
     scores = card.get('artificial_intelligence')
@@ -1018,7 +1020,6 @@ def scored_model_from_card(card: Mapping[str, Any]) -> ScoredModel | None:
         # REQUIRED_INDEX_VERSION rung; load_garden names these cards in one warning.
         return None
     rates = _public_rates(card)
-    location = card.get('location')
     provider = card.get('provider')
     ranked_effort = default_effort if effort_parameter and default_effort in rungs else headline_effort
     ranked_rung = _effort_ladder(card).get(ranked_effort) if ranked_effort is not None else None
@@ -1030,7 +1031,7 @@ def scored_model_from_card(card: Mapping[str, Any]) -> ScoredModel | None:
         cache_read_price=rates['cache_read'],
         cache_write_price=rates['cache_write'],
         aa_cache_read_price=_aa_cache_read_price(card, input_price=input_price, output_price=output_price),
-        region='europe' if location == ['eu'] else None,
+        region=_public_region(card.get('location')),
         provider=provider.get('id') if isinstance(provider, Mapping) else router_id.split('/')[0],
         headline_effort=headline_effort,
         effort_indices=rungs,
@@ -1039,6 +1040,22 @@ def scored_model_from_card(card: Mapping[str, Any]) -> ScoredModel | None:
         is_estimated=isinstance(ranked_rung, Mapping) and ranked_rung.get('index_is_estimated') is True,
         category_indices=_category_indices(scores),
     )
+
+
+def _public_region(location: object) -> str | None:
+    """The one region a public card is hosted in, or None when it is not pinned to one.
+
+    `location` lists where the endpoint serves from. A single entry other than
+    `global` is the card's region, with `eu` spelt `europe` as on a workspace
+    card, so the EU-only checks read the same value from both gardens. A global
+    or multi-location card is not pinned and has no region.
+    """
+    if not isinstance(location, list) or len(location) != 1 or not isinstance(location[0], str):
+        return None
+    place = location[0].strip().lower()
+    if not place or place == 'global':
+        return None
+    return 'europe' if place == 'eu' else place
 
 
 def _aa_cache_read_price(card: Mapping[str, Any], *, input_price: float, output_price: float) -> float | None:

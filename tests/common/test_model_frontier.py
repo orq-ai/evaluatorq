@@ -37,6 +37,7 @@ from evaluatorq.common.model_frontier import (
     load_garden_sync,
     pareto_frontier,
     rank_cheapest_top,
+    region_compatible,
     scored_model_from_card,
     seatable,
     unseatable_reason,
@@ -395,7 +396,7 @@ def test_scored_model_from_card_reads_rates_per_million_and_the_default_effort()
     assert model is not None
     assert (model.router_id, model.provider, model.input_price, model.output_price) == ('p/m', 'p', 0.2, 1.0)
     assert (model.default_effort, model.default_index, model.headline_effort) == ('high', 30.0, 'high')
-    assert model.region is None
+    assert model.region == 'us'
     assert scored_model_from_card({'id': 'p/n'}) is None
 
 
@@ -424,13 +425,34 @@ def test_a_per_thousand_rate_is_scaled_to_per_million():
 
 
 @pytest.mark.parametrize(
-    ('location', 'region'), [(['eu'], 'europe'), (['eu', 'us'], None), (['us'], None), (None, None)]
+    ('location', 'region'),
+    [
+        (['eu'], 'europe'),
+        (['singapore'], 'singapore'),
+        (['us'], 'us'),
+        (['global'], None),
+        (['eu', 'us'], None),
+        (['global', 'eu'], None),
+        ([], None),
+        (None, None),
+    ],
 )
-def test_only_an_eu_only_card_is_region_pinned(location, region):
+def test_a_card_carries_its_one_hosting_location_as_its_region(location, region):
     model = scored_model_from_card(card('p', 'm', location=location))
 
     assert model is not None
     assert model.region == region
+
+
+@pytest.mark.parametrize('location', [['singapore'], ['us'], ['global']])
+def test_only_an_eu_only_card_is_held_to_eu_seats(location):
+    eu_only = scored_model_from_card(card('p', 'eu', location=['eu']))
+    other = scored_model_from_card(card('p', 'other', location=location))
+    global_ = scored_model_from_card(card('p', 'global', location=['global']))
+
+    assert eu_only is not None and other is not None and global_ is not None
+    assert not region_compatible(eu_only, other)
+    assert region_compatible(other, global_)
 
 
 def _usd(cost: float) -> dict[str, Any]:
