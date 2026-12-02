@@ -27,9 +27,10 @@ from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL
 # The Orq router route classify models are served on, shared with the executor that posts to it.
 DECISIONS_PATH = '/decisions'
 
-# A hung `orq` child (seen on `/v3/router/decisions`) otherwise blocks a run forever while its
-# worker stays alive and keeps heartbeating, so the stale-run check never fires.
-# ponytail: one fixed ceiling for every CLI call; make it per-call if a slow route needs more.
+# Decision-model (`/decisions`) calls answer in seconds; every classify caller uses this ceiling.
+DECISIONS_TIMEOUT_S = 30.0
+# A hung `orq` child otherwise blocks a run forever while its worker stays alive and keeps
+# heartbeating, so the stale-run check never fires.
 CLI_CALL_TIMEOUT_S = 300.0
 
 # Environment credentials and profile selection override the CLI OAuth session.
@@ -67,6 +68,15 @@ class OrqCLIError(RuntimeError):
         self.failure_kind = failure_kind or _infer_failure_kind(message)
 
 
+async def _kill_process_group(process: asyncio.subprocess.Process) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, 'killpg'):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:  # Windows has no process groups here; kill the direct child.
+            process.kill()
+    await asyncio.shield(process.wait())
+
+
 class _CLI:
     def __init__(self, *, server_url: str | None, workspace: str | None, project: str | None) -> None:
         binary = shutil.which('orq')
@@ -87,6 +97,7 @@ class _CLI:
         *,
         capture: tuple[str, str] | None = None,
         ignore_output: bool = False,
+        timeout_s: float = CLI_CALL_TIMEOUT_S,
     ) -> Any:
         # An explicit empty profile bypasses a globally selected API-key
         # profile and makes the CLI choose its saved OAuth session for the
@@ -118,19 +129,17 @@ class _CLI:
             raise OrqCLIError(f'Could not start the orq CLI: {exc}') from exc
         body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
         try:
-            stdout, stderr = await asyncio.wait_for(process.communicate(body), timeout=CLI_CALL_TIMEOUT_S)
+            stdout, stderr = await asyncio.wait_for(process.communicate(body), timeout=timeout_s)
         except asyncio.TimeoutError as exc:
-            with suppress(ProcessLookupError, PermissionError):
-                if hasattr(os, 'killpg'):
-                    os.killpg(process.pid, signal.SIGKILL)
-                else:  # Windows has no process groups here; kill the direct child.
-                    process.kill()
-            await process.wait()
             raise OrqCLIError(
-                f'The orq CLI did not answer within {CLI_CALL_TIMEOUT_S:.0f} s.', failure_kind='unavailable'
+                f'The orq CLI did not answer within {timeout_s:.0f} s.', failure_kind='unavailable'
             ) from exc
         except OSError as exc:
             raise OrqCLIError(f'Could not run the orq CLI: {exc}') from exc
+        finally:
+            # Also on an outer cancel (a caller's own timeout): a cancelled `communicate` leaves the child running.
+            if process.returncode is None:
+                await _kill_process_group(process)
         if process.returncode:
             detail = _safe_error(stderr.decode(errors='replace'))
             raise OrqCLIError(
@@ -328,7 +337,7 @@ class _LLMClient:
         # The CLI owns authentication. Caller headers may contain credentials,
         # and forwarding them in argv would expose them through process inspection.
         del options
-        result = await self._cli.call(args, _json_value(body))
+        result = await self._cli.call(args, _json_value(body), timeout_s=DECISIONS_TIMEOUT_S)
         if isinstance(result, dict) and 'body' in result and 'status' in result:
             return result['body']
         return result

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, create_model, model_validator
 
+from evaluatorq.common.cli_oauth import DECISIONS_TIMEOUT_S
 from evaluatorq.common.llm_call import (
     execute_chat_completion,
     execute_chat_parse,
@@ -58,6 +59,9 @@ if TYPE_CHECKING:
 
     from openai import AsyncOpenAI
     from pydantic import BaseModel as _BaseModel
+
+# Per-call timeout for every classify (decision-model) call.
+CLASSIFY_TIMEOUT_MS = int(DECISIONS_TIMEOUT_S * 1000)
 
 
 # Sentinel: when temperature is this object, use cfg.temperature; when None, omit the param.
