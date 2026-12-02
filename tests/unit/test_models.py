@@ -25,7 +25,7 @@ from evaluatorq.common.model_frontier import (
     matches_vendor,
     model_vendor,
     parse_mix,
-    scored_model_from_card,
+    scored_model_from_workspace_card,
     x_axis_spec,
 )
 from evaluatorq.models import (
@@ -39,7 +39,7 @@ from evaluatorq.models import (
     x_of,
 )
 from evaluatorq.dashboard import workspace_models
-from tests.common.garden_fakes import card
+from tests.common.garden_fakes import workspace_card as card
 
 
 _real_can_manage_models = workspace_models.can_manage_models
@@ -113,7 +113,7 @@ class TestCardParsing:
             'aa_median_output_tokens_per_second': 120.0,
             'aa_median_time_to_first_token_seconds': 0.8,
         }
-        parsed = scored_model_from_card(
+        parsed = scored_model_from_workspace_card(
             card('openai', 'm', id='uuid-1', model_developer='openai', display_name='M', metadata={'autorouter': {'v2': v2}})
         )
         assert parsed is not None
@@ -126,7 +126,7 @@ class TestCardParsing:
 
     def test_malformed_evaluations_read_as_absent(self) -> None:
         v2 = {'intelligence_index': 40.0, 'aa_evaluations': ['not', 'a', 'mapping']}
-        parsed = scored_model_from_card(card('openai', 'm', metadata={'autorouter': {'v2': v2}}))
+        parsed = scored_model_from_workspace_card(card('openai', 'm', metadata={'autorouter': {'v2': v2}}))
         assert parsed is not None
         assert parsed.category_indices == {}
         assert parsed.is_estimated is False
@@ -474,14 +474,14 @@ class TestCacheFallbacks:
             'million_tokens_cache_read_cost': 0.1,
             'million_tokens_cache_write_cost': 1.25,
         }
-        parsed = scored_model_from_card(card('anthropic', 'm', metadata=metadata))
+        parsed = scored_model_from_workspace_card(card('anthropic', 'm', metadata=metadata))
         assert parsed is not None
         assert (parsed.cache_read_price, parsed.cache_write_price, parsed.aa_cache_read_price) == (0.1, 1.25, 0.25)
 
     def test_missing_or_malformed_cache_fields_read_as_absent(self) -> None:
         v2 = {'intelligence_index': 40.0, 'aa_pricing': {'price_1m_cache_hit_tokens': 'n/a'}}
         metadata = {'autorouter': {'v2': v2}, 'million_tokens_cache_read_cost': -1}
-        parsed = scored_model_from_card(card('openai', 'm', metadata=metadata))
+        parsed = scored_model_from_workspace_card(card('openai', 'm', metadata=metadata))
         assert parsed is not None
         assert (parsed.cache_read_price, parsed.cache_write_price, parsed.aa_cache_read_price) == (None, None, None)
 
