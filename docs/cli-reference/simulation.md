@@ -76,10 +76,9 @@ These flags work the same on both commands. A flag that is unset unless passed i
 | `--num-scenarios` | `int ≥ 1` / `5` | Number of scenarios to generate. |
 | `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, for example `"angry retiree"`. Each seed becomes one persona the LLM fleshes out, and seeds override `--num-personas`. Omit to auto-generate. |
 | `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, for example `"disputes a refund denial"`. Each seed becomes one scenario, and seeds override `--num-scenarios`. Omit to auto-generate. |
-| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `edge_case_percentage`. Empty leaves the built-in prompts unchanged. |
+| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
+| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. |
 | `--datapoints` / `-d` | `Path \| None` / `None` | Also write the generated datapoints to this JSONL path, for re-runs through `eq sim simulate --input`. |
-
-`edge_case_percentage`, the share of generated scenarios that are edge cases, has no flag. Set it in `--config`; `eq sim schema --command run` prints it with the rest of the accepted shape.
 
 ### Flags only on `eq sim simulate`
 
@@ -217,7 +216,7 @@ The first command prints the new dataset ID. Use that ID, not the display name, 
 
 ## `eq sim generate`
 
-Generate simulation datapoints only; no simulation is run and no target is contacted. The share of edge-case personas and scenarios stays at the generators' default, because this command has no `--config`; set `edge_case_percentage` through `eq sim run --config` or the Python `generate()` function.
+Generate simulation datapoints only; no simulation is run and no target is contacted.
 
 ```bash
 eq sim generate --datapoints dp.jsonl --agent-description "..."
@@ -233,7 +232,8 @@ eq sim generate --datapoints dp.jsonl --agent-description "..."
 | `--num-scenarios` | `int ≥ 1` / `5` | Number of scenarios to generate. |
 | `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, for example `"angry retiree"`. Each seed becomes one persona the LLM fleshes out, and seeds override `--num-personas`. Omit to auto-generate. |
 | `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, for example `"disputes a refund denial"`. Each seed becomes one scenario, and seeds override `--num-scenarios`. Omit to auto-generate. |
-| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds. Empty leaves the built-in prompts unchanged. |
+| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
+| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. |
 | `--dataset-format` | `bool` / `False` | Write Orq dataset-row envelopes instead of raw simulation datapoints. |
 | `--verbose` / `-v` | count / `0` | Increase verbosity: `-v` info logs, `-vv` debug logs. |
 | `--quiet` / `-q` | `bool` / `False` | Suppress non-error output. |

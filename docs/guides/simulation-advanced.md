@@ -19,6 +19,8 @@ Every one of these options has a working default, so reach for this page when a 
 
 Pass `generation_instructions="..."` to steer the whole generated set. It is a free-text instruction applied to every persona AND scenario (e.g. `"enterprise B2B buyers, frustrated, replying in German"`), stacked on top of the built-in prompts. Unlike a seed, which names one archetype and yields one object, it shapes the entire batch, and it composes with seeds and `edge_case_percentage`. It is accepted by `generate_and_simulate()`, `generate()`, and the seed helpers (`generate_persona()`, `generate_scenario()` and their batch forms); to steer personas and scenarios differently, call `generate_personas()` / `generate_scenarios()` separately. On the CLI it is `--generation-instructions`.
 
+`edge_case_percentage` sets the share, from 0 to 1, of generated personas and scenarios that are edge cases, meaning challenging users and situations. Left unset, the persona generator uses 0.2 and the scenario generator 0.3. The count is rounded down, so two personas at the default 0.2 include no edge case. Seeded personas and scenarios are never padded with edge cases. On the CLI it is `--edge-case-percentage`, on both `eq sim run` and `eq sim generate`.
+
 ## Repeat each case to see how stable the result is
 
 One conversation per case tells you what happened once. An agent, a simulated user and a judge are all models, so the same case can end differently the next time. `repetitions` runs every case several times, each as a separate fresh conversation, so you can see how often the goal is reached and not only whether it was reached once.

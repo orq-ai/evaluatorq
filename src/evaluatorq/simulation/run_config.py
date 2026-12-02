@@ -123,7 +123,7 @@ class GenerateAndSimulateRunConfig(_SharedRunConfig):
     agent_description: str | None = None
     num_personas: int = Field(default=5, ge=1)
     num_scenarios: int = Field(default=5, ge=1)
-    edge_case_percentage: float | None = None
+    edge_case_percentage: float | None = Field(default=None, ge=0.0, le=1.0)
     persona_seeds: list[str] | None = None
     scenario_seeds: list[str] | None = None
     generation_instructions: str = ''

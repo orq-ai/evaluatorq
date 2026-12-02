@@ -259,10 +259,11 @@ def test_simulate_rejects_unknown_keys(tmp_path: Path, payload: dict[str, Any], 
         ('simulate', 'per_simulation_timeout_s', 0),
         ('run', 'num_personas', 0),
         ('run', 'num_scenarios', 0),
+        ('run', 'edge_case_percentage', -0.1),
     ],
 )
 def test_a_config_value_below_its_bound_is_a_usage_error_naming_the_field(
-    tmp_path: Path, command: str, field: str, value: int
+    tmp_path: Path, command: str, field: str, value: float
 ) -> None:
     base = {'previous_run': 'latest'} if command == 'simulate' else {'agent_description': 'bot'}
     payload = {'target': 'agent:x', **base, field: value}
@@ -642,3 +643,12 @@ def test_an_empty_evaluator_list_in_the_config_is_forwarded_as_unset() -> None:
     assert fake.call_args.kwargs['evaluator_names'] is None
 
 
+
+
+def test_run_edge_case_percentage_flag_overrides_the_config(tmp_path: Path) -> None:
+    config = _write(tmp_path, {'target': 'agent:x', 'agent_description': 'bot', 'edge_case_percentage': 0.1})
+
+    result, fake = _invoke('run', ['--config', config, '--edge-case-percentage', '0.6'])
+
+    assert result.exit_code == 0, result.output
+    assert fake.call_args.kwargs['edge_case_percentage'] == 0.6
