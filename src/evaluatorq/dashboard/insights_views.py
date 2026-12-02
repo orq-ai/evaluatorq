@@ -1286,8 +1286,7 @@ def _back_to_runs() -> str:
 def overview_page(
     entries: list[tuple[str, str, str]], runs: dict[str, InsightsRun], manifests: dict[str, RunManifest]
 ) -> str:
-    running = any(row[2] == 'running' for row in entries)
-    body = f'<div class="insights-layout">{_live("/insights", run_overview(entries, runs, manifests), running=running)}</div>'
+    body = f'<div class="insights-layout">{overview_live(entries, runs, manifests)}</div>'
     return page(
         'Insights',
         body,
@@ -1300,18 +1299,21 @@ LIVE_TARGET = 'insights-live'
 
 
 def _live(url: str, inner: str, *, running: bool) -> str:
-    """Wrap live content; while running, htmx re-fetches the same page every 3s and swaps only this element."""
-    poll = (
-        f' hx-get="{esc(url)}" hx-trigger="every 3s" hx-select="#{LIVE_TARGET}" hx-swap="outerHTML"' if running else ''
-    )
+    """Wrap live content; while running, htmx fetches *url* (which returns only this element) every 3s and swaps it."""
+    poll = f' hx-get="{esc(url)}" hx-trigger="every 3s" hx-swap="outerHTML"' if running else ''
     return f'<div id="{LIVE_TARGET}"{poll}>{inner}</div>'
 
 
-def running_page(
-    run_id: str,
-    label: str,
-    manifest: RunManifest,
+def overview_live(
+    entries: list[tuple[str, str, str]], runs: dict[str, InsightsRun], manifests: dict[str, RunManifest]
 ) -> str:
+    """The run list, polling itself while any run is still running."""
+    running = any(row[2] == 'running' for row in entries)
+    return _live('/insights', run_overview(entries, runs, manifests), running=running)
+
+
+def run_progress_live(run_id: str, label: str, manifest: RunManifest) -> str:
+    """The notice and stage list of a run without a report, polling its progress endpoint while running."""
     if manifest.status == 'running':
         notice = (
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
@@ -1327,9 +1329,15 @@ def running_page(
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
             '<p>This run ended without a report file.</p></section>'
         )
-    live = _live(
-        f'/insights/{quote(run_id, safe="")}', notice + progress(manifest), running=manifest.status == 'running'
+    return _live(
+        f'/insights/{quote(run_id, safe="")}/progress',
+        notice + progress(manifest),
+        running=manifest.status == 'running',
     )
+
+
+def running_page(run_id: str, label: str, manifest: RunManifest) -> str:
+    live = run_progress_live(run_id, label, manifest)
     body = f'<div class="insights-layout"><div class="insights-main">{live}</div></div>'
     return page('Insights', body, active_nav='insights', back_html=_back_to_runs())
 
