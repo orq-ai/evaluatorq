@@ -657,10 +657,11 @@ def test_insights_overview_shows_saved_stage_progress(tmp_path, monkeypatch):
     assert 'Load traces: completed' in running.text
     assert 'Summarize traces: running' in running.text
     assert 'Save run: pending' in running.text
-    assert '<span>Run</span><span>Stages</span><span>Status</span>' in running.text
-    assert '</small></span><span class="insights-overview-stage-wrap">' in running.text
-    assert 'class="insights-overview-stages"' in running.text
-    assert '<span>1/3</span>' in running.text
+    # The shared run overview: the stage count in the status cell, the current stage under the name.
+    assert 'class="dash-wrap run-overview insights-overview"' in running.text
+    assert '<span>Dimensions</span><span>Stages</span><span>Clusters</span><span>Traces</span>' in running.text
+    assert '>1/3</span>' in running.text
+    assert '<span class="rg-sub">Summarize traces</span>' in running.text
 
     writer.fail('Summary failed', stage='summary')
     failed = client.get('/insights')
@@ -996,6 +997,21 @@ def test_run_overview_keeps_newest_first_order(tmp_path, minimal_run, monkeypatc
 
     assert response.status_code == 200
     assert response.text.index('newer run') < response.text.index('minimal run')
+
+
+def test_run_overview_pages_with_the_shared_pager(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    for i in range(9):
+        run = minimal_run.model_copy(update={'run_id': f'run-{i}', 'run_name': f'run number {i}'})
+        _write_run(tmp_path, run, f'insights_{i}.json')
+    client = TestClient(build_app())
+
+    first = client.get('/insights').text
+    assert 'All 9 runs' in first
+    assert first.count('class="runs-grid-row"') == 8
+    assert 'href="/insights?page=2&per_page=8"' in first
+    assert 'Traces analysed' in first and 'Clusters found' in first
+    assert client.get('/insights?page=2').text.count('class="runs-grid-row"') == 1
 
 
 def test_completed_run_shows_escaped_run_warnings(tmp_path, minimal_run, monkeypatch):

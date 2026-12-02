@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fasthtml.common import Script
 
@@ -58,8 +58,16 @@ if TYPE_CHECKING:
     from evaluatorq.common.cli_oauth import OAuthSession
     from evaluatorq.common.model_roles import Role
     from evaluatorq.dashboard.compare_suggest import CompareCandidate
+    from evaluatorq.dashboard.insights_views import InsightsOverview, InsightsRunRow
     from evaluatorq.dashboard.library import ReportCard
-    from evaluatorq.dashboard.metrics import Landing, RedTeamOverview, RunRow, SimOverview
+    from evaluatorq.dashboard.metrics import (
+        Landing,
+        PairwiseOverview,
+        PairwiseRunRow,
+        RedTeamOverview,
+        RunRow,
+        SimOverview,
+    )
     from evaluatorq.dashboard.orq_scope import OAuthScopes
 
 # Surface key → display label, used for run-list titles + kind badges.
@@ -68,6 +76,22 @@ SURFACE_LABELS: dict[str, str] = {'redteam': 'Red Team', 'sim': 'Agent Sim', 'pa
 # Allow-listed run-overview page sizes (first entry is the default). Shared with
 # app.py so the query parser and the size picker agree.
 RUN_PAGE_SIZES: tuple[int, ...] = (8, 15, 25)
+
+
+def run_paging(params: Mapping[str, str]) -> tuple[int, int]:
+    """Parse ``?page=`` / ``?per_page=`` into a (page, per_page) pair. Bad input
+    falls back to page 1 and the default page size; ``per_page`` is allow-listed."""
+    try:
+        page = max(1, int(params.get('page', 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = int(params.get('per_page', RUN_PAGE_SIZES[0]))
+    except (TypeError, ValueError):
+        per_page = RUN_PAGE_SIZES[0]
+    if per_page not in RUN_PAGE_SIZES:
+        per_page = RUN_PAGE_SIZES[0]
+    return page, per_page
 
 
 @functools.lru_cache(maxsize=1)
@@ -575,6 +599,66 @@ def _redteam_row(r: Any) -> str:
     )
 
 
+def _pairwise_row(r: PairwiseRunRow) -> str:
+    """One pairwise run: the two compared systems, decided/total and the called rate."""
+    err = '<span class="card-error" title="failed to load">error</span>' if r.error else ''
+    when_text, when_title = _when_label(r.when)
+    when_attrs = f' title="{esc(when_title)}"' if when_title else ''
+    rate = r.decided / r.comparisons if r.decided is not None and r.comparisons else None
+    rate_text = '—' if rate is None else pct(rate)
+    called = '—' if rate is None else f'{r.decided:,}/{r.comparisons:,}'
+    status = _run_status_pill(r.status) if r.status != 'finished' else ''
+    versus = f'{r.label_a} vs {r.label_b}'
+    label = (
+        f'{r.name}, {when_text}, comparing {versus}, status {r.status}, {called} called, '
+        f'called rate {rate_text}, {r.comparisons} comparisons, cost {_fmt_spend(r.cost)}'
+    )
+    return (
+        f'<a class="runs-grid-row" href="/r/{esc(r.rid)}" aria-label="{esc(label)}">'
+        f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
+        f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
+        f'<span class="rg-targets rg-text" title="{esc(versus)}">{esc(r.label_a)}'
+        f'<span class="rg-vs">vs</span>{esc(r.label_b)}</span>'
+        f'<span class="rg-status">{status}<span class="rg-broke-n{"" if rate is not None else " is-none"}">{called}</span></span>'
+        f'<span class="run-score rg-score {_goal_status(rate)}" title="{esc(_SCORE_TITLES["pairwise"])}">{rate_text}</span>'
+        f'<span class="rg-num rg-cases">{r.comparisons:,}</span>'
+        f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
+        f'{_CHEVRON}</a>'
+    )
+
+
+def _insights_row(r: InsightsRunRow) -> str:
+    """One Insights run: dimensions, status and stages done, clusters found, traces analysed."""
+    href = f'/insights/{quote(r.rid, safe="")}'
+    if r.when is not None:
+        when_text, when_title = _when_label(r.when)
+    else:
+        when_text, when_title = 'Run file could not be read', ''
+    sub = r.stage or when_text
+    sub_attrs = f' title="{esc(when_title)}"' if when_title and not r.stage else ''
+    status = _run_status_pill(r.status) if r.status != 'completed' else ''
+    stages = f'{r.stages_done}/{r.stages_total}' if r.stages_total else '—'
+    stages_cls = 'rg-broke-n' if r.stages_total else 'rg-broke-n is-none'
+    clusters = '—' if r.clusters is None else f'{r.clusters:,}'
+    traces = '—' if r.traces is None else f'{r.traces:,}'
+    label = (
+        f'{r.name}, {sub}, status {r.status}, dimensions {r.dimensions}, {stages} stages done, '
+        f'{clusters} clusters, {traces} traces, cost {_fmt_spend(r.cost)}'
+    )
+    return (
+        f'<a class="runs-grid-row" href="{esc(href)}" aria-label="{esc(label)}">'
+        f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}</span>'
+        f'<span class="rg-sub"{sub_attrs}>{esc(sub)}</span></span>'
+        f'<span class="rg-targets rg-text" title="{esc(r.dimensions)}">{esc(r.dimensions)}</span>'
+        f'<span class="rg-status">{status}<span class="{stages_cls}" title="{esc(r.stages_title or "No stages recorded")}">'
+        f'{stages}</span></span>'
+        f'<span class="run-score rg-score neutral" title="Clusters found across every dimension">{clusters}</span>'
+        f'<span class="rg-num rg-cases">{traces}</span>'
+        f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
+        f'{_CHEVRON}</a>'
+    )
+
+
 def compare_pick_form(surface: str) -> str:
     """The runs list's "Compare selected" form. Row checkboxes join it through
     ``form="cmp-pick"``; ``dashboard.js`` enables the button at exactly two."""
@@ -595,31 +679,41 @@ def _compare_pick_row(row_html: str, rid: str, name: str, *, pickable: bool) -> 
     return f'<div class="run-pick-row">{box}{row_html}</div>'
 
 
-def _run_grid(rows: list[Any], *, redteam: bool = False, pick: bool = False) -> str:
+# Per-surface column heads of the shared run grid: (target, outcome, score, cases).
+RunGridHeads = tuple[str, str, str, str]
+REDTEAM_HEADS: RunGridHeads = ('Target', 'Broke', 'ASR', 'Cases')
+SIM_HEADS: RunGridHeads = ('Target', 'Achieved', 'Goal rate', 'Cases')
+PAIRWISE_HEADS: RunGridHeads = ('Compared', 'Called', 'Called rate', 'Pairs')
+INSIGHTS_HEADS: RunGridHeads = ('Dimensions', 'Stages', 'Clusters', 'Traces')
+
+
+def _run_grid(rows: list[Any], *, row: Callable[[Any], str], heads: RunGridHeads, pick: bool = False) -> str:
     """Run-level table as a clickable anchor-grid — the WHOLE row links to the
     run's report. Borderless (no boxed table chrome), aligned columns.
-    Shared by the Red Team + Agent Sim surfaces (identical row shape).
-
-    ``redteam`` swaps Status/Score for Broke/ASR (attack success rate, lower is
-    better) while Agent Sim shows achieved goals and goal completion.
+    Shared by every run overview (Red Team, Agent Sim, Pairwise, Insights): *row*
+    renders one run into the seven grid cells and *heads* names the four
+    surface-specific columns.
     """
-    status_head, score_head = ('Broke', 'ASR') if redteam else ('Achieved', 'Goal rate')
+    target_head, status_head, score_head, cases_head = heads
     head = (
-        '<div class="runs-grid-head" aria-hidden="true"><span>Job</span><span>Target</span>'
-        f'<span>{status_head}</span><span>{score_head}</span><span>Cases</span><span>Cost</span><span></span></div>'
+        f'<div class="runs-grid-head" aria-hidden="true"><span>Job</span><span>{esc(target_head)}</span>'
+        f'<span>{esc(status_head)}</span><span>{esc(score_head)}</span><span>{esc(cases_head)}</span>'
+        '<span>Cost</span><span></span></div>'
     )
-    row = _redteam_row if redteam else _sim_row
     if not pick:
         return f'<div class="runs-grid">{head}{"".join(map(row, rows))}</div>'
     picked = ''.join(_compare_pick_row(row(r), r.rid, r.name, pickable=not r.error) for r in rows)
     return f'<div class="runs-grid has-pick">{_compare_pick_row(head, "", "", pickable=False)}{picked}</div>'
 
 
-def _run_pager(surface: str, page: int, total: int, per_page: int) -> str:
+def _run_pager(surface: str, page: int, total: int, per_page: int, *, href: str = '') -> str:
     """Prev/Next page nav + page-size picker for the run overview. Full-page GET
     links (no JS), shared by both surfaces. Renders just the size picker when
     everything fits on one page, and nothing at all on either overview when
-    even the smallest page holds every run."""
+    even the smallest page holds every run. *href* is the list's URL up to its
+    query (default ``/?surface=<surface>&``)."""
+    href = href or f'/?surface={esc(surface)}&'  # trusted markup: callers pass a literal path
+
     last = max(1, -(-total // per_page))  # ceil division
     page = min(page, last)
 
@@ -630,11 +724,11 @@ def _run_pager(surface: str, page: int, total: int, per_page: int) -> str:
         if disabled:
             return f'<span class="{cls} is-disabled" aria-disabled="true">{label}</span>'
         current = ' aria-current="true"' if active else ''
-        return f'<a class="{cls}" href="/?surface={esc(surface)}&page={pg}&per_page={pp}"{current}>{label}</a>'
+        return f'<a class="{cls}" href="{href}page={pg}&per_page={pp}"{current}>{label}</a>'
 
     sizes = ''.join(link(str(sz), pg=1, pp=sz, active=(sz == per_page)) for sz in RUN_PAGE_SIZES)
     # Hide the picker when every run fits even the smallest page.
-    fits_smallest = surface in {'redteam', 'sim'} and total <= min(RUN_PAGE_SIZES)
+    fits_smallest = total <= min(RUN_PAGE_SIZES)
     left = '' if fits_smallest else f'<span class="runs-pager-sizes">Per page: {sizes}</span>'
 
     if total <= per_page:
@@ -740,7 +834,7 @@ def sim_overview_body(data: SimOverview) -> str:
         ],
         modifier='strip',
     )
-    return _run_overview(data=data, surface='sim', band=band)
+    return run_overview_body(data=data, surface='sim', band=band, row=_sim_row, heads=SIM_HEADS)
 
 
 def search_results(cards: list[ReportCard], query: str) -> str:
@@ -794,23 +888,84 @@ def redteam_overview_body(data: RedTeamOverview) -> str:
         modifier='strip',
     )
 
-    return _run_overview(data=data, surface='redteam', band=band)
+    return run_overview_body(data=data, surface='redteam', band=band, row=_redteam_row, heads=REDTEAM_HEADS)
 
 
-def _run_overview(*, data: SimOverview | RedTeamOverview, surface: str, band: str) -> str:
-    """Shared overview shell: scope, KPI strip, run grid, and pagination."""
-    pager = _run_pager(surface, data.page, data.total_runs, data.per_page)
-    pick = surface == 'sim' and sum(not r.error for r in data.recent) >= 2
+def pairwise_overview_body(data: PairwiseOverview) -> str:
+    """Pairwise run overview: comparisons, the called rate, the judge panel and spend."""
+    from evaluatorq.common.reports.html_helpers import kpi_cards
+
+    if data.total_runs == 0:
+        return runs_screen_body([], 'pairwise')
+    spend_card = {'label': 'Total spend', 'value': _fmt_spend(data.total_cost)}
+    if data.total_cost is not None and (sub := _spend_coverage(data)):
+        spend_card['sub'] = sub
+    called = {
+        'label': 'Called rate',
+        'value': '—' if data.called_rate is None else pct(data.called_rate),
+        'status': _goal_status(data.called_rate),
+        'sub': 'No rollup saved' if data.called_rate is None else f'{data.decided:,} decided, a win or a tie',
+    }
+    band = kpi_cards(
+        [
+            {'label': 'Comparisons', 'value': f'{data.comparisons:,}'},
+            called,
+            {'label': 'Judges', 'value': f'{data.judges:,}', 'sub': 'Distinct across all runs'},
+            spend_card,
+        ],
+        modifier='strip',
+    )
+    return run_overview_body(data=data, surface='pairwise', band=band, row=_pairwise_row, heads=PAIRWISE_HEADS)
+
+
+def insights_overview_body(data: InsightsOverview) -> str:
+    """Insights run overview at ``/insights``: runs, traces analysed, clusters found and spend."""
+    from evaluatorq.common.reports.html_helpers import kpi_cards
+
+    spend_card = {'label': 'Total spend', 'value': _fmt_spend(data.total_cost)}
+    if data.total_cost is not None and (sub := _spend_coverage(data)):
+        spend_card['sub'] = sub
+    band = kpi_cards(
+        [
+            {'label': 'Runs', 'value': f'{data.total_runs:,}'},
+            {'label': 'Traces analysed', 'value': f'{data.traces:,}'},
+            {'label': 'Clusters found', 'value': f'{data.clusters:,}'},
+            spend_card,
+        ],
+        modifier='strip',
+    )
+    return run_overview_body(
+        data=data, surface='insights', band=band, row=_insights_row, heads=INSIGHTS_HEADS, href='/insights?'
+    )
+
+
+def run_overview_body(
+    *,
+    data: Any,
+    surface: str,
+    band: str,
+    row: Callable[[Any], str],
+    heads: RunGridHeads,
+    href: str = '',
+) -> str:
+    """Shared overview shell: scope, KPI strip, run grid, and pagination.
+
+    *data* carries ``recent`` (this page's rows), ``total_runs``, ``page`` and
+    ``per_page``. Surfaces with a compare view get the "Compare selected"
+    checkboxes; *href* is the list's URL for one that lives outside ``/``.
+    """
+    pager = _run_pager(surface, data.page, data.total_runs, data.per_page, href=href)
+    pick = surface in {'sim', 'pairwise'} and sum(not r.error for r in data.recent) >= 2
     panel = _panel(
         'Recent runs',
         '',
-        _run_grid(data.recent, redteam=surface == 'redteam', pick=pick) + pager,
+        _run_grid(data.recent, row=row, heads=heads, pick=pick) + pager,
         cls='' if pager else 'panel--flush',
         title_tag='h2',
         actions=compare_pick_form(surface) if pick else '',
     )
     scope = f'All {data.total_runs:,} runs' if data.total_runs != 1 else '1 run'
-    surface_class = 'rt-overview' if surface == 'redteam' else 'sim-overview'
+    surface_class = {'redteam': 'rt-overview', 'sim': 'sim-overview'}.get(surface, f'{surface}-overview')
     return (
         f'<section class="dash-wrap run-overview {surface_class}">'
         f'<p class="rt-scope">{scope}</p>{band}{panel}</section>'
@@ -822,7 +977,7 @@ def _fmt_spend(cost: float | None) -> str:
     return f'${cost:,.2f}' if cost is not None and cost >= 1 else _fmt_cost(cost)
 
 
-def _spend_coverage(data: RedTeamOverview | SimOverview) -> str:
+def _spend_coverage(data: RedTeamOverview | SimOverview | PairwiseOverview | InsightsOverview) -> str:
     """Sub-line for a spend total that only some calls priced, e.g. '3 of 10 calls priced'."""
     text = _coverage(data.priced_calls, data.cost_calls, data.unknown_calls).strip().removeprefix('(').removesuffix(')')
     head, sep, tail = text.partition(', ')
@@ -841,16 +996,11 @@ def runs_screen_body(rows: list[RunRow], surface: str) -> str:
             f'Run a {esc(label.lower())} job to generate one.</div>'
             '</div></section>'
         )
-    pick = surface == 'pairwise' and sum(not r.error for r in rows) >= 2
-    toolbar = f'<div class="runs-toolbar">{compare_pick_form(surface)}</div>' if pick else ''
     head = '<div class="runs-head"><span>Job</span><span>Score</span><span>Status</span><span></span></div>'
     body = ''.join(_run_row(r, show_badge=False) for r in rows)
-    if pick:
-        head = _compare_pick_row(head, '', '', pickable=False)
-        body = ''.join(
-            _compare_pick_row(_run_row(r, show_badge=False), r.id, r.name, pickable=not r.error) for r in rows
-        )
-    return f'<section class="runs-screen">{toolbar}<div class="runs-card">{head}<div class="run-list">{body}</div></div></section>'
+    return (
+        f'<section class="runs-screen"><div class="runs-card">{head}<div class="run-list">{body}</div></div></section>'
+    )
 
 
 _ARROW_LEFT = (
