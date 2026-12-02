@@ -49,6 +49,7 @@ from evaluatorq.common.env_config import report as env_report
 from evaluatorq.common.llm_client import MissingLLMCredentialsError
 from evaluatorq.common.llm_errors import API_ERRORS, STATUS_ERRORS
 from evaluatorq.common.llm_errors import status_code as sdk_status_code
+from evaluatorq.common.model_catalogue import forget_catalogue
 from evaluatorq.common.orq_client import OrqProfile, close_orq_client, list_orq_profiles
 from evaluatorq.dashboard import library, metrics, model_choices, report_tabs
 from evaluatorq.dashboard.apply_ui import register_apply_routes
@@ -698,6 +699,9 @@ async def _save_settings(req: Request) -> Response | NotStr:  # noqa: C901
             return JSONResponse({'errors': {'form': message}}, status_code=422)
         body = settings_body(_settings_config(roots), values, errors={'form': message}, profiles=profiles)
         return Response(page('Settings', body, active_nav='settings'), status_code=422, media_type='text/html')
+    if auth_group_requested:
+        # A CLI sign-in keeps its model catalogue for a minute; a new account or scope must not read the old one.
+        forget_catalogue()
     async with req.app.state.finder_store_lock:
         req.app.state.finder_profile = selected_profile
         if settings.orq_auth_method == 'cli_profile' and req.app.state.finder_profile is None:

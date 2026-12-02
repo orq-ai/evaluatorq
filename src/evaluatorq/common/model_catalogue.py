@@ -196,6 +196,9 @@ _raw_catalogues: dict[tuple[str, str], tuple[dict[str, object], ...]] = {}
 # same catalogue on every filter change must not refetch it (about 0.6 s).
 _OAUTH_CARDS_TTL_S = 60.0
 _oauth_cards: dict[tuple[str, str], tuple[float, tuple[dict[str, object], ...]]] = {}
+# The parsed table for the same OAuth reads, under the same minute, so a lookup
+# per model (the Insights run form checks two on every start) does not refetch.
+_oauth_catalogues: dict[tuple[str, str], tuple[float, dict[str, ModelInfo], tuple[dict[str, object], ...]]] = {}
 # Bumped by `forget_catalogue`, so a fetch already in flight when the catalogue
 # changed does not store the old copy (it still returns what it read).
 _generation = 0
@@ -278,6 +281,7 @@ def forget_catalogue() -> None:
     _catalogues.clear()
     _raw_catalogues.clear()
     _oauth_cards.clear()
+    _oauth_catalogues.clear()
     _failed_catalogues.clear()
     _derived.clear()
     _generation += 1
@@ -293,6 +297,7 @@ def reset_catalogue_cache() -> None:
     _catalogues.clear()
     _raw_catalogues.clear()
     _oauth_cards.clear()
+    _oauth_catalogues.clear()
     _derived.clear()
     _failed_catalogues.clear()
     _fetch_failures.clear()
@@ -849,6 +854,19 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
     return (await _read_catalogue(client, strict=strict))[0]
 
 
+def _cached_catalogue(
+    cache_key: tuple[str, str], *, oauth: bool, strict: bool
+) -> tuple[dict[str, ModelInfo], tuple[dict[str, object], ...] | None] | None:
+    """The kept catalogue for *cache_key*: an OAuth read for a minute, an API-key read for the process."""
+    if oauth:
+        hit = _oauth_catalogues.get(cache_key)
+        return (hit[1], hit[2]) if hit is not None and hit[0] > time.monotonic() else None
+    cached = _catalogues.get(cache_key)
+    if cached is not None and (not strict or cache_key not in _failed_catalogues):
+        return cached, _raw_catalogues.get(cache_key)
+    return None
+
+
 async def _read_catalogue(
     client: AsyncOpenAI | None, *, strict: bool
 ) -> tuple[dict[str, ModelInfo], tuple[dict[str, object], ...] | None]:
@@ -859,15 +877,11 @@ async def _read_catalogue(
     """
     host, api_key, oauth_fetch, cache_key = _catalogue_source(client)
     cacheable = not callable(oauth_fetch)
-    if cacheable:
-        cached = _catalogues.get(cache_key)
-        if cached is not None and (not strict or cache_key not in _failed_catalogues):
-            return cached, _raw_catalogues.get(cache_key)
+    if (hit := _cached_catalogue(cache_key, oauth=not cacheable, strict=strict)) is not None:
+        return hit
     async with _catalogue_lock():
-        if cacheable:
-            cached = _catalogues.get(cache_key)
-            if cached is not None and (not strict or cache_key not in _failed_catalogues):
-                return cached, _raw_catalogues.get(cache_key)
+        if (hit := _cached_catalogue(cache_key, oauth=not cacheable, strict=strict)) is not None:
+            return hit
         if not callable(oauth_fetch) and not api_key:
             logger.debug('No ORQ_API_KEY and no client credential; model catalogue unavailable')
             if strict:
@@ -923,6 +937,10 @@ async def _read_catalogue(
         if cacheable and _generation == generation:
             _catalogues[cache_key] = parsed
             _raw_catalogues[cache_key] = cards
+        elif not malformed and _generation == generation:
+            expires = time.monotonic() + _OAUTH_CARDS_TTL_S
+            _oauth_catalogues[cache_key] = (expires, parsed, cards)
+            _oauth_cards[cache_key] = (expires, cards)
         logger.debug('Loaded catalogue for {} models from {}', len(parsed), host)
         return parsed, cards
 

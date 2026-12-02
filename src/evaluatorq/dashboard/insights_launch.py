@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import functools
 import hashlib
 import json
 import os
@@ -911,16 +912,12 @@ class InsightsLaunchSpec(BaseModel):
         if not self.snapshot_path.strip():
             raise ValueError('Browse to choose a trace file first.')
         path = Path(self.snapshot_path).expanduser()
+        runs_dir = get_insights_runs_dir()
         try:
-            if is_uploaded_source(get_insights_runs_dir(), path):
-                raw_snapshot = read_uploaded_source(get_insights_runs_dir(), path, 'snapshot')
-                snapshot = Snapshot.model_validate_json(raw_snapshot)
-            else:
-                snapshot = Snapshot.model_validate_json(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError) as exc:
+            found = path.stat()
+            _check_snapshot_file(str(path), str(runs_dir), found.st_ino, found.st_size, found.st_mtime_ns)
+        except OSError as exc:
             raise ValueError(f'Could not read a valid local trace snapshot: {exc}') from exc
-        if snapshot.is_empty:
-            raise ValueError('The local trace snapshot contains no traces.')
 
     @model_validator(mode='after')
     def validate_source(self) -> Self:  # noqa: C901
@@ -1038,6 +1035,24 @@ class InsightsLaunchPayload(BaseModel):
     finder_export_snapshot_sha256: str | None = None
     auth_method: str | None = None
     auth_identity: str | None = None
+
+
+# ponytail: keyed by inode, size and mtime so an unchanged file is read once per process; the
+# worker reads and validates the file again before it uses it. Failures raise and are not cached.
+@functools.lru_cache(maxsize=16)
+def _check_snapshot_file(path: str, runs_dir: str, inode: int, size: int, mtime_ns: int) -> None:
+    """Raise `ValueError` unless *path* holds a non-empty `Snapshot`; the stat fields only key the cache."""
+    del inode, size, mtime_ns
+    source, directory = Path(path), Path(runs_dir)
+    try:
+        if is_uploaded_source(directory, source):
+            snapshot = Snapshot.model_validate_json(read_uploaded_source(directory, source, 'snapshot'))
+        else:
+            snapshot = Snapshot.model_validate_json(source.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'Could not read a valid local trace snapshot: {exc}') from exc
+    if snapshot.is_empty:
+        raise ValueError('The local trace snapshot contains no traces.')
 
 
 def _population_for_launch_plan(spec: InsightsLaunchSpec) -> tuple[InsightsPopulation, str | None]:
