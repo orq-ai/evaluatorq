@@ -8,7 +8,7 @@ Reach for this page once your agent has real traffic and you want test cases tha
 
 ## Ground new cases in real traces
 
-The async `datapoints_from_traces(...)` helper accepts the same `TraceInput` used by core evaluation. It fetches and normalizes traces through the shared importer, then builds one case per usable conversation as described above; pass the returned rows to the existing `simulate()` runner. A query that selects no conversation with a user turn raises rather than returning an empty list, so a mistyped `search=` fails where you made it rather than as a run of zero personas.
+The async `datapoints_from_traces(...)` helper accepts the same `TraceInput` used by core evaluation. It fetches and normalizes traces, then builds one case per usable conversation as described above; pass the returned rows to the `simulate()` runner. A query that selects no conversation with a user turn raises rather than returning an empty list, so a mistyped `search=` fails where you made it rather than as a run of zero personas.
 
 Query mode pulls a bounded recent batch, no trace ID required:
 
@@ -41,9 +41,9 @@ Pass one `trace_id` instead once you already have a specific conversation to gro
 datapoints = await datapoints_from_traces(source=TraceInput(trace_id='trace_123'))
 ```
 
-This call bills: it makes one summarize call and one persona/scenario-inference call per trace, plus one first-message call on the default (`generate_first_message=True`), so cost and latency scale with how many conversations you fetch. Share the summarize step with `extend_from_traces` by calling `summarize_conversations` yourself once and passing the result to both as `summaries=` — the pattern is below, under "The same thing is available from Python".
+This call bills: it makes one summarize call and one persona/scenario-inference call per trace, plus one first-message call on the default (`generate_first_message=True`), so cost and latency scale with how many conversations you fetch. Share the summarize step with `extend_from_traces` by calling `summarize_conversations` yourself once and passing the result to both as `summaries=`. The pattern is below, under "The same thing is available from Python".
 
-The trace is source material for a new simulation, not a scored result. The trace analysis and simulation calls use their own budgets; `max_turns` applies to the generated conversation and does not count trace analysis.
+The trace is source material for a new simulation, not a scored result. Trace analysis is bounded by `TraceAnalysisConfig`, not by the simulation settings: `summary_max_tokens` and `max_tokens` (10000 each) cap its completions, and `max_reduce_summaries` (50) caps the summaries the profile call reads. `max_turns` applies to the generated conversation and does not count trace analysis.
 
 The direct route is `eq sim from-traces`, which pulls recent traces and writes one datapoint per conversation. Add `--extend N` to also generate N new datapoints matching the traffic distribution of the fetched traces, so you get cases *around* real traffic rather than only the recorded ones. The same thing is available from Python as `datapoints_from_traces()` and `extend_from_traces()`:
 
@@ -108,13 +108,13 @@ except Exception as exc:
 
 `TraceAnalysisConfig` forbids unknown fields, so a misspelled one raises instead of being dropped in silence.
 
-A trace that fails its span fetch, returns a non-list payload, or yields no user message is dropped with a warning rather than failing the batch — likewise an inference or summarize call that raises or returns nothing parseable. Extension mode logs how many of the sampled conversations actually reached the profile, because that count is the denominator its shares are computed over. A run that produced fewer datapoints than traces has those warnings behind it.
+A trace that fails its span fetch, returns a non-list payload, or yields no user message is dropped with a warning rather than failing the batch; likewise an inference or summarize call that raises or returns nothing parseable. Extension mode logs how many of the sampled conversations actually reached the profile, because that count is the denominator its shares are computed over. A run that produced fewer datapoints than traces has those warnings behind it.
 
 ??? note "How it works"
 
-    Fetching is shared; both modes are then map-then-reduce. Each conversation is summarized on its own (the map), and the summaries — never the raw transcripts — go into the call that produces the output (the reduce). That keeps a prompt's size a function of *how many* traces there are rather than how long any one of them ran, so one long agentic session cannot crowd out twenty short conversations.
+    Fetching is shared; both modes are then map-then-reduce. Each conversation is summarized on its own (the map), and the summaries (never the raw transcripts) go into the call that produces the output (the reduce). That keeps a prompt's size a function of *how many* traces there are rather than how long any one of them ran, so one long agentic session cannot crowd out twenty short conversations.
 
-    Both modes summarize unconditionally: every conversation gets exactly one summarize call, and nothing downstream reads the raw transcript again — direct mode's persona/scenario inference reads the summary, and so does extension mode's traffic-profile reduce. A run doing both calls `summarize_conversations` once and passes the result as `summaries=` to each, so no conversation is summarized twice.
+    Both modes summarize unconditionally: every conversation gets exactly one summarize call, and nothing downstream reads the raw transcript again: direct mode's persona/scenario inference reads the summary, and so does extension mode's traffic-profile reduce. A run doing both calls `summarize_conversations` once and passes the result as `summaries=` to each, so no conversation is summarized twice.
 
     ```mermaid
     flowchart TD
@@ -153,19 +153,19 @@ A trace that fails its span fetch, returns a non-list payload, or yields no user
     | `generate_first_message` | `True` | Write the opening from the persona; `False` replays the recorded one |
     | `redact_pii` | `True` | Instruct the model to replace identifying values with placeholders as it writes |
 
-    `summary_target_tokens` is a target, not a cut, and deliberately so. Truncating a summary removes its end, which is exactly where the prompt puts what went wrong and what was unusual — the two things the next step most needs. A length the model can aim at (models reason in tokens, not characters) buys a soft bound that keeps whole sentences. The reduce prompt's expected size is that target times `max_reduce_summaries`.
+    `summary_target_tokens` is a target, not a cut, and deliberately so. Truncating a summary removes its end, which is exactly where the prompt puts what went wrong and what was unusual, the two things the next step most needs. A length the model can aim at (models reason in tokens, not characters) buys a soft bound that keeps whole sentences. The reduce prompt's expected size is that target times `max_reduce_summaries`.
 
-    The completion budgets, by contrast, are deliberately far above the answers they bound. Reasoning models spend most of a budget thinking before emitting anything, so a budget sized to the output gets consumed by reasoning tokens and truncates the answer to nothing — the prompt bounds the length, the budget bounds the failure. Truncation is never silent: `generate_structured` raises on a length-finished response on every path rather than handing back a cut-off object.
+    The completion budgets, by contrast, are deliberately far above the answers they bound. Reasoning models spend most of a budget thinking before emitting anything, so a budget sized to the output gets consumed by reasoning tokens and truncates the answer to nothing. The prompt bounds the length, and the budget bounds the failure. Truncation is never silent: `generate_structured` raises on a length-finished response on every path rather than handing back a cut-off object.
 
-    Pagination stops when `--limit` is met, when the API says there is no more, or when a page returns rows that all lack a `trace_id` — a page that adds nothing cannot be followed by one that does, so that is where the loop ends, and it says so in a warning. There is no fixed page ceiling, so a large `--limit` is honoured for as many pages as it genuinely takes.
+    Pagination stops when `--limit` is met, when the API says there is no more, or when a page returns rows that all lack a `trace_id`. A page that adds nothing cannot be followed by one that does, so that is where the loop ends, and it says so in a warning. There is no fixed page ceiling, so a large `--limit` is honoured for as many pages as it genuinely takes.
 
-    Generation runs before a simulation exists, so its spend has no field on any *result*. Each phase reports its own total to the run log — `Trace summarization`, `Trace persona/scenario inference`, `Trace traffic profiling`, `Persona/scenario generation` and `Simulation recommendations` each log the tokens, the number of LLM calls, and the cost when the models are priced. The call count includes the fallback rungs a structured-output call burned on the way to an answer, and a rung whose usage the provider did not report is counted as one unpriced call rather than as zero, so the figure reads as a lower bound instead of a confident total. A call that *raised* is counted too — the rungs it burned before truncating or refusing were billed, and the exception carries their total for the phase to pick up.
+    Generation runs before a simulation exists, so its spend has no field on any *result*. Each phase reports its own total to the run log: `Trace summarization`, `Trace persona/scenario inference`, `Trace traffic profiling`, `Persona/scenario generation` and `Simulation recommendations` each log the tokens, the number of LLM calls, and the cost when the models are priced. The call count includes the fallback rungs a structured-output call burned on the way to an answer, and a rung whose usage the provider did not report is counted as one unpriced call rather than as zero, so the figure reads as a lower bound instead of a confident total. A call that *raised* is counted too. The rungs it burned before truncating or refusing were billed, and the exception carries their total for the phase to pick up.
 
 #### What lands in the generated dataset
 
-Trace-derived datapoints are built from real conversations, and a persona background or scenario context written straight from one carries whatever was in it — names, order numbers, emails — into a JSONL that then gets committed and shared. By default only the summarize prompt, the one step that reads a raw transcript, is instructed to redact as it writes, replacing identifying values with placeholders (`[CUSTOMER_NAME]`, `[ORDER_ID]`) that keep the meaning; the persona/scenario inference and traffic-profile prompts see only summaries and are told to carry those placeholders through rather than invent concrete values.
+Trace-derived datapoints are built from real conversations, and a persona background or scenario context written straight from one carries whatever was in it (names, order numbers, emails) into a JSONL that then gets committed and shared. By default only the summarize prompt, the one step that reads a raw transcript, is instructed to redact as it writes, replacing identifying values with placeholders (`[CUSTOMER_NAME]`, `[ORDER_ID]`) that keep the meaning; the persona/scenario inference and traffic-profile prompts see only summaries and are told to carry those placeholders through rather than invent concrete values.
 
-`--no-redact-pii` (or `TraceAnalysisConfig(redact_pii=False)`) turns it off, for when the concrete values are the point — reproducing a specific incident, or a fixture where a changed order number breaks the comparison — and the dataset stays somewhere the raw traffic could already go. With it off the persona/scenario inference and traffic-profile prompts both drop their "keep the placeholders" line, since telling a model to preserve placeholders that were never introduced invites it to invent them, and invented placeholders read as redaction that did not happen.
+`--no-redact-pii` (or `TraceAnalysisConfig(redact_pii=False)`) turns it off, for when the concrete values are the point, such as reproducing a specific incident or a fixture where a changed order number breaks the comparison, and the dataset stays somewhere the raw traffic could already go. With it off the persona/scenario inference and traffic-profile prompts both drop their "keep the placeholders" line, since telling a model to preserve placeholders that were never introduced invites it to invent them, and invented placeholders read as redaction that did not happen.
 
 Either way this is an instruction to a model, not a guarantee. Treat a generated dataset from production traffic as needing the same review any export of that traffic would.
 
@@ -235,7 +235,7 @@ When you want curated archetypes rather than a straight pull from traffic, seed 
 The seed is a steer, not a transcript: generation fills in the persona traits and scenario criteria and writes a natural opening message, so each run explores the space around the pattern rather than replaying one recorded conversation. Persist the generated cases (`eq sim generate --datapoints`, or `eq sim run --datapoints`) and they become a replayable bank: see [Reuse and replay cases](simulation-replay.md).
 
 !!! note "Seeds are a deliberate choice, not the only route"
-    Writing seed phrases by hand means you decide which archetypes matter, rather than inheriting whatever your recent traffic happened to contain. When you'd rather start from real traffic, use [`eq sim from-traces`](#ground-new-cases-in-real-traces) above — it infers the personas and scenarios for you.
+    Writing seed phrases by hand means you decide which archetypes matter, rather than inheriting whatever your recent traffic happened to contain. When you'd rather start from real traffic, use [`eq sim from-traces`](#ground-new-cases-in-real-traces) above. It infers the personas and scenarios for you.
 
 ## Where to next
 

@@ -1117,8 +1117,6 @@ async def _generate_and_simulate_run(
     require_sim_models_served(
         resolved_llm_config, generation_client=generation_client, user_simulator=user_simulator, judge=judge
     )
-    if repetitions is not None:
-        check_repetitions(repetitions)
     run_id = uuid.uuid4().hex
 
     try:

@@ -181,7 +181,7 @@ Replay the most recent run, or pick a specific one:
 |---|---|
 | `latest` | The newest run in `.evaluatorq/sim-runs/` by modification time |
 | A file name, such as `refund-bot_20261015-093012` | That file, with or without `.json`. Auto-saved files are named `<run-name>_<UTC time YYYYmmdd-HHMMSS>.json` |
-| A run name, such as `refund-bot` | The newest run whose file name is `<that name>_<timestamp>`, as it appears in the `File` column. The name in the file is the run name lowercased with every character other than letters, digits, `-` and `_` replaced by `_`, so pass the lowercased form, not the name you gave. A shorter name also matches longer names that start with it plus `_`, so `refund` matches `refund_bot_<timestamp>` runs; pass the full name |
+| A run name, such as `refund-bot` | The newest run whose file name is `<that name>_<timestamp>`, as it appears in the `File` column. The name in the file is the run name lowercased, with every character other than letters, digits, `-` and `_` replaced by `_`, repeated `_` collapsed into one, leading and trailing `_` stripped, and the result cut to 64 characters, so pass that form, not the name you gave, or copy the stem from the `File` column of `eq sim runs`. A shorter name also matches longer names that start with it plus `_`, so `refund` matches `refund_bot_<timestamp>` runs; pass the full name |
 | A run id prefix, such as `3f9a1c2e` | The run with that id, which is the saved file's `run_id` field (`eq sim runs` does not print it, and `report_id` in `eq sim runs --json` is a different value; prefer the file name). A prefix works if it is at least 8 characters and matches one run |
 | A path | That file, wherever it lives |
 

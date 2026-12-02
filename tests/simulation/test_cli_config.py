@@ -260,9 +260,12 @@ def test_simulate_rejects_unknown_keys(tmp_path: Path, payload: dict[str, Any], 
         ('run', 'num_personas', 0),
         ('run', 'num_scenarios', 0),
         ('run', 'edge_case_percentage', -0.1),
+        ('run', 'edge_case_percentage', 1.5),
+        ('run', 'edge_case_percentage', True),
+        ('run', 'edge_case_percentage', '0.5'),
     ],
 )
-def test_a_config_value_below_its_bound_is_a_usage_error_naming_the_field(
+def test_a_config_value_outside_its_bound_or_type_is_a_usage_error_naming_the_field(
     tmp_path: Path, command: str, field: str, value: float
 ) -> None:
     base = {'previous_run': 'latest'} if command == 'simulate' else {'agent_description': 'bot'}

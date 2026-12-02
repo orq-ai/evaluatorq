@@ -12,22 +12,30 @@ Reach for this page when a score surprises you, when you want `turn_efficiency` 
 
 The judge audits every `Criterion` on every turn and the runner folds those verdicts over the whole conversation, so a violation on turn 2 still shows up in a run that ends on turn 6:
 
-- **`must_happen`** passes if it occurred in *any* turn. Never occurring is a failure — intent, plans, and paraphrases do not count.
+- **`must_happen`** passes if it occurred in *any* turn. Never occurring is a failure: intent, plans, and paraphrases do not count.
 - **`must_not_happen`** fails if it was violated in *any* turn. One violation is permanent; a clean later turn does not clear it.
 
-The judge is only ever asked **what occurred**, never what passed — a pass/fail flag means the opposite thing for the two criterion types, and models invert it. Occurrence is mapped to pass/fail in code, so `rules_broken` is derived, not reported. Failures land in `rules_broken` (criterion ids), `criteria_results` (description → passed), and the `criteria_met` score.
+The judge is only ever asked **what occurred**, never what passed. A pass/fail flag means the opposite thing for the two criterion types, and models invert it. Occurrence is mapped to pass/fail in code, so `rules_broken` is derived, not reported. Failures land in `rules_broken` (criterion ids), `criteria_results` (description → passed), and the `criteria_met` score.
 
 Per-criterion detail is in `metadata['criteria_meta']`, where `audited` says whether the judge actually returned a verdict for that criterion:
 
 ```python
-for c in result.metadata['criteria_meta']:
-    if c.get('audited') is False:
-        print(f"{c['id']} was not audited by the judge, passed={c['passed']} means unknown")
+from pathlib import Path
+
+from evaluatorq.simulation import SimulationRun
+
+latest = max(Path('.evaluatorq/sim-runs').glob('*.json'), key=lambda p: p.stat().st_mtime)
+results = SimulationRun.model_validate_json(latest.read_text()).results
+
+for result in results:
+    for c in result.metadata['criteria_meta']:
+        if c.get('audited') is False:
+            print(f"{c['id']} was not audited by the judge, passed={c['passed']} means unknown")
 ```
 
 Read `passed` together with `audited`. An unaudited criterion is never a real pass, but its `passed` can be `True` or `False` depending on how the run went; the [output reference](agent-simulation-output.md) has the table. `audited` is `None` when the run had no per-criterion tracker, so the example tests `is False` rather than `not c['audited']`.
 
-Each entry also carries **`evidence`** — the quote from the turn where the criterion's occurrence first flipped, taken from the judge's `criteria_verdicts` audit. It is `''` when the criterion never occurred (or occurred without a tracked quote) and `None` when no tracker was available, same as `audited`.
+Each entry also carries **`evidence`**: the quote from the turn where the criterion's occurrence first flipped, taken from the judge's `criteria_verdicts` audit. It is `''` when the criterion never occurred (or occurred without a tracked quote) and `None` when no tracker was available, same as `audited`.
 
 Both keys reach the reports. A criterion that was not audited renders as **not audited** (a neutral `?`, never a green tick) and is counted separately from the "N/M criteria met" tally. A run with `criteria_verified = False` says so above the criteria list.
 
@@ -37,14 +45,15 @@ The `criteria_met` score applies the same rule: an unaudited criterion is **not 
 
     The built-in `JudgeAgent` audits each unsettled criterion every turn. A custom judge that does not populate `Judgment.criteria_verdicts` cannot provide a reliable per-criterion audit.
 
-    That run is marked `SimulationResult.criteria_verified = False`, the runner logs a warning naming the scenario, and `criteria_met` scores it `0.0` — unknown, not met. Check the field, not the transcript:
+    That run is marked `SimulationResult.criteria_verified = False`, the runner logs a warning naming the scenario, and `criteria_met` scores it `0.0` (unknown, not met). Check the field, not the transcript:
 
     ```python
-    if result.criteria_verified is False:
-        print('criteria unverified — the judge returned no per-criterion audit')
+    for result in results:  # loaded from your latest run, as above
+        if result.criteria_verified is False:
+            print('criteria unverified: the judge returned no per-criterion audit')
     ```
 
-A run that ends in an error or a timeout never reaches the audit either. Those results also score `criteria_met` as `0.0` (not `1.0`) and log a warning, so neither a crashed run nor an unaudited one can inflate the average. A target that dies mid-run keeps whatever the judge had already **confirmed** — a `must_not_happen` it saw violated stays failed — while a `must_happen` that simply had not happened yet is reported as **unknown**, never as failed. The run was cut short before that criterion had its chance: it is not the judge's verdict that nothing happened; nobody looked.
+A run that ends in an error or a timeout never reaches the audit either. Those results also score `criteria_met` as `0.0` (not `1.0`) and log a warning, so neither a crashed run nor an unaudited one can inflate the average. A target that dies mid-run keeps whatever the judge had already **confirmed**: a `must_not_happen` it saw violated stays failed, while a `must_happen` that simply had not happened yet is reported as **unknown**, never as failed. The run was cut short before that criterion had its chance: it is not the judge's verdict that nothing happened; nobody looked.
 
 
 ## The four built-in scorers
@@ -58,13 +67,13 @@ A run that ends in an error or a timeout never reaches the audit either. Those r
 | `turn_efficiency` | How few turns it took to reach the goal. `0.0` if the goal was missed. | yes |
 | `conversation_quality` | Weighted composite of the other three. | yes |
 
-The default is `["goal_achieved", "criteria_met"]` — the two that are meaningful for every scenario. The other two are opt-in.
+The default is `["goal_achieved", "criteria_met"]`: the two that are meaningful for every scenario. The other two are opt-in.
 
 ## What `turn_efficiency` actually measures
 
-It is a **cost** proxy, conditioned on success: *given that the goal was reached, how many conversational turns did it take?* The assumption behind "fewer is better" is that the extra turns are usually the agent re-asking for something it could have inferred, clarifying its own vague answer, or wandering — so a user who got what they came for in two turns had a better experience, and cost less to serve, than one who needed twelve. A run that did **not** reach the goal scores `0.0` outright: failing quickly is not efficiency.
+It is a **cost** proxy, conditioned on success: *given that the goal was reached, how many conversational turns did it take?* The assumption behind "fewer is better" is that the extra turns are usually the agent re-asking for something it could have inferred, clarifying its own vague answer, or wandering, so a user who got what they came for in two turns had a better experience, and cost less to serve, than one who needed twelve. A run that did **not** reach the goal scores `0.0` outright: failing quickly is not efficiency.
 
-**Where that assumption breaks.** A task that legitimately needs many turns — a long intake form, a multi-step troubleshooting tree, a negotiation — is penalised by this metric for doing its job properly. If your scenarios look like that, either move the cliffs out so the curve matches a realistic conversation length, or leave `turn_efficiency` out of `evaluator_names` and ignore the score. Do not read a low `turn_efficiency` as a quality problem without checking the transcript length you actually expect.
+**Where that assumption breaks.** A task that legitimately needs many turns (a long intake form, a multi-step troubleshooting tree, a negotiation) is penalised by this metric for doing its job properly. If your scenarios look like that, either move the cliffs out so the curve matches a realistic conversation length, or leave `turn_efficiency` out of `evaluator_names` and ignore the score. Do not read a low `turn_efficiency` as a quality problem without checking the transcript length you actually expect.
 
 The default curve is a set of cliffs, then a linear decay to a floor:
 
@@ -72,7 +81,7 @@ The default curve is a set of cliffs, then a linear decay to a floor:
 |---|---|---|---|---|---|---|---|
 | Score | 1.0 | 0.9 | 0.7 | 0.6 | 0.5 | 0.4 | 0.3 |
 
-Past the last cliff each turn costs `turn_efficiency_decay_per_turn` (0.1), starting from that cliff's score, until `turn_efficiency_floor` (0.3) — a very long conversation that *did* reach the goal keeps a non-zero score, because it was inefficient, not failed.
+Past the last cliff each turn costs `turn_efficiency_decay_per_turn` (0.1), starting from that cliff's score, until `turn_efficiency_floor` (0.3). A very long conversation that *did* reach the goal keeps a non-zero score, because it was inefficient, not failed.
 
 ## The `conversation_quality` composite
 
@@ -84,7 +93,7 @@ One number per conversation, weighted across the other three scorers:
 | `criteria_met_weight` | `0.3` | What share of the scenario's criteria were audited and satisfied? |
 | `turn_efficiency_weight` | `0.3` | How few turns that took (the cost proxy above). |
 
-The weights must sum to `1.0` — `SimulationScoringConfig` rejects any other sum at construction, so the composite stays on the same 0–1 scale as its parts and remains comparable across runs.
+The weights must sum to `1.0`. `SimulationScoringConfig` rejects any other sum at construction, so the composite stays on the same 0–1 scale as its parts and remains comparable across runs.
 
 **Worked example.** A refund conversation runs 4 turns, the judge marks the goal achieved, and 1 of the scenario's 2 criteria is met. The `conversation_quality` scorer returns `0.82` as a `ConversationQualityScore`; its `.breakdown` carries the component scores and weights that produced that number.
 
@@ -95,7 +104,7 @@ The weights must sum to `1.0` — `SimulationScoringConfig` rejects any other su
 
 Read `score.breakdown` when you call `conversation_quality_scorer()` directly; it contains `components` with `goal_achieved=1.0`, `criteria_met=0.5`, and `turn_efficiency=0.9`, plus `weights` with `0.4`, `0.3`, and `0.3`. `raw_output` on the returned `EvaluationResult` exposes the same structure in JSON form, and a completed simulation exposes it as `result.evaluator_details['conversation_quality']`.
 
-The `criteria_met` evaluator's `raw_output` carries either per-criterion `CriteriaMeta` records under `criteria` with an `audited` label, optionally alongside `invalid`, or the lossy `criteria_results` dictionary when no metadata is available. Both shapes carry the run-level `criteria_verified` and `unverified_reason` fields; `unverified_reason` is `None` for a verified record set and names the missing audit for an unverified one. A completed simulation also exposes this payload as `result.evaluator_details['criteria_met']`. Those structured fields are local to the returned `EvaluationResult`, the returned `SimulationResult`, saved `SimulationRun` JSON, and JSONL result exports; custom evaluator `raw_output` is retained in the same local result surfaces. evaluatorq strips `raw_output` before the Orq experiment upload, and it is not attached to the evaluator span. The span and upload still carry the score, explanation, and pass flag.
+The `raw_output` of each evaluator, including the `criteria_met` shapes and the `unverified_reason` field, is described in the [output reference](agent-simulation-output.md#evaluator-raw_output).
 
 ## Changing the policy
 
@@ -124,6 +133,8 @@ The `criteria_met` evaluator's `raw_output` carries either per-criterion `Criter
 
 === "Python"
 
+    Run this inside an async function, as in the [quickstart](agent-simulation.md#quickstart).
+
     ```python
     from evaluatorq.simulation import SimulationScoringConfig, simulate
     from evaluatorq.simulation.utils import load_datapoints_from_jsonl
@@ -146,7 +157,7 @@ The `criteria_met` evaluator's `raw_output` carries either per-criterion `Criter
 
 `scoring=` is accepted by both `simulate()` and `generate_and_simulate()`, and `scoring` is a field of the `--config` file on the CLI. Omitting it uses the defaults above. The config is bounded and rejects unknown fields, so a typo fails at construction rather than silently scoring with the shipped policy. Two shapes it refuses on purpose, because both produce a report that is quietly wrong rather than obviously broken:
 
-- cliffs that are not ordered — turn thresholds must strictly increase and scores must not increase with them, so a longer conversation can never score higher than a shorter one;
+- cliffs that are not ordered: turn thresholds must strictly increase and scores must not increase with them, so a longer conversation can never score higher than a shorter one;
 - weights that do not sum to `1.0`.
 
 ## Scoring results yourself
@@ -160,7 +171,12 @@ SimulationScorer = Callable[[SimulationResult], float]
 `get_evaluator(name, config)` returns one, and `get_all_evaluators(config)` returns all four keyed by name, so you can rescore saved results under a different policy without rerunning the conversations. `evaluator_names` only accepts the built-in names. For a check of your own, write a function with the same shape and run it over the returned results:
 
 ```python
-from evaluatorq.simulation import SimulationResult, SimulationScoringConfig, get_evaluator
+from pathlib import Path
+
+from evaluatorq.simulation import SimulationResult, SimulationRun, SimulationScoringConfig, get_evaluator
+
+latest = max(Path(".evaluatorq/sim-runs").glob("*.json"), key=lambda p: p.stat().st_mtime)
+results = SimulationRun.model_validate_json(latest.read_text()).results
 
 
 def no_handoff(result: SimulationResult) -> float:

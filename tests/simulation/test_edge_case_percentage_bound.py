@@ -48,11 +48,51 @@ async def test_generate_and_simulate_rejects_out_of_range_value_before_saving_an
     build_client.assert_not_called()
 
 
-@pytest.mark.parametrize("value", [1.5, -0.1])
-@pytest.mark.asyncio
-async def test_generators_reject_out_of_range_edge_case_percentage(value: float) -> None:
+def _generator_method(name: str) -> object:
+    from evaluatorq.simulation.generators.datapoint_generator import DatapointGenerator
     from evaluatorq.simulation.generators.persona_generator import PersonaGenerator
+    from evaluatorq.simulation.generators.scenario_generator import ScenarioGenerator
 
-    generator = PersonaGenerator.__new__(PersonaGenerator)
+    cls_name, method = name.split(".")
+    cls = {"PersonaGenerator": PersonaGenerator, "ScenarioGenerator": ScenarioGenerator, "DatapointGenerator": DatapointGenerator}[
+        cls_name
+    ]
+    # `__new__` skips the constructor, so the instance holds no client: reaching any LLM call
+    # would raise AttributeError, not the ValueError asserted below.
+    return getattr(cls.__new__(cls), method)
+
+
+@pytest.mark.parametrize("value", [1.5, -0.1])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PersonaGenerator.generate",
+        "PersonaGenerator.generate_with_coverage",
+        "ScenarioGenerator.generate",
+        "ScenarioGenerator.generate_with_coverage",
+        "DatapointGenerator.generate_from_description",
+    ],
+)
+@pytest.mark.asyncio
+async def test_generators_reject_out_of_range_edge_case_percentage(name: str, value: float) -> None:
+    method = _generator_method(name)
     with pytest.raises(ValueError, match="edge_case_percentage must be between 0 and 1"):
-        await generator.generate(agent_description="A helpful bot", edge_case_percentage=value)
+        await method(agent_description="A helpful bot", edge_case_percentage=value)  # ty: ignore[call-non-callable]
+
+
+@pytest.mark.asyncio
+async def test_generate_and_simulate_rejects_bad_repetitions_before_the_model_availability_check() -> None:
+    with (
+        patch("evaluatorq.simulation.api.require_sim_models_served") as served,
+        patch("evaluatorq.openresponses.client.build_simulation_client") as build_client,
+        pytest.raises(ValueError, match="repetitions must be an integer of at least 1"),
+    ):
+        await api.generate_and_simulate(
+            target=object(),  # ty: ignore[invalid-argument-type]
+            agent_description="A helpful bot",
+            repetitions=0,
+            save=False,
+        )
+
+    served.assert_not_called()
+    build_client.assert_not_called()

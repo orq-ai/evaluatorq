@@ -1,6 +1,6 @@
 # Advanced case generation and run control
 
-Six options change how simulation cases are generated and how a run behaves; each has a working default.
+Six options change how simulation cases are generated and how a run behaves.
 
 In agent simulation, a **persona** is who the simulated user is, a **scenario** is what they want plus the **criteria** the agent must or must not meet, and a **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the user's opening message. A model plays the user against your agent, the **target**, and a **judge** model reads every agent turn and decides when the conversation is over. [Agent Simulation › The parts](agent-simulation.md#the-parts) has the full list.
 
@@ -194,6 +194,18 @@ class AuditHooks(DefaultHooks):
             print(f"{datapoint_id} {name} dropped: {score.error}")
             return
         print(f"{datapoint_id} {name}: {score.score.value!r}")
+```
+
+Pass an instance to a run. Run this inside an async function, as in the [quickstart](agent-simulation.md#quickstart):
+
+```python
+from evaluatorq.simulation import generate_and_simulate
+
+results = await generate_and_simulate(
+    target="agent:my-agent",
+    agent_description="Handle IT incidents and ticket updates.",
+    hooks=AuditHooks(),
+)
 ```
 
 `on_stage_end(stage, meta)` reports stage failures through `meta['error']`. The value is the live exception object, not a preformatted string; test `error is not None` and use `type(error).__name__` and `str(error)` when logging it. This applies to `generate()`, `generate_and_simulate()`, and `simulate()`. The standalone persona and scenario generation helpers do not accept hooks or emit stage events. `DefaultHooks` logs a `WARNING`, and `RichHooks` prints a failed-stage line when the key is set.

@@ -57,7 +57,7 @@ Two things to know before you rely on the numbers. Each turn costs one simulated
 | **Judge** | A model that reads the conversation after every agent turn, records which criteria occurred, and decides whether to continue or stop. | evaluatorq |
 | **Scorers** | Functions that turn each finished conversation into numbers from 0 to 1, such as `goal_achieved` and `criteria_met`. | evaluatorq |
 
-The simulated user runs on the fast [model role](../configuration.md#model-roles) and the judge on the smart one. `llm_config=LLMCallConfig(model=...)` sets one model for both.
+The simulated user runs on the fast [model role](../configuration.md#model-roles) and the judge on the smart one. `llm_config=LLMCallConfig(model=...)` sets one model for both; import it with `from evaluatorq.contracts import LLMCallConfig`.
 
 ### The conversation loop
 
