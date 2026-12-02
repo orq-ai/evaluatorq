@@ -87,7 +87,9 @@ def test_an_undated_listing_does_not_crash():
     drift_report(_garden(), listed, now=NOW)
 
 
-@pytest.mark.parametrize(('stamp', 'expected'), [(1_700_000_000, 1_700_000_000_000), (1_700_000_000_000, 1_700_000_000_000)])
+@pytest.mark.parametrize(
+    ('stamp', 'expected'), [(1_700_000_000, 1_700_000_000_000), (1_700_000_000_000, 1_700_000_000_000)]
+)
 def test_seconds_and_milliseconds_stamps_date_the_same(stamp, expected):
     assert earliest_listing({'openai/gpt-6-luna': stamp}) == {'gpt-6-luna': expected}
 
