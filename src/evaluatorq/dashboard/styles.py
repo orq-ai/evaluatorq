@@ -552,7 +552,7 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
    row (each its own grid) resolves identical column edges and the bars align. */
 .runs-grid-head, .runs-grid-row {
     display: grid;
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 92px 56px 56px 88px 18px;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 104px 92px 56px 56px 88px 18px;
     align-items: center;
     gap: 16px;
 }
@@ -579,7 +579,7 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .rg-sub { font-size: 12px; color: var(--text-muted, #8a8a8a); }
 .rg-num { font-family: var(--font-mono); font-size: 13px; text-align: right; }
 .runs-grid-row .run-score { font-family: var(--font-mono); font-size: 13px; font-weight: 500; text-align: right; }
-.runs-grid-head span:nth-child(4) { text-align: right; }
+.runs-grid-head span:nth-child(5) { text-align: right; }
 
 /* Run-overview pager: size picker on the left; count + prev/next on the right */
 .runs-pager {
@@ -603,23 +603,6 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .runs-pager-link:hover { background: var(--app-gray-50); color: var(--text-strong, #1a1a1a); }
 .runs-pager-link.is-active { color: var(--text-strong, #1a1a1a); font-weight: 600; }
 .runs-pager-link.is-disabled { opacity: 0.4; pointer-events: none; }
-
-/* Solid status pill mirroring the main platform (success green / error red) */
-.run-status {
-    display: inline-flex;
-    align-items: center;
-    padding: 3px 10px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #fff;
-    text-transform: lowercase;
-    white-space: nowrap;
-}
-.run-status.finished { background: var(--green-600); }
-.run-status.error { background: var(--red-600); }
-.run-status.running { background: var(--orange-500); }
-.run-status.cancelled { background: var(--text-muted, #8a8a8a); }
 
 /* Landing 'Recent runs' Type column: surface glyph + label (no colored bubble) */
 .type-cell { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; white-space: nowrap; }
@@ -741,9 +724,9 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .run-overview .panel-title { margin-bottom: 14px; }
 .run-overview .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .run-overview .runs-grid { margin-inline: -16px; }
-.run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 72px 64px 56px 88px 18px; padding-inline: 16px; }
+.run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 104px 72px 64px 56px 88px 18px; padding-inline: 16px; }
 @media (min-width: 901px) and (max-width: 1279px) {
-    .run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 72px 64px 56px 88px 18px; }
+    .run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 104px 72px 64px 56px 88px 18px; }
 }
 /* Same head and row treatment as the Insights trace table: small caps head over a rule, ruled rows. */
 .run-overview .runs-grid-head {
@@ -754,7 +737,9 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .run-overview .runs-grid-row:last-child { border-bottom: 0; }
 .run-overview .rg-job { gap: 0; }
 .run-overview .rg-name, .run-overview .rg-sub { line-height: 1.35; }
-.run-overview .runs-grid-head span:nth-child(n+3):nth-child(-n+6) { text-align: right; white-space: nowrap; }
+.run-overview .runs-grid-head span:nth-child(n+4):nth-child(-n+7) { text-align: right; white-space: nowrap; }
+.rg-run-status { display: flex; align-items: center; }
+.rg-run-status .status-badge { white-space: nowrap; }
 .run-overview .rg-status { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .run-overview .rg-broke-n { font-family: var(--font-mono); font-size: 13px; color: var(--text-body); }
 .run-overview .rg-broke-n.is-none { color: var(--text-faint); }
@@ -786,11 +771,12 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
     .run-overview .runs-grid-head { display: none; }
     .run-overview .runs-grid-row {
         grid-template-columns: auto auto 1fr auto;
-        grid-template-areas: "job job job job" "targets targets targets targets" "broke score cases cost";
+        grid-template-areas: "job job job job" "targets targets targets targets" "status status status status" "broke score cases cost";
         row-gap: 8px; column-gap: 16px;
     }
     .run-overview .rg-job { grid-area: job; }
     .run-overview .rg-targets { grid-area: targets; }
+    .run-overview .rg-run-status { grid-area: status; }
     .run-overview .rg-status { grid-area: broke; flex-direction: row; align-items: center; gap: 8px; }
     .run-overview .rg-score, .run-overview .rg-score:is(.good, .mid, .high) {
         grid-area: score; text-align: left; justify-self: start; display: inline-flex; align-items: center; gap: 4px; padding: 0 7px;

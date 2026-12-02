@@ -435,15 +435,21 @@ _CHEVRON = (
 )
 
 
-# Run lifecycle → label for the solid status pill (mirrors the platform's
-# success/error spans). 'finished' reads as 'success'.
-_STATUS_LABEL: dict[str, str] = {'finished': 'success', 'error': 'error', 'running': 'running'}
+# Run lifecycle → (label, status-badge colour) for the runs tables' Status column.
+_RUN_STATUS_BADGE: dict[str, tuple[str, str]] = {
+    'finished': ('Succeeded', 'passed'),
+    'completed': ('Succeeded', 'passed'),
+    'error': ('Failed', 'failed'),
+    'running': ('Running', 'warning'),
+    'cancelled': ('Cancelled', 'cancelled'),
+}
 
 
-def _run_status_pill(status: str) -> str:
-    """Solid filled status pill matching the main platform (green success /
-    red error, white lowercase text)."""
-    return f'<span class="run-status {esc(status)}">{esc(_STATUS_LABEL.get(status, status))}</span>'
+def _run_status_cell(status: str) -> tuple[str, str]:
+    """The Status column cell for a run and its plain label; an unknown status keeps its own name, uncoloured."""
+    label, cls = _RUN_STATUS_BADGE.get(status, (status.replace('_', ' ').capitalize() or 'Unknown', 'cancelled'))
+    cell = f'<span class="rg-run-status"><span class="status-badge {cls}"><span class="dot"></span>{esc(label)}</span></span>'
+    return cell, label.lower()
 
 
 _RECENT_DAYS = 7
@@ -505,13 +511,13 @@ def _sim_row(r: Any) -> str:
     rate = r.achieved / r.cases if r.cases > r.errors else None
     rate_text = '—' if rate is None else pct(rate)
     outcome = f'{r.achieved:,}/{r.cases:,}' if rate is not None else '—'
-    status = _run_status_pill(r.status) if r.status != 'finished' else ''
+    status_cell, status_label = _run_status_cell(r.status)
     error_note = f'<span class="rg-sub">{r.errors:,} errored</span>' if r.errors else ''
     outcome_class = 'rg-broke-n' if rate is not None else 'rg-broke-n is-none'
     outcome_label = f'{r.achieved} of {r.cases} achieved the goal' if rate is not None else 'no goal verdict available'
     all_targets = ', '.join(t[0] for t in r.targets) or 'unknown target'
     label = (
-        f'{r.name}, {when_text}, target {all_targets}, status {r.status}, {outcome_label}, '
+        f'{r.name}, {when_text}, target {all_targets}, status {status_label}, {outcome_label}, '
         f'{r.errors} errored, goal completion {rate_text}, cost {_fmt_spend(r.cost)}'
     )
     targets = ''.join(target_pill(*t, ellipsis=True) for t in r.targets)
@@ -520,10 +526,11 @@ def _sim_row(r: Any) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets" title="{esc(all_targets)}">{targets}</span>'
-        f'<span class="rg-status">{status}<span class="{outcome_class}">{outcome}</span>{error_note}</span>'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="{outcome_class}">{outcome}</span>{error_note}</span>'
         f'<span class="run-score rg-score {_goal_status(rate)}" '
         f'title="Goals achieved across all conversations, including errors; higher is better">{rate_text}</span>'
-        f'<span class="rg-num rg-cases">{r.cases:,}</span>'
+        f'<span class="rg-num rg-cases">{f"{r.cases:,}" if r.cases else "—"}</span>'
         f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
         f'{_CHEVRON}</a>'
     )
@@ -538,12 +545,8 @@ def _redteam_row(r: Any) -> str:
     asr = _asr(r)
     asr_text = '—' if asr is None else pct(asr)
     broke_text = '—' if asr is None else f'{r.vulnerable:,}/{r.evaluated:,}'
-    # An errored run already says so in its pill; a dash beside it adds nothing.
     broke = f'<span class="rg-broke-n{"" if asr is not None else " is-none"}">{broke_text}</span>'
-    if asr is None and r.status != 'finished':
-        broke = ''
-    status_label = 'completed' if r.status == 'finished' else _STATUS_LABEL.get(r.status, r.status)
-    status_cell = broke if r.status == 'finished' else _run_status_pill(r.status) + broke
+    status_cell, status_label = _run_status_cell(r.status)
     all_targets = ', '.join(t[0] for t in r.targets) or 'no target'
     asr_cls = _asr_cls(asr)
     asr_flag = f' ({_ASR_HINT[asr_cls]})' if asr_cls in _ASR_HINT else ''
@@ -566,9 +569,10 @@ def _redteam_row(r: Any) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets"{targets_attrs}>{targets}</span>'
-        f'<span class="rg-status">{status_cell}</span>'
+        f'{status_cell}'
+        f'<span class="rg-status">{broke}</span>'
         f'<span class="run-score rg-score {asr_cls}" title="{esc(_ASR_NOTE)}">{asr_text}{score_hint}</span>'
-        f'<span class="rg-num rg-cases">{r.cases:,}</span>'
+        f'<span class="rg-num rg-cases">{f"{r.cases:,}" if r.cases else "—"}</span>'
         f'<span class="rg-num rg-cost">{esc(cost_text)}</span>'
         f'{_CHEVRON}'
         f'</a>'
@@ -600,18 +604,21 @@ def _run_grid(rows: list[Any], *, redteam: bool = False, pick: bool = False) -> 
     run's report. Borderless (no boxed table chrome), aligned columns.
     Shared by the Red Team + Agent Sim surfaces (identical row shape).
 
-    ``redteam`` swaps Status/Score for Broke/ASR (attack success rate, lower is
+    ``redteam`` swaps the outcome and score columns for Broke/ASR (attack success rate, lower is
     better) while Agent Sim shows achieved goals and goal completion.
     """
     status_head, score_head = ('Broke', 'ASR') if redteam else ('Achieved', 'Goal rate')
     head = (
-        '<div class="runs-grid-head" aria-hidden="true"><span>Job</span><span>Target</span>'
+        '<div class="runs-grid-head" aria-hidden="true"><span>Job</span><span>Target</span><span>Status</span>'
         f'<span>{status_head}</span><span>{score_head}</span><span>Cases</span><span>Cost</span><span></span></div>'
     )
     row = _redteam_row if redteam else _sim_row
     if not pick:
         return f'<div class="runs-grid">{head}{"".join(map(row, rows))}</div>'
-    picked = ''.join(_compare_pick_row(row(r), r.rid, r.name, pickable=not r.error) for r in rows)
+    picked = ''.join(
+        _compare_pick_row(row(r), r.rid, r.name, pickable=not r.error and r.status not in ('running', 'cancelled'))
+        for r in rows
+    )
     return f'<div class="runs-grid has-pick">{_compare_pick_row(head, "", "", pickable=False)}{picked}</div>'
 
 

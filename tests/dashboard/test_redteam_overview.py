@@ -171,14 +171,14 @@ class TestRedTeamOverviewScreen:
         ]
         grid = view._run_grid(rows, redteam=True)
         assert (
-            'aria-label="red-team, 3d ago, completed, target a, b, c, ASR 22% (above 10%, flagged), '
+            'aria-label="red-team, 3d ago, succeeded, target a, b, c, ASR 22% (above 10%, flagged), '
             '9/40 broke, 4 cases, cost $0.5000"'
         ) in grid
         assert '<span class="rg-broke-n">9/40</span>' in grid
         assert '>22%<span class="sr-only"> (above 10%, flagged)</span>' in grid
         assert 'rg-bar' not in grid
-        assert '<span>Broke</span><span>ASR</span>' in grid
-        assert 'completed</span>' not in grid
+        assert '<span>Target</span><span>Status</span><span>Broke</span><span>ASR</span>' in grid
+        assert '<span class="status-badge passed"><span class="dot"></span>Succeeded</span>' in grid
         assert 'class="run-status ' not in grid
         assert '<span class="target-label">a</span>' in grid
         assert 'class="runs-grid-head" aria-hidden="true"' in grid
@@ -211,8 +211,8 @@ class TestRedTeamOverviewScreen:
         assert '<span class="rg-sub">3d ago</span>' in grid
         assert f'<span class="rg-sub" title="30d ago">{old:%b} {old.day}' in grid
         assert 'Apr 1, 2024</span>' in grid
-        assert '<span class="rg-status"><span class="run-status error">error</span></span>' in grid
-        assert 'rg-broke-n' not in grid
+        assert '<span class="status-badge failed"><span class="dot"></span>Failed</span>' in grid
+        assert '<span class="rg-status"><span class="rg-broke-n is-none">—</span></span>' in grid
         assert 'ASR —, none evaluated,' in grid
 
     def test_pager_hides_size_picker_when_everything_fits_the_smallest_page(self) -> None:
@@ -298,7 +298,7 @@ class TestRedTeamOverviewScreen:
         assert 'run-score rg-score none" title=' in grid
         assert '>—</span>' in grid
 
-    def test_non_finished_run_keeps_its_status_pill_beside_the_count(self) -> None:
+    def test_status_has_its_own_column_apart_from_the_count(self) -> None:
         from evaluatorq.dashboard import view
 
         run = metrics.RedTeamRunRow(
@@ -306,7 +306,10 @@ class TestRedTeamOverviewScreen:
             status='error', score=None, cases=40, cost=None, error=False, vulnerable=9, evaluated=40,
         )
         grid = view._run_grid([run], redteam=True)
-        assert '<span class="run-status error">error</span><span class="rg-broke-n">9/40</span>' in grid
+        assert '<span class="status-badge failed"><span class="dot"></span>Failed</span></span>' in grid
+        assert '<span class="rg-status"><span class="rg-broke-n">9/40</span></span>' in grid
+        for status, label in (('running', 'Running'), ('cancelled', 'Cancelled'), ('queued', 'Queued')):
+            assert f'<span class="dot"></span>{label}</span>' in view._run_grid([replace(run, status=status)], redteam=True)
 
     def test_aggregate_fills_vulnerable_and_evaluated(self, tmp_path: Path) -> None:
         rt = tmp_path / 'runs'
@@ -323,6 +326,28 @@ class TestRedTeamOverviewScreen:
         )
         (run,) = metrics.redteam_overview([rt, tmp_path / 'none']).recent
         assert (run.vulnerable, run.evaluated) == (1, 2)
+
+    def test_running_and_cancelled_runs_are_listed_from_their_manifest_without_counting_in_totals(
+        self, tmp_path: Path
+    ) -> None:
+        from evaluatorq.common.run_manifest import start_manifest
+        from evaluatorq.dashboard import view
+
+        rt = tmp_path / 'runs'
+        rt.mkdir()
+        (rt / 'p.json').write_text(
+            json.dumps(_rt_payload('P', created='2026-06-29T10:00:00', results=[_attack(severity='low', vulnerable=True)], cost=0.001))
+        )
+        start_manifest(run_id='live', surface='redteam', run_name='live-run', runs_dir=rt, planned_stages=['attack'])
+        start_manifest(run_id='stopped', surface='redteam', run_name='stopped-run', runs_dir=rt, planned_stages=['attack']).cancel()
+        ov = metrics.redteam_overview([rt])
+        by_name = {r.name: r for r in ov.recent}
+        assert (by_name['live-run'].status, by_name['stopped-run'].status) == ('running', 'cancelled')
+        assert ov.attacks_run == 1
+        grid = view._run_grid(ov.recent, redteam=True, pick=True)
+        assert '<span class="dot"></span>Running</span>' in grid
+        assert '<span class="dot"></span>Cancelled</span>' in grid
+        assert 'value="' + by_name['live-run'].rid + '"' not in grid
 
     def test_runs_with_no_attacks_still_render_the_strip_and_grid(self) -> None:
         from evaluatorq.dashboard import view
