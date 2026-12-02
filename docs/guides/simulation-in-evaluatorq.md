@@ -15,7 +15,7 @@ In agent simulation, a **persona** is who the simulated user is, a **scenario** 
 | Simulation is the whole run | Simulation is one job among several |
 | You want `SimulationResult` objects back | You want scored rows and an Experiment URL |
 | The built-in simulation scorers are the scoring you need | You want your own evaluatorq evaluators over the transcript |
-| Local, exploratory, no upload wanted | CI, shareable results, batch comparison |
+| Local or exploratory runs (pass `upload_results=False` to skip the upload) | CI, shareable results, batch comparison |
 
 Both drive the same `SimulationRunner` underneath, so the conversations themselves are identical. What differs is what surrounds them.
 
@@ -38,6 +38,7 @@ Save this as `sim_in_eval.py`. The target here is an ordinary async function, so
 import asyncio
 
 from evaluatorq import DataPoint, EvaluationResult, evaluatorq
+from evaluatorq.contracts import content_to_text
 from evaluatorq.evaluatorq import check_pass_failures
 from evaluatorq.simulation import (
     CommunicationStyle,
@@ -52,8 +53,8 @@ from evaluatorq.simulation import (
 
 async def support_agent(messages: list[Message]) -> str:
     """The agent under test. Replace this with your own."""
-    last = messages[-1].content if messages else ""
-    if "order" in str(last).lower():
+    last = content_to_text(messages[-1].content) if messages else ""
+    if "order" in last.lower():
         return "Thanks — I have pulled up that order and started the refund."
     return "Sorry about that. Could you share your order number so I can look it up?"
 

@@ -50,13 +50,12 @@ One conversation per case tells you what happened once. An agent, a simulated us
 
 It works the same on `simulate()` and `eq sim simulate`, for cases you pass in yourself. The default is 1, or the replayed run's count when you replay. A value that is not a whole number of at least 1 raises `ValueError` before anything runs.
 
-Three settings sound alike and do different things:
+Two settings sound alike and do different things:
 
 | Setting | What it multiplies |
 |---|---|
 | `num_personas`, `num_scenarios` | The cases. More of them means more different situations. |
 | `repetitions` | The conversations per case. The persona, scenario, opening message and criteria stay the same; the conversation is run again from the start. |
-| Judge or jury repetitions (`llm_jury`, the red-team judge) | The scoring calls on one finished transcript. `repetitions` here never repeats the judge. |
 
 What to expect from a repeated run:
 
@@ -67,7 +66,7 @@ What to expect from a repeated run:
 - **A retry is not a repetition.** A target call that fails and is retried stays inside the same conversation and does not add a result.
 - **`datapoint_parallelism` bounds all conversations together**, not each case separately.
 - **The run plan shows the total before it starts**, for example `6 cases x 10 repetitions = 60 conversations`. The `on_confirm` and `on_run_start` payload carries `num_cases`, `num_conversations` and `repetitions`; the run span records `orq.simulation.cases_count`, `orq.simulation.conversations_count` and `orq.simulation.repetitions`.
-- **Report steps scale with the conversations.** The judge, every evaluator and the recommendations pass run once per conversation, and the executive summary reads all of them, so 10 repetitions cost roughly 10 times as much as one in those steps too, not only in the conversations. The run plan says so when `repetitions` is above 1.
+- **Report steps scale with the conversations.** The judge runs after every agent turn of every conversation, every evaluator and the recommendations pass run once per conversation, and the executive summary reads all of them, so 10 repetitions cost roughly 10 times as much as one in those steps too, not only in the conversations. The run plan says so when `repetitions` is above 1.
 - **Replay restores the count.** A saved run stores each case once, next to the `repetitions` it ran with. `previous_run` / `--from-run` reloads those cases and runs each of them that many times again. Pass `repetitions` to override it, for example `repetitions=1` to run each case once.
 
 In the dashboard, all repetitions of a case land in the same heatmap cell. The cell shows the mean goal-completion score and, when it holds more than one conversation, `n`; hovering `n` gives the completed and errored counts and how many conversations reached the goal, for example `goal achieved in 7 of 10 (70%)`. The Markdown and HTML reports print that count next to the cell's rate, as `70% (7 of 10)`. The mean score and the goal-achieved rate are different numbers: three conversations scored 60% each have a mean of 60% and a goal-achieved rate of 0%.

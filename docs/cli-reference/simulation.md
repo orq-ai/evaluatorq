@@ -1,6 +1,6 @@
 # Simulation (`eq sim`)
 
-`eq sim` runs simulated users against your agent and scores each conversation. A **persona** is who the simulated user is, a **scenario** is what they want, and a **datapoint** is one persona-scenario pair with its opening message.
+`eq sim` runs simulated users against your agent and scores each conversation. A **persona** is who the simulated user is, a **scenario** is what they want, and a **datapoint** is one persona-scenario pair with its opening message. The guides call a datapoint a *case*.
 
 | Subcommand | Use it when |
 |---|---|
@@ -111,7 +111,7 @@ A failing scenario does not fail the command. To gate CI on scores, read the `--
 
 ### Driving the CLI from a config file or inline JSON
 
-`--config` on `eq sim simulate` and `eq sim run` takes the keyword arguments of the Python `simulate()` and `generate_and_simulate()` functions as one JSON object, under their public names (`run_name`, `experiment_description`, `raise_on_execution_failure`). That reaches every data-shaped parameter, including the ones without a flag: inline `personas` and `scenarios` or `datapoints`, `scoring`, `target_agent_timeout_ms`, `max_tool_result_chars`, `per_simulation_timeout_s`, `upload_results`, the full `llm_config`, and on `sim run` `edge_case_percentage`. Pass a JSON file path, a shell-quoted inline JSON object, or `-` to read JSON from stdin. YAML is not accepted. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
+`--config` on `eq sim simulate` and `eq sim run` takes the keyword arguments of the Python `simulate()` and `generate_and_simulate()` functions as one JSON object, under their public names (`run_name`, `experiment_description`, `raise_on_execution_failure`). That reaches every data-shaped parameter, including the ones without a flag: inline `personas` and `scenarios` or `datapoints`, `scoring`, `target_agent_timeout_ms`, `max_tool_result_chars`, `per_simulation_timeout_s`, `upload_results`, and the full `llm_config`. Pass a JSON file path, a shell-quoted inline JSON object, or `-` to read JSON from stdin. YAML is not accepted. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
 
 For sensitive values, prefer a config file or stdin instead of placing them in shell history or process arguments. Use `eq sim schema --command simulate` or `eq sim schema --command run` for the complete accepted shape.
 

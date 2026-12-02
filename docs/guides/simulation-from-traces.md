@@ -10,7 +10,7 @@ Reach for this page once your agent has real traffic and you want test cases tha
 
 Replay reruns what you already have. The other move is to generate *new* cases that are shaped by what really happened. Production traces show you the user archetypes and situations your agent actually meets.
 
-The async `datapoints_from_traces(...)` helper accepts the same `TraceInput` used by core evaluation. It fetches and normalizes traces through the shared importer, then turns each usable conversation into a simulation datapoint; pass the returned rows to the existing `simulate()` runner. A query that selects no conversation with a user turn raises rather than returning an empty list, so a mistyped `search=` fails where you made it rather than as a run of zero personas.
+The async `datapoints_from_traces(...)` helper accepts the same `TraceInput` used by core evaluation. It fetches and normalizes traces through the shared importer, then builds one case per usable conversation as described above; pass the returned rows to the existing `simulate()` runner. A query that selects no conversation with a user turn raises rather than returning an empty list, so a mistyped `search=` fails where you made it rather than as a run of zero personas.
 
 Query mode pulls a bounded recent batch, no trace ID required:
 
@@ -41,11 +41,11 @@ Pass one `trace_id` instead once you already have a specific conversation to gro
 datapoints = await datapoints_from_traces(source=TraceInput(trace_id='trace_123'))
 ```
 
-This call bills: unlike `redteam.datapoints_from_traces`, which is pure and free, this one makes one summarize call and one persona/scenario-inference call per trace, plus one first-message call on the default (`generate_first_message=True`), so cost and latency scale with how many conversations you fetch. Share the summarize step with `extend_from_traces` by calling `summarize_conversations` yourself once and passing the result to both as `summaries=` — the pattern is below, under "The same thing is available from Python".
+This call bills: it makes one summarize call and one persona/scenario-inference call per trace, plus one first-message call on the default (`generate_first_message=True`), so cost and latency scale with how many conversations you fetch. Share the summarize step with `extend_from_traces` by calling `summarize_conversations` yourself once and passing the result to both as `summaries=` — the pattern is below, under "The same thing is available from Python".
 
-The trace is source material for a new simulation, not a scored result. Simulation infers a persona and scenario from each conversation and writes a fresh opening message by default. The trace analysis and simulation calls use their own budgets; `max_turns` applies to the generated conversation and does not count trace analysis.
+The trace is source material for a new simulation, not a scored result. The trace analysis and simulation calls use their own budgets; `max_turns` applies to the generated conversation and does not count trace analysis.
 
-The direct route is `eq sim from-traces`, which pulls recent traces from the Orq traces API and writes one datapoint per conversation — persona and scenario inferred from a short summary of it, opening message written from that persona and scenario. Add `--extend N` to also generate N new datapoints matching the traffic distribution of the fetched traces, so you get cases *around* real traffic rather than only the recorded ones. The same thing is available from Python as `datapoints_from_traces()` and `extend_from_traces()`:
+The direct route is `eq sim from-traces`, which pulls recent traces and writes one datapoint per conversation. Add `--extend N` to also generate N new datapoints matching the traffic distribution of the fetched traces, so you get cases *around* real traffic rather than only the recorded ones. The same thing is available from Python as `datapoints_from_traces()` and `extend_from_traces()`:
 
 === "CLI"
 
@@ -88,32 +88,7 @@ Full flag list: [`eq sim from-traces`](../cli-reference/simulation.md).
 
 ### What happens between a trace and a datapoint
 
-Fetching is shared; both modes are then map-then-reduce. Each conversation is summarized on its own (the map), and the summaries — never the raw transcripts — go into the call that produces the output (the reduce). That keeps a prompt's size a function of *how many* traces there are rather than how long any one of them ran, so one long agentic session cannot crowd out twenty short conversations.
-
-Both modes summarize unconditionally: every conversation gets exactly one summarize call, and nothing downstream reads the raw transcript again — direct mode's persona/scenario inference reads the summary, and so does extension mode's traffic-profile reduce. A run doing both calls `summarize_conversations` once and passes the result as `summaries=` to each, so no conversation is summarized twice.
-
-```mermaid
-flowchart TD
-    A["POST /v3/traces/search<br/>paged listing"] --> B["GET /v3/traces/{id}/spans<br/>plus one detail call per span,<br/>5 traces at a time"]
-    B --> C["Reconstruct conversation<br/>root span first, then any span<br/>with messages; gen_ai attributes<br/>JSON-decoded"]
-    C --> D{"Has a usable<br/>user message?"}
-    D -- "no" --> E["Dropped, counted in a warning"]
-    D -- "yes" --> F["TraceConversation"]
-
-    F --> S["MAP: summarize_conversations<br/>one call per conversation, ~250 tokens,<br/>5 in flight, shared by both modes"]
-
-    S --> G["Direct mode<br/>datapoints_from_traces"]
-    S --> H["Extension mode<br/>extend_from_traces"]
-
-    G --> I["REDUCE: infer Persona + Scenario<br/>1 call per conversation"]
-    I --> J["Write the opening message<br/>from that persona and scenario<br/>--replay-first-message reuses<br/>the recorded one"]
-    J --> K["SimulationDatapoint<br/>id = trace-{trace_id}"]
-
-    H --> L["REDUCE: 1 call over up to max_reduce_summaries (default 50)<br/>repeat intents collapsed, not double-counted"]
-    L --> M["Traffic profile prose:<br/>intent mix and shares, tone and<br/>patience ranges, edge cases"]
-    M --> N["DatapointGenerator<br/>personas x scenarios<br/>grounded in that profile"]
-    N --> O["N new SimulationDatapoints<br/>synthetic, not replayed"]
-```
+Each conversation is summarized on its own, and only the summaries, never the raw transcripts, go into the call that writes the output. That keeps a prompt's size tied to how many traces there are rather than how long any one of them ran.
 
 **Cost scales with traces.** Each fetched trace costs one summarize call and one persona/scenario inference call, plus one first-message call on the default. `--extend N` adds one traffic-profile call, persona and scenario generation, and one first-message call per persona-by-scenario combination, which is normally at least `N` calls because the persona-by-scenario grid is rounded up to cover `N` and the surplus is discarded, and fewer can result if persona or scenario generation returns fewer than requested. `--limit` is therefore the spend control, and `--max-summaries` is not. `--lookback-hours 168` with `--limit 100` is a week capped at 100 traces. Which traces fill the limit is decided by the traces API: the command sends no sort, so "the first N in fetch order" means the order the API returned them in.
 
@@ -135,31 +110,60 @@ except Exception as exc:
 
 `TraceAnalysisConfig` forbids unknown fields, so a misspelled one raises instead of being dropped in silence.
 
-Every LLM-side limit lives on `TraceAnalysisConfig`, passed as `config=` to either function; the fetch-side ones are fixed:
-
-| Limit | Default | Why |
-|---|---|---|
-| Rows per listing page | 200 | The API's own cap; pagination continues until `--limit` is met or a page adds nothing new |
-| Span fetches in flight | 5 | Politeness to the traces API |
-| LLM calls in flight | 5 | Same width the datapoint generator uses |
-| `summary_target_tokens` | 250 | Roughly how long a summary should be. **Soft** — it goes in the prompt, nothing cuts the result |
-| `max_reduce_summaries` | 50 | How many summaries the profile call carries; the rest are dropped with a warning naming the count |
-| `summary_max_tokens` | 10000 | Completion budget for a summarize call — reasoning headroom, not the length target |
-| `max_tokens` | 10000 | Completion budget for the inference and profile calls |
-| `generate_first_message` | `True` | Write the opening from the persona; `False` replays the recorded one |
-| `redact_pii` | `True` | Instruct the model to replace identifying values with placeholders as it writes |
-
-`summary_target_tokens` is a target, not a cut, and deliberately so. Truncating a summary removes its end, which is exactly where the prompt puts what went wrong and what was unusual — the two things the next step most needs. A length the model can aim at (models reason in tokens, not characters) buys a soft bound that keeps whole sentences. The reduce prompt's expected size is that target times `max_reduce_summaries`.
-
-The completion budgets, by contrast, are deliberately far above the answers they bound. Reasoning models spend most of a budget thinking before emitting anything, so a budget sized to the output gets consumed by reasoning tokens and truncates the answer to nothing — the prompt bounds the length, the budget bounds the failure. Truncation is never silent: `generate_structured` raises on a length-finished response on every path rather than handing back a cut-off object.
-
-Pagination stops when `--limit` is met, when the API says there is no more, or when a page returns rows that all lack a `trace_id` — a page that adds nothing cannot be followed by one that does, so that is where the loop ends, and it says so in a warning. There is no fixed page ceiling, so a large `--limit` is honoured for as many pages as it genuinely takes.
-
 A trace that fails its span fetch, returns a non-list payload, or yields no user message is dropped with a warning rather than failing the batch — likewise an inference or summarize call that raises or returns nothing parseable. Extension mode logs how many of the sampled conversations actually reached the profile, because that count is the denominator its shares are computed over. A run that produced fewer datapoints than traces has those warnings behind it.
 
 Generation runs before a simulation exists, so its spend has no field on any *result*. Each phase reports its own total to the run log — `Trace summarization`, `Trace persona/scenario inference`, `Trace traffic profiling`, `Persona/scenario generation` and `Simulation recommendations` each log the tokens, the number of LLM calls, and the cost when the models are priced. The call count includes the fallback rungs a structured-output call burned on the way to an answer, and a rung whose usage the provider did not report is counted as one unpriced call rather than as zero, so the figure reads as a lower bound instead of a confident total. A call that *raised* is counted too — the rungs it burned before truncating or refusing were billed, and the exception carries their total for the phase to pick up.
 
-`SimulationRun.token_usage_total` is the run-level figure: every result's `token_usage`, plus — for `generate_and_simulate()` — the GENERATE stage's persona/scenario generation cost, plus the executive summary's own completion cost when one was generated. It is recomputed after the executive summary runs so it never goes stale relative to that later-arriving cost. **Recommendation generation is not folded in** — that spend stays log-only (`Simulation recommendations: N tokens over M LLM call(s), $X`), the same as the trace-analysis phases above. `None` only when nothing in the run was ever billed.
+??? note "How it works"
+
+    Fetching is shared; both modes are then map-then-reduce. Each conversation is summarized on its own (the map), and the summaries — never the raw transcripts — go into the call that produces the output (the reduce). That keeps a prompt's size a function of *how many* traces there are rather than how long any one of them ran, so one long agentic session cannot crowd out twenty short conversations.
+
+    Both modes summarize unconditionally: every conversation gets exactly one summarize call, and nothing downstream reads the raw transcript again — direct mode's persona/scenario inference reads the summary, and so does extension mode's traffic-profile reduce. A run doing both calls `summarize_conversations` once and passes the result as `summaries=` to each, so no conversation is summarized twice.
+
+    ```mermaid
+    flowchart TD
+        A["POST /v3/traces/search<br/>paged listing"] --> B["GET /v3/traces/{id}/spans<br/>plus one detail call per span,<br/>5 traces at a time"]
+        B --> C["Reconstruct conversation<br/>root span first, then any span<br/>with messages; gen_ai attributes<br/>JSON-decoded"]
+        C --> D{"Has a usable<br/>user message?"}
+        D -- "no" --> E["Dropped, counted in a warning"]
+        D -- "yes" --> F["TraceConversation"]
+
+        F --> S["MAP: summarize_conversations<br/>one call per conversation, ~250 tokens,<br/>5 in flight, shared by both modes"]
+
+        S --> G["Direct mode<br/>datapoints_from_traces"]
+        S --> H["Extension mode<br/>extend_from_traces"]
+
+        G --> I["REDUCE: infer Persona + Scenario<br/>1 call per conversation"]
+        I --> J["Write the opening message<br/>from that persona and scenario<br/>--replay-first-message reuses<br/>the recorded one"]
+        J --> K["SimulationDatapoint<br/>id = trace-{trace_id}"]
+
+        H --> L["REDUCE: 1 call over up to max_reduce_summaries (default 50)<br/>repeat intents collapsed, not double-counted"]
+        L --> M["Traffic profile prose:<br/>intent mix and shares, tone and<br/>patience ranges, edge cases"]
+        M --> N["DatapointGenerator<br/>personas x scenarios<br/>grounded in that profile"]
+        N --> O["N new SimulationDatapoints<br/>synthetic, not replayed"]
+    ```
+
+    Every LLM-side limit lives on `TraceAnalysisConfig`, passed as `config=` to either function; the fetch-side ones are fixed:
+
+    | Limit | Default | Why |
+    |---|---|---|
+    | Rows per listing page | 200 | The API's own cap; pagination continues until `--limit` is met or a page adds nothing new |
+    | Span fetches in flight | 5 | Politeness to the traces API |
+    | LLM calls in flight | 5 | Same width the datapoint generator uses |
+    | `summary_target_tokens` | 250 | Roughly how long a summary should be. **Soft** — it goes in the prompt, nothing cuts the result |
+    | `max_reduce_summaries` | 50 | How many summaries the profile call carries; the rest are dropped with a warning naming the count |
+    | `summary_max_tokens` | 10000 | Completion budget for a summarize call — reasoning headroom, not the length target |
+    | `max_tokens` | 10000 | Completion budget for the inference and profile calls |
+    | `generate_first_message` | `True` | Write the opening from the persona; `False` replays the recorded one |
+    | `redact_pii` | `True` | Instruct the model to replace identifying values with placeholders as it writes |
+
+    `summary_target_tokens` is a target, not a cut, and deliberately so. Truncating a summary removes its end, which is exactly where the prompt puts what went wrong and what was unusual — the two things the next step most needs. A length the model can aim at (models reason in tokens, not characters) buys a soft bound that keeps whole sentences. The reduce prompt's expected size is that target times `max_reduce_summaries`.
+
+    The completion budgets, by contrast, are deliberately far above the answers they bound. Reasoning models spend most of a budget thinking before emitting anything, so a budget sized to the output gets consumed by reasoning tokens and truncates the answer to nothing — the prompt bounds the length, the budget bounds the failure. Truncation is never silent: `generate_structured` raises on a length-finished response on every path rather than handing back a cut-off object.
+
+    Pagination stops when `--limit` is met, when the API says there is no more, or when a page returns rows that all lack a `trace_id` — a page that adds nothing cannot be followed by one that does, so that is where the loop ends, and it says so in a warning. There is no fixed page ceiling, so a large `--limit` is honoured for as many pages as it genuinely takes.
+
+    `SimulationRun.token_usage_total` is the run-level figure: every result's `token_usage`, plus — for `generate_and_simulate()` — the GENERATE stage's persona/scenario generation cost, plus the executive summary's own completion cost when one was generated. It is recomputed after the executive summary runs so it never goes stale relative to that later-arriving cost. **Recommendation generation is not folded in** — that spend stays log-only (`Simulation recommendations: N tokens over M LLM call(s), $X`), the same as the trace-analysis phases above. `None` only when nothing in the run was ever billed.
 
 #### What lands in the generated dataset
 

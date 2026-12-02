@@ -2410,9 +2410,18 @@ def test_generate_forwards_edge_case_percentage_to_the_sdk(tmp_path: Path) -> No
     assert mock_generate.call_args.kwargs["edge_case_percentage"] == 0.5
 
 
-@pytest.mark.parametrize("command", ["generate", "run"])
-def test_edge_case_percentage_outside_zero_to_one_is_a_usage_error(tmp_path: Path, command: str) -> None:
-    with patch("evaluatorq.simulation.cli._generate_impl", new_callable=AsyncMock) as mock_impl:
+@pytest.mark.parametrize(
+    ("command", "patched_target"),
+    [
+        ("generate", "evaluatorq.simulation.cli._generate_impl"),
+        ("run", "evaluatorq.simulation.api._generate_and_simulate_run"),
+    ],
+)
+def test_edge_case_percentage_outside_zero_to_one_is_a_usage_error(command: str, patched_target: str) -> None:
+    with (
+        patch(patched_target, new_callable=AsyncMock) as mock_impl,
+        patch("evaluatorq.simulation.cli._resolve_target", return_value=MagicMock()),
+    ):
         result = runner.invoke(
             app,
             [command, "--agent-description", "A helpful bot", "--edge-case-percentage", "1.5"],

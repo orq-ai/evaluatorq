@@ -576,7 +576,7 @@ def _run_default(field: str) -> Any:
 
 _EDGE_CASE_HELP = (
     'Fraction (0 to 1) of the generated personas and scenarios that are edge cases. Omit to keep each '
-    "generator's default (0.2 for personas, 0.3 for scenarios). Has no effect on seeded personas or scenarios."
+    "generator's default (0.2 for personas, 0.3 for scenarios). Has no effect on seeded personas or scenarios. The count is rounded down."
 )
 
 _NAME_HELP = (

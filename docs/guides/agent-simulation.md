@@ -18,7 +18,7 @@ You describe who the user is (a **persona**) and what they want (a **scenario**)
 
 One run covers many people and many situations at once: three personas and four scenarios give up to twelve conversations, each scored the same way, so you can compare two versions of your agent on identical cases.
 
-Two things to know before you rely on the numbers. Each turn costs one simulated-user call and one judge call on top of your agent's own call, so twelve cases of up to ten turns is up to 240 model calls besides your agent's. And the user, your agent and the judge are all models, so the same case can end differently on a second run; [repetitions](simulation-advanced.md#repeat-each-case-to-see-how-stable-the-result-is) measure how much.
+Two things to know before you rely on the numbers. Each turn costs one simulated-user call and one judge call on top of your agent's own call, so twelve cases of up to ten turns is up to 240 model calls besides your agent's. Generating the cases, the recommendations pass and the executive summary add model calls on top; pass `recommendations=False, executive_summary=False` to skip the last two. And the user, your agent and the judge are all models, so the same case can end differently on a second run; [repetitions](simulation-advanced.md#repeat-each-case-to-see-how-stable-the-result-is) measure how much.
 
 <div class="sim-loop" role="img" aria-label="An animated simulated conversation. The test case is a busy employee whose goal is to get a confirmed ticket for a VPN problem. The simulated user says the VPN is down and asks for a ticket. The agent asks whether everyone is affected, and the judge records that the agent asked before logging, decides the goal is not met yet, and lets the conversation continue. The user answers that only their laptop is affected. The agent calls the create_incident tool and confirms the ticket. The judge records the remaining criteria as met, finds the goal met and stops the conversation. The result: goal achieved, three of three criteria passed, stopped by the judge after two turns.">
   <div class="sim-loop__case" aria-hidden="true">
@@ -185,7 +185,7 @@ Prepared Data Analyst / Shared Printer Error Ticket: goal_achieved=False, turns=
 
 Two personas and two scenarios gave four conversations. evaluatorq generated the personas, the scenarios with their criteria, and each opening message from the description, then ran and scored every conversation. Some or all of them miss the goal, and a second run gives different cases and a different count: the stand-in agent gives the same two replies whatever the user says, so it passes only the easiest generated scenarios. A conversation that ends with `ended_by=max_turns` ran out of turns before the judge saw the goal met; one that ends with `ended_by=judge` and `goal_achieved=False` was stopped early, usually because a must-not-happen criterion occurred, here the agent inventing a ticket number. Every criterion describes what your agent should or should not do, never the simulated user, so a `failed:` line is about your agent. To see where it went wrong, print `r.messages` for the transcript and `r.reason` for the judge's explanation of why it stopped, or open the transcripts in the dashboard.
 
-Two settings in the example matter for a first run:
+Three settings in the example matter for a first run:
 
 - **`save=True` writes the run to `.evaluatorq/sim-runs/`**, which the dashboard reads. Python runs do not save by default, so without it the dashboard stays empty.
 - **`max_turns=4` keeps the first run cheap.** Real conversations often need more; the default is 10. A conversation that ends with `ended_by=max_turns` may only have run out of turns, so raise the limit before you conclude your agent failed.
@@ -293,7 +293,7 @@ if __name__ == "__main__":
 
 A persona needs all of its traits: `name`, the four dials, `communication_style` and `background`. A scenario needs only `name` and `goal`; criteria are optional, and a scenario without them is judged on its goal alone.
 
-Between "generate everything" and "write everything" there is a middle step: name an archetype and let evaluatorq fill in the rest. `generate_persona("angry customer", agent_description=...)` and `generate_scenario("disputes a refund denial")` return a `Persona` and a `Scenario` you can inspect and edit before passing them to `simulate()`. On the CLI, the same seeds are `--persona-seed` and `--scenario-seed` on `eq sim run`.
+Between "generate everything" and "write everything" there is a middle step: name an archetype and let evaluatorq fill in the rest. `await generate_persona("angry customer", agent_description=...)` and `await generate_scenario("disputes a refund denial")` return a `Persona` and a `Scenario` you can inspect and edit before passing them to `simulate()`. On the CLI, the same seeds are `--persona-seed` and `--scenario-seed` on `eq sim run`.
 
 ## How a conversation is scored
 
@@ -321,11 +321,14 @@ Pick them with `evaluator_names=[...]`, or `--evaluator` on the CLI. How each is
 
 | Tab | What it answers |
 |---|---|
-| **Overview** | The pass rate, the average score and the per-turn quality metrics. |
+| **Overview** | The pass rate, the average score and the average of each per-turn quality metric. |
 | **Breakdown** | A persona by scenario heatmap that shows where the agent fails. |
-| **Transcripts** | Every conversation, with the criteria, the judge's reasoning and the messages. |
 | **Recommendations** | Suggested changes to the agent's instructions. |
-| **Compare** | The differences against a second run. |
+| **Transcripts** | Every conversation, with the criteria, the judge's reasoning and the messages. |
+| **Turn quality** | The per-turn quality metrics by turn index, and the turn-count distribution. |
+| **Config** | What was tested: the run settings, the evaluators and the persona dials. |
+
+Comparing two runs is a separate page, opened from the run list or the report header.
 
 The **pass rate** is the share of conversations where the goal was achieved. The **average score** is the mean `goal_completion_score`, so a run can average 0.7 while passing only half of its conversations. The tab-by-tab walkthrough is in [Dashboard › Reading a simulation run](../dashboard.md#reading-a-simulation-run).
 

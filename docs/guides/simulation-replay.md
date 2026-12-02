@@ -99,7 +99,7 @@ To **extend** the coverage, call `extend_from_dataset()` with that same ID. It r
 
 Extension sends every distinct seed object to the model. A large dataset can make that prompt expensive or too long for the model's context window; use a smaller dataset of representative cases when generating new ones.
 
-This example uses `ORQ_API_KEY` from the setup above and the default generation model, the `fast` role (`openai/gpt-6-luna`). Replace the dataset ID and agent key with yours:
+This example needs `ORQ_API_KEY` set and uses the default generation model, the `fast` role (`openai/gpt-6-luna`). Replace the dataset ID and agent key with yours:
 
 ```python
 import asyncio
@@ -179,7 +179,7 @@ Replay the most recent run, or pick a specific one:
 |---|---|
 | `latest` | The newest run in `.evaluatorq/sim-runs/` by modification time |
 | A file name, such as `refund-bot_20261015-093012` | That file, with or without `.json`. Auto-saved files are named `<run-name>_<UTC time YYYYmmdd-HHMMSS>.json` |
-| A run name, such as `refund-bot` | The newest run whose file name is `<that name>_<timestamp>`, as it appears in the `File` column (lowercased, other characters replaced with `_`). A shorter name also matches longer names that start with it plus `_`, so `refund` matches `refund_bot_<timestamp>` runs; pass the full name |
+| A run name, such as `refund-bot` | The newest run whose file name is `<that name>_<timestamp>`, as it appears in the `File` column. The name in the file is the run name lowercased with every character other than letters, digits, `-` and `_` replaced by `_`, so pass the lowercased form, not the name you gave. A shorter name also matches longer names that start with it plus `_`, so `refund` matches `refund_bot_<timestamp>` runs; pass the full name |
 | A run id prefix, such as `3f9a1c2e` | The run with that id, which is the saved file's `run_id` field (`eq sim runs` does not print it, and `report_id` in `eq sim runs --json` is a different value; prefer the file name). A prefix works if it is at least 8 characters and matches one run |
 | A path | That file, wherever it lives |
 

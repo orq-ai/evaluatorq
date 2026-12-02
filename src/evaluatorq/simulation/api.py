@@ -1011,6 +1011,9 @@ async def _generate_datapoints_inner(
     from evaluatorq.openresponses.client import build_simulation_client
     from evaluatorq.simulation.hooks import DefaultHooks
 
+    if edge_case_percentage is not None and not 0 <= edge_case_percentage <= 1:
+        raise ValueError(f'edge_case_percentage must be between 0 and 1, got {edge_case_percentage!r}')
+
     gen_client, gen_owned = build_simulation_client(generation_client or llm_config.client, max_retries=0)
     try:
         gen_hooks = hooks or DefaultHooks()

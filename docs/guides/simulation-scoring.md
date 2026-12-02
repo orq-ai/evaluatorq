@@ -1,6 +1,6 @@
 # Scoring simulated conversations
 
-Every simulated conversation is scored twice: once by the **judge**, the model that reads the conversation as it happens and records which criteria occurred, and once by the **scorers**, plain functions that turn the finished result into a number between 0 and 1. This page covers both in depth. For the short version, read [Agent Simulation › How a conversation is scored](agent-simulation.md#how-a-conversation-is-scored) first.
+Every simulated conversation is scored twice: once by the **judge** and once by the **scorers**, plain functions that turn the finished result into a number between 0 and 1. This page covers both in depth. For the short version, read [Agent Simulation › How a conversation is scored](agent-simulation.md#how-a-conversation-is-scored) first.
 
 In agent simulation, a **persona** is who the simulated user is, a **scenario** is what they want plus the **criteria** the agent must or must not meet, and a **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the user's opening message. A model plays the user against your agent, the **target**, and a **judge** model reads every agent turn and decides when the conversation is over. [Agent Simulation › The parts](agent-simulation.md#the-parts) has the full list.
 
@@ -124,9 +124,11 @@ The `criteria_met` evaluator's `raw_output` carries either per-criterion `Criter
 
     ```python
     from evaluatorq.simulation import SimulationScoringConfig, simulate
+    from evaluatorq.simulation.utils import load_datapoints_from_jsonl
 
     results = await simulate(
         run_name="onboarding-sim",
+        datapoints=load_datapoints_from_jsonl("cases.jsonl"),
         target="agent:my-onboarding-agent",
         evaluator_names=["goal_achieved", "criteria_met", "turn_efficiency", "conversation_quality"],
         # A guided onboarding flow needs ~6 turns before anyone should call it slow.
@@ -147,7 +149,7 @@ The `criteria_met` evaluator's `raw_output` carries either per-criterion `Criter
 
 ## Scoring results yourself
 
-Every built-in is a `SimulationScorer`, which is just a type alias:
+Every built-in is a `SimulationScorer`, which is a type alias:
 
 ```python
 SimulationScorer = Callable[[SimulationResult], float]
