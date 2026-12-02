@@ -1309,14 +1309,17 @@ def running_page(
     label: str,
     manifest: RunManifest,
 ) -> str:
+    actions = ''
     if manifest.status == 'running':
         notice = (
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
-            '<p>This run updates every few seconds. Results appear when it finishes.</p>'
+            '<p>This run updates every few seconds. Results appear when it finishes.</p></section>'
+        )
+        actions = (
             f'<form method="post" action="/insights/{quote(run_id, safe="")}/cancel" '
             'onsubmit="return confirm(\'Cancel this run? Work done so far is not saved.\')">'
             f'<input type="hidden" name="csrf" value="{esc(csrf_token())}">'
-            '<button type="submit" class="btn-secondary">Cancel run</button></form></section>'
+            '<button type="submit" class="btn-secondary">Cancel run</button></form>'
         )
     elif manifest.status == 'cancelled':
         notice = (
@@ -1335,7 +1338,7 @@ def running_page(
         )
     body = f'<div class="insights-layout"><div class="insights-main">{notice}{progress(manifest)}</div></div>'
     refresh = _refresh_if_running([(run_id, label, 'running')]) if manifest.status == 'running' else ''
-    return page('Insights', body + refresh, active_nav='insights', back_html=_back_to_runs())
+    return page('Insights', body + refresh, active_nav='insights', actions_html=actions, back_html=_back_to_runs())
 
 
 def unreadable_page(error: str) -> str:

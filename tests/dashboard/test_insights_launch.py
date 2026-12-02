@@ -2638,6 +2638,7 @@ def test_cancel_button_stops_a_hung_worker_and_its_children(monkeypatch: pytest.
         client = TestClient(build_app())
         page = client.get('/insights/hung-run')
         assert 'Cancel run' in page.text
+        assert '<div class="app-actions"><form method="post" action="/insights/' in page.text, 'Cancel run sits in the topbar'
         token = re.search(r'name="csrf" value="([^"]+)"', page.text)
         assert token is not None
 
