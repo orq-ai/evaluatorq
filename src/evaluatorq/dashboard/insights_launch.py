@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import hashlib
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -15,7 +17,7 @@ import tempfile
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -26,7 +28,7 @@ from typing_extensions import Self
 
 from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL
 from evaluatorq.common.private_files import ensure_private_directory, write_private_atomic
-from evaluatorq.common.run_manifest import fail_if_running, start_manifest
+from evaluatorq.common.run_manifest import fail_if_running, start_manifest, update_manifest
 from evaluatorq.common.run_store_dir import get_store_dir
 from evaluatorq.contracts import ManifestStatus, RunManifest
 from evaluatorq.dashboard.insights_uploads import (
@@ -197,6 +199,13 @@ def reconcile_stale_worker(runs_dir: Path, run_id: str) -> bool:
         return False
     if persisted.status == ManifestStatus.RUNNING:
         return False
+    _release_worker_artifacts(runs_dir, run_id, state)
+    return True
+
+
+def _release_worker_artifacts(runs_dir: Path, run_id: str, state: dict[str, object]) -> None:
+    """Remove the private snapshot, Finder reference and lease of a worker that is gone."""
+    state_path = worker_state_path(runs_dir, run_id)
     snapshot = state.get('snapshot_path')
     if isinstance(snapshot, str):
         # Reuse the worker's strict private-temp ownership and mode checks.
@@ -218,6 +227,53 @@ def reconcile_stale_worker(runs_dir: Path, run_id: str) -> bool:
         state_path.unlink(missing_ok=True)
     except OSError as exc:
         logger.warning('Could not remove stale Insights worker state {}: {}', state_path, exc)
+
+
+def cancel_insights_run(runs_dir: Path, run_id: str) -> bool:
+    """Stop a running Insights worker and mark its run cancelled.
+
+    The worker is signalled only when its recorded PID still carries the recorded process
+    identity, so a reused PID is never killed. The manifest is cancelled either way: a run
+    whose worker is already gone or unverifiable still needs a way out of `running`.
+    Returns False when the run is not running.
+    """
+    state_path = worker_state_path(runs_dir, run_id)
+    manifest_path = runs_dir / '.manifests' / f'{run_id}.json'
+    try:
+        state = json.loads(state_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    pid = state.get('pid')
+    identity = state.get('process_identity')
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and isinstance(identity, str):
+        observed = _read_worker_process_identity(pid)
+        if observed is not None and observed[0] == identity and not observed[1]:
+            # The worker starts its own session, so its group also holds any `orq` children.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                if hasattr(os, 'killpg'):
+                    os.killpg(pid, signal.SIGTERM)
+                else:
+                    os.kill(pid, signal.SIGTERM)
+    cancelled = False
+
+    def apply(manifest: RunManifest) -> None:
+        nonlocal cancelled
+        # Other dashboard surfaces share this manifest directory; only Insights runs are ours.
+        if manifest.status == ManifestStatus.RUNNING and manifest.surface.value == 'insights':
+            now = datetime.now(tz=timezone.utc)
+            for stage in manifest.stages:
+                if stage.ended_at is None:
+                    stage.status = ManifestStatus.CANCELLED
+                    stage.ended_at = now
+            manifest.status = ManifestStatus.CANCELLED
+            manifest.ended_at = now
+            cancelled = True
+
+    if update_manifest(manifest_path, apply) is None or not cancelled:
+        return False
+    _release_worker_artifacts(runs_dir, run_id, state)
     return True
 
 

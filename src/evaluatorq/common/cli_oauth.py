@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -25,6 +26,11 @@ from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL
 
 # The Orq router route classify models are served on, shared with the executor that posts to it.
 DECISIONS_PATH = '/decisions'
+
+# A hung `orq` child (seen on `/v3/router/decisions`) otherwise blocks a run forever while its
+# worker stays alive and keeps heartbeating, so the stale-run check never fires.
+# ponytail: one fixed ceiling for every CLI call; make it per-call if a slow route needs more.
+CLI_CALL_TIMEOUT_S = 300.0
 
 # Environment credentials and profile selection override the CLI OAuth session.
 # Every OAuth call removes them so the CLI has one unambiguous auth source.
@@ -104,13 +110,27 @@ class _CLI:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                # Own process group: the `orq` shim is node, which spawns the native binary, and
+                # killing only node on a timeout leaves that binary orphaned.
+                start_new_session=True,
             )
-            body = (
-                json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
-            )
-            stdout, stderr = await process.communicate(body)
         except OSError as exc:
             raise OrqCLIError(f'Could not start the orq CLI: {exc}') from exc
+        body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
+        try:
+            stdout, stderr = await asyncio.wait_for(process.communicate(body), timeout=CLI_CALL_TIMEOUT_S)
+        except asyncio.TimeoutError as exc:
+            with suppress(ProcessLookupError, PermissionError):
+                if hasattr(os, 'killpg'):
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:  # Windows has no process groups here; kill the direct child.
+                    process.kill()
+            await process.wait()
+            raise OrqCLIError(
+                f'The orq CLI did not answer within {CLI_CALL_TIMEOUT_S:.0f} s.', failure_kind='unavailable'
+            ) from exc
+        except OSError as exc:
+            raise OrqCLIError(f'Could not run the orq CLI: {exc}') from exc
         if process.returncode:
             detail = _safe_error(stderr.decode(errors='replace'))
             raise OrqCLIError(

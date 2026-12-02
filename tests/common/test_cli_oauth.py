@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sys
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -386,3 +389,38 @@ async def test_cli_errors_redact_credential_shaped_text(monkeypatch: Any) -> Non
 
     with pytest.raises(cli_oauth.OrqCLIError, match=r'Bearer \[redacted\]'):
         await llm.embeddings.create(model='openai/text-embedding-3-small', input='hello')
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='needs POSIX process groups')
+async def test_cli_call_kills_a_hung_orq_and_its_children(monkeypatch: Any, tmp_path: Any) -> None:
+    # Stand-in for the node `orq` shim: it starts a grandchild (the native binary) and hangs.
+    pid_file = tmp_path / 'grandchild.pid'
+    fake = tmp_path / 'orq'
+    fake.write_text(
+        f'#!{sys.executable}\n'
+        'import subprocess, sys, time\n'
+        f'child = subprocess.Popen([{sys.executable!r}, "-c", "import time; time.sleep(60)"])\n'
+        f'open({str(pid_file)!r}, "w").write(str(child.pid))\n'
+        'time.sleep(60)\n',
+        encoding='utf-8',
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(cli_oauth.shutil, 'which', lambda _: str(fake))
+    monkeypatch.setattr(cli_oauth, 'CLI_CALL_TIMEOUT_S', 1.0)
+    cli = cli_oauth._CLI(server_url=None, workspace=None, project=None)
+
+    with pytest.raises(cli_oauth.OrqCLIError, match='did not answer') as caught:
+        await cli.call(['request', 'POST', '/v3/router/decisions'], {'q': 1})
+    assert caught.value.failure_kind == 'unavailable'
+
+    grandchild = int(pid_file.read_text(encoding='utf-8'))
+    for _ in range(50):
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            break
+        await asyncio.sleep(0.05)
+    else:
+        os.kill(grandchild, 9)
+        pytest.fail('the orq grandchild survived the timeout')

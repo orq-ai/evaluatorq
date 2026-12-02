@@ -814,7 +814,7 @@ The review step lists stages, trace counts, cost, time, and each estimate's basi
 
 Selected coding questions add a baseline of one classify request per coding trace. The gate skips other traces, but long activity can split into extra chunks. The estimate marks that extra cost unknown and uses the whole label stage for timing.
 
-The exact cost and progress become visible as the run proceeds. The dashboard continues the run in the background if you restart the dashboard, and saved stage status remains on the run page. A raw array of session objects is not a snapshot; convert it to `Snapshot` JSON before uploading it.
+The exact cost and progress become visible as the run proceeds. The dashboard continues the run in the background if you restart the dashboard, and saved stage status remains on the run page. **Cancel run** on the run page stops the background run and marks it cancelled; no report is saved. A run whose background process has exited without finishing is marked failed within about 90 seconds. With CLI OAuth, a call to the `orq` CLI that does not answer within 5 minutes is stopped and reported as an error, so one stuck call no longer holds the run in **Running** forever. A raw array of session objects is not a snapshot; convert it to `Snapshot` JSON before uploading it.
 
 ### Local trace file format
 
