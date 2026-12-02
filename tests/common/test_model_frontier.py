@@ -444,15 +444,29 @@ def test_a_card_carries_its_one_hosting_location_as_its_region(location, region)
     assert model.region == region
 
 
-@pytest.mark.parametrize('location', [['singapore'], ['us'], ['global']])
-def test_only_an_eu_only_card_is_held_to_eu_seats(location):
-    eu_only = scored_model_from_card(card('p', 'eu', location=['eu']))
-    other = scored_model_from_card(card('p', 'other', location=location))
-    global_ = scored_model_from_card(card('p', 'global', location=['global']))
+@pytest.mark.parametrize(
+    ('candidate', 'incumbent', 'compatible'),
+    [
+        (['global'], ['global'], True),
+        (['eu', 'us'], ['global'], True),
+        (['singapore'], ['global'], False),
+        (['us'], ['global'], False),
+        (['eu'], ['global'], False),
+        (['us'], ['us'], True),
+        (['global'], ['us'], True),
+        (['singapore'], ['us'], False),
+        (['eu'], ['eu'], True),
+        (['global'], ['eu'], False),
+        (['us'], ['eu'], False),
+    ],
+)
+def test_an_upgrade_never_moves_a_seat_into_another_region(candidate, incumbent, compatible):
+    """A seat may widen to no fixed region, never narrow to another one; an EU seat stays in the EU."""
+    new = scored_model_from_card(card('p', 'new', location=candidate))
+    old = scored_model_from_card(card('p', 'old', location=incumbent))
 
-    assert eu_only is not None and other is not None and global_ is not None
-    assert not region_compatible(eu_only, other)
-    assert region_compatible(other, global_)
+    assert new is not None and old is not None
+    assert region_compatible(new, old) is compatible
 
 
 def _usd(cost: float) -> dict[str, Any]:

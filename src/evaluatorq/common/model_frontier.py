@@ -1567,12 +1567,13 @@ def region_compatible(candidate: ScoredModel, incumbent: ScoredModel) -> bool:
     Without this guard the arithmetic gives bad advice. `azure/eu.gpt-5.6-luna`
     beats `openai/gpt-5.4-mini` on both axes, so raw dominance says swap, but
     balanced-trio is general-purpose and the swap would silently pin it to the
-    EU. A region-pinned model may only replace another region-pinned one.
+    EU. The same holds for any region: a Singapore-only host is not an upgrade
+    for a global seat. A candidate may serve from the incumbent's own region,
+    or from no fixed region at all, except that an EU seat stays in the EU.
     """
-    pinned = {'europe'}
-    if incumbent.region in pinned:
-        return candidate.region == incumbent.region
-    return candidate.region not in pinned
+    if incumbent.region == 'europe':
+        return candidate.region == 'europe'
+    return candidate.region is None or candidate.region == incumbent.region
 
 
 MIN_INDEX_GAIN = 2.0

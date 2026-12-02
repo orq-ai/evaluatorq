@@ -257,8 +257,8 @@ BALANCED_TRIO = JuryPreset(
         # Reseated 2026-11-10 from deepseek-v4-pro to v4.1 Flash on Baseten,
         # then 2026-11-23 to DeepSeek's own route when Baseten's card left the
         # catalogue. Tencent serves the same weights on a higher headline but
-        # only from Singapore, and the default preset should not route there
-        # unasked (DOMINANCE_EXEMPTIONS).
+        # only from Singapore, so the upgrade check does not offer it for this
+        # global seat (region_compatible).
         # The undated id is the one DeepSeek moves to its newest Flash, so the
         # upgrade check can see it. AA v5 28.6 at its high default; card rate
         # $0.14/$0.28, with weekday peak windows at $0.30/$1.20, priced at
@@ -467,14 +467,7 @@ _OLDER_GENERATION = (
     'a listing date is not a release date. Public catalogue 2026-11-10.'
 )
 
-DOMINANCE_EXEMPTIONS: dict[str, str] = {
-    'deepseek/deepseek-flash': (
-        'tencent/deepseek/deepseek-flash and tencent/deepseek-v4.1-flash rank on a '
-        'v5 headline of 29.4 against 28.6 at the same averaged rate, but serve only '
-        'from Singapore, and balanced-trio is the default, so it does not route '
-        'there unasked. Drop if Tencent lists a non-Singapore endpoint. 2026-12-01.'
-    ),
-}
+DOMINANCE_EXEMPTIONS: dict[str, str] = {}
 """Seats knowingly kept despite a computed in-family upgrade.
 
 Same disposition-register contract as REVIEWED_SUCCESSORS: seat it or write down
