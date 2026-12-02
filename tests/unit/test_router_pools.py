@@ -205,16 +205,10 @@ class TestSeatability:
             assert 'Max Savings' not in pools
             assert 'Max Savings' in DROPPED_POOLS
 
-    def test_bedrock_only_stays_retired_until_its_follow_up(self, pools, garden):
-        """Retired while the Bedrock frontier was the catalog restated; a wider
-        frontier than the reviewed one means the follow-up is due."""
+    def test_bedrock_only_stays_retired(self, pools):
+        """Retired by decision, not for want of a frontier, so it never derives back."""
         assert 'Bedrock Only' not in pools
         assert 'Bedrock Only' in DROPPED_POOLS
-        # Counted on the seatable frontier, not the card list: a dominated card
-        # (haiku-4-5 under haiku-5-5) adds a row but no choice.
-        bedrock = pareto_frontier([m for m in garden.values() if m.router_id.startswith('aws/') and seatable(m)])
-        # Five on the AA v5 catalogue (2026-11-17); reinstating it is a follow-up.
-        assert len(bedrock) <= 5, f'Bedrock frontier grew to {[m.router_id for m in bedrock]}: reconsider the pool'
 
 
 class TestPoolConstraints:

@@ -579,6 +579,91 @@ class TestLoadModels:
         assert 'train on your prompts' in gone.reason
 
 
+class TestWorkspaceGarden:
+    """The Pareto view reads the authenticated /v2/models; these stub the fetch, never the parsing."""
+
+    def test_a_catalogue_with_a_disabled_card_is_workspace_scoped(self) -> None:
+        cards = [card('a', 'one'), card('b', 'two', enabled=False)]
+
+        assert model_frontier.catalog_scope(cards) == 'workspace'
+        assert model_frontier.catalog_scope(cards[:1]) == 'project'
+
+    @pytest.mark.asyncio
+    async def test_a_project_scoped_catalogue_is_used_with_a_warning(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Decision RES-1346: warn and carry on, since a project key is what most callers hold."""
+        from loguru import logger
+
+        cards = (card('a', 'one'),)
+
+        async def fetch(client: object = None) -> tuple[dict[str, Any], ...]:
+            del client
+            return cards
+
+        monkeypatch.setattr(model_frontier, 'model_cards', fetch)
+        monkeypatch.setattr(model_frontier, '_scope_warned', set())
+        messages: list[str] = []
+        sink = logger.add(messages.append, level='WARNING')
+        try:
+            garden = await model_frontier.load_workspace_garden()
+        finally:
+            logger.remove(sink)
+
+        assert set(garden) == {'a/one'}
+        assert any('project-scoped' in m for m in messages)
+
+    @pytest.mark.asyncio
+    async def test_raw_cards_share_the_parsed_tables_fetch_and_cache(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """One GET per process and credential serves both readers, so they describe one catalogue."""
+        from evaluatorq.common import model_catalogue
+
+        monkeypatch.setenv('ORQ_API_KEY', 'test-key')
+        monkeypatch.setattr(model_catalogue, '_catalogues', {})
+        monkeypatch.setattr(model_catalogue, '_raw_catalogues', {})
+        calls: list[str] = []
+
+        async def fetch(host: str, api_key: str | None, oauth_fetch: Any) -> object:
+            del api_key, oauth_fetch
+            calls.append(host)
+            return [card('a', 'one'), 'not a card']
+
+        monkeypatch.setattr(model_catalogue, '_fetch_catalogue_payload', fetch)
+
+        first = await model_catalogue.model_cards()
+        second = await model_catalogue.model_cards()
+        info = await model_catalogue.get_model_info('a/one')
+
+        assert first is second
+        assert [c['model_id'] for c in first] == ['one']
+        assert info is not None
+        assert len(calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_cards_read_after_a_pricing_lookup_come_from_the_same_fetch(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Pricing usually runs first; the raw cards must already be cached by that read."""
+        from evaluatorq.common import model_catalogue
+
+        monkeypatch.setenv('ORQ_API_KEY', 'test-key')
+        monkeypatch.setattr(model_catalogue, '_catalogues', {})
+        monkeypatch.setattr(model_catalogue, '_raw_catalogues', {})
+        calls: list[str] = []
+
+        async def fetch(host: str, api_key: str | None, oauth_fetch: Any) -> object:
+            del api_key, oauth_fetch
+            calls.append(host)
+            return [card('a', 'one')]
+
+        monkeypatch.setattr(model_catalogue, '_fetch_catalogue_payload', fetch)
+
+        info = await model_catalogue.get_model_info('a/one')
+        cards = await model_catalogue.model_cards()
+
+        assert info is not None
+        assert [c['model_id'] for c in cards] == ['one']
+        assert len(calls) == 1
+
+
 class TestFindModel:
     def test_exact_then_unique_bare_id(self) -> None:
         pool = [MID, model('x/mid', 1.0, 1.0, 1.0), CHEAP]

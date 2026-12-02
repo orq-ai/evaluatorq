@@ -219,8 +219,9 @@ DROPPED_POOLS: dict[str, str] = {
         'dominated by haiku-5-5 and opus-4-5 is unrankable at its default. '
         'On the AA v5 catalogue (2026-11-17) the seatable frontier is five '
         '(fable-5-2, opus-5-5, sonnet-5-5, haiku-5-5, us-east-1 gpt-6.1-sol), '
-        'so the derivation now has a choice; reinstating the pool is a '
-        'follow-up ticket, not part of RES-1887.'
+        'so the derivation now has a choice. It stays retired by decision '
+        '(2026-12-02): there is no use for a Bedrock-only pool, so it is not '
+        'reinstated however wide that frontier grows.'
     ),
     'Open-Weight / Portable': (
         'Derives to the same three models as Balanced Pareto Trio: ranked at '
