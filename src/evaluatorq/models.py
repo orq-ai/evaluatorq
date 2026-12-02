@@ -69,7 +69,7 @@ from evaluatorq.common.model_frontier import (
     XAxis,
     check_axes,
     dominates,
-    load_garden,
+    load_workspace_garden,
     one_per_model,
     parse_mix,
     placement,
@@ -379,7 +379,7 @@ async def load_models(
         ValueError: No Orq key or OAuth session is available (``MissingLLMCredentialsError``).
         ModelCatalogueError: The catalogue fetch failed or was unreadable.
     """
-    garden = await load_garden(client)
+    garden = await load_workspace_garden(client)
     models = [m for m in garden.values() if include_disabled or m.enabled is not False]
     if all_hosts:
         return sorted(models, key=lambda m: m.router_id)
