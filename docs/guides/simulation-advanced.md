@@ -1,6 +1,10 @@
 # Advanced case generation and run control
 
-These options change how cases are generated and how a run behaves. Every one of them has a working default, so reach for this page when a run is unstable, when generated cases do not fit your agent, or when you need to react to run events from your own code. Start at [Agent Simulation](agent-simulation.md) if you have not run a simulation yet.
+This page covers the options that change how simulation cases are generated and how a simulation run behaves.
+
+In agent simulation, a **persona** is who the simulated user is, a **scenario** is what they want plus the **criteria** the agent must or must not meet, and a **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the user's opening message. A model plays the user against your agent, the **target**, and a **judge** model reads every agent turn and decides when the conversation is over. [Agent Simulation › The parts](agent-simulation.md#the-parts) has the full list.
+
+Every one of these options has a working default, so reach for this page when a run is unstable, when generated cases do not fit your agent, or when you need to react to run events from your own code. Start at [Agent Simulation](agent-simulation.md) if you have not run a simulation yet.
 
 | Option | Use it when |
 |---|---|

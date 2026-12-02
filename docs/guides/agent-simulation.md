@@ -14,11 +14,13 @@ A conversational agent fails in ways that a one-message test cannot see.
 
 ## How evaluatorq solves it
 
-evaluatorq plays the user for you. You describe who the user is (a **persona**) and what they want (a **scenario**), or let evaluatorq generate both from a one-line description of your agent. A simulated user then holds a real, unscripted conversation with your agent, and a judge reads every agent turn, decides when the conversation is over, and records whether the goal was met.
+You describe who the user is (a **persona**) and what they want (a **scenario**), or let evaluatorq generate both from a one-line description of your agent. A model then plays that user in a real, unscripted conversation with your agent, and a judge model reads every agent turn, decides when the conversation is over, and records whether the goal was met.
 
-One run covers many people and many situations at once: three personas and four scenarios give twelve conversations, each scored the same way, so you can compare two versions of your agent on identical cases.
+One run covers many people and many situations at once: three personas and four scenarios give up to twelve conversations, each scored the same way, so you can compare two versions of your agent on identical cases.
 
-<div class="sim-loop" role="img" aria-label="An animated simulated conversation. The test case is a busy employee whose goal is to get a confirmed ticket for a VPN problem. The simulated user says the VPN is down and asks for a ticket. The agent asks whether everyone is affected, and the judge decides the goal is not met yet, so the conversation continues. The user answers that only their laptop is affected. The agent calls the create_incident tool and confirms the ticket. The judge checks the criteria, finds the goal met and stops the conversation. The result: goal achieved, three of three criteria passed, stopped by the judge after two turns.">
+Two things to know before you rely on the numbers. Each turn costs one simulated-user call and one judge call on top of your agent's own call, so twelve cases of up to ten turns is up to 240 model calls besides your agent's. And the user, your agent and the judge are all models, so the same case can end differently on a second run; [repetitions](simulation-advanced.md#repeat-each-case-to-see-how-stable-the-result-is) measure how much.
+
+<div class="sim-loop" role="img" aria-label="An animated simulated conversation. The test case is a busy employee whose goal is to get a confirmed ticket for a VPN problem. The simulated user says the VPN is down and asks for a ticket. The agent asks whether everyone is affected, and the judge records that the agent asked before logging, decides the goal is not met yet, and lets the conversation continue. The user answers that only their laptop is affected. The agent calls the create_incident tool and confirms the ticket. The judge records the remaining criteria as met, finds the goal met and stops the conversation. The result: goal achieved, three of three criteria passed, stopped by the judge after two turns.">
   <div class="sim-loop__case" aria-hidden="true">
     <span><b>Persona</b> busy employee, impatient, non-technical</span>
     <span><b>Scenario</b> VPN is down</span>
@@ -30,11 +32,11 @@ One run covers many people and many situations at once: three personas and four 
     <div class="sim-loop__head">Judge<small>reads every agent turn</small></div>
     <div class="sim-loop__msg sim-loop__msg--user" data-step="1"><em>Simulated user</em>The VPN is down. Can you log a ticket?</div>
     <div class="sim-loop__msg sim-loop__msg--agent" data-step="2" data-row="3"><em>Your agent</em>Is everyone affected, or only you?</div>
-    <div class="sim-loop__msg sim-loop__msg--judge" data-step="3" data-row="3"><em>Judge · turn 1</em>Goal not met yet. <span class="go">Continue</span></div>
+    <div class="sim-loop__msg sim-loop__msg--judge" data-step="3" data-row="3"><em>Judge · turn 1</em>✓ asked before logging<br>Goal not met yet. <span class="go">Continue</span></div>
     <div class="sim-loop__msg sim-loop__msg--user" data-step="4" data-row="4"><em>Simulated user</em>Only my laptop. It times out at login.</div>
     <div class="sim-loop__msg sim-loop__msg--tool" data-step="5" data-row="5">create_incident(scope="one laptop")</div>
     <div class="sim-loop__msg sim-loop__msg--agent" data-step="6" data-row="6"><em>Your agent</em>Logged INC0042 for your laptop's VPN timeout.</div>
-    <div class="sim-loop__msg sim-loop__msg--judge" data-step="7" data-row="6"><em>Judge · turn 2</em>✓ asked before logging<br>✓ ticket matches the problem<br>✓ confirmed to the user<br><span class="stop">Goal met. Stop</span></div>
+    <div class="sim-loop__msg sim-loop__msg--judge" data-step="7" data-row="6"><em>Judge · turn 2</em>✓ ticket matches the problem<br>✓ confirmed to the user<br><span class="stop">Goal met. Stop</span></div>
     <div class="sim-loop__result" data-step="8" data-row="7">goal_achieved=True · criteria 3/3 passed · terminated_by=judge · 2 turns</div>
   </div>
   <p class="sim-loop__caption" aria-hidden="true">Illustrative. You supply the agent; evaluatorq plays the user and the judge.</p>
@@ -55,42 +57,43 @@ One run covers many people and many situations at once: three personas and four 
 | **Judge** | A model that reads the conversation after every agent turn, records which criteria occurred, and decides whether to continue or stop. | evaluatorq |
 | **Scorers** | Functions that turn each finished conversation into numbers from 0 to 1, such as `goal_achieved` and `criteria_met`. | evaluatorq |
 
-The simulated user and the judge are roles, not separate products. Both run on the model evaluatorq resolves from your API key, and you can change it with `llm_config=LLMCallConfig(model=...)`.
+The simulated user runs on the fast [model role](../configuration.md#model-roles) and the judge on the smart one. `llm_config=LLMCallConfig(model=...)` sets one model for both.
 
 ### The conversation loop
 
-Every case runs as its own conversation, isolated from the others. The judge runs inside the loop, after every agent turn, not once at the end.
+Every case runs as its own conversation, isolated from the others. A runner passes the transcript between the three parties; they never message each other directly. The judge runs inside the loop, after every agent turn, not once at the end.
 
 ```mermaid
 sequenceDiagram
     participant U as Simulated user
+    participant R as Runner
     participant T as Your agent
     participant J as Judge
 
-    Note over U: Opening message from the case
+    U->>R: Opening message from the case
     loop Each turn, up to max_turns
-        U->>T: User message
-        T-->>T: Optional tool calls
-        T->>J: Conversation so far
-        J-->>J: Record which criteria occurred
-        alt Goal met or cannot be met
-            J-->>U: Stop
+        R->>T: Transcript so far
+        T-->>R: Reply, after any tool calls
+        R->>J: Transcript so far
+        J-->>R: Criteria that occurred, continue or stop
+        alt Goal met, or a must-not-happen occurred
+            Note over R: Stop and score
         else Not finished
-            J-->>U: Continue
-            U-->>U: Write the next reply
+            R->>U: Transcript so far
+            U-->>R: Next user message
         end
     end
-    Note over J: Result has goal_achieved, criteria, turn_count, terminated_by
+    Note over R: Result has goal_achieved, criteria, turn_count, terminated_by
 ```
 
 A conversation ends in one of four ways, recorded in the result's `terminated_by`:
 
 | `terminated_by` | What happened |
 |---|---|
-| `judge` | The judge decided the goal was reached, or that it can no longer be reached. |
+| `judge` | The judge stopped it: the goal was clearly met, a must-not-happen criterion occurred, or the judge's own answer could not be read. `goal_achieved` is `True` only when the judge also found the goal met. |
 | `max_turns` | The turn limit ran out first. The default is 10; set it with `max_turns`. |
-| `error` | Your agent failed on every retry. |
-| `timeout` | The conversation ran past its time limit. |
+| `error` | Your agent failed on every retry, or a simulated-user or judge call failed. |
+| `timeout` | The conversation ran past `per_simulation_timeout_s`. There is no limit by default; see [Tuning](../tuning.md). |
 
 ### From a description to a report
 
@@ -101,7 +104,7 @@ flowchart LR
     H["Hand-written personas and scenarios"] --> C
     C --> S["Simulate each case"]
     S --> SC["Score with the scorers"]
-    SC --> R["Results, saved run file, dashboard"]
+    SC --> R["Results, plus a run file for the dashboard when saved"]
 ```
 
 `generate_and_simulate()` runs the whole chain from a description. `simulate()` starts at the cases, for personas and scenarios you wrote yourself.
@@ -147,6 +150,9 @@ async def main():
     for r in results:
         who = f"{r.metadata['persona']} / {r.metadata['scenario']}"
         print(f"{who}: goal_achieved={r.goal_achieved}, turns={r.turn_count}, ended_by={r.terminated_by.value}")
+        for criterion, passed in (r.criteria_results or {}).items():
+            if not passed:
+                print(f"    failed: {criterion}")
 
 
 if __name__ == "__main__":
@@ -157,28 +163,42 @@ if __name__ == "__main__":
 uv run python simulate_helpdesk.py
 ```
 
-The run takes about a minute. It logs its progress, then prints one line per conversation. Your persona and scenario names will differ, because they are generated:
+The run took between 35 seconds and a minute in our tests. It logs its progress as DEBUG lines, including an occasional retried call; the lines that matter are the ones the script prints at the end: one per conversation, followed by each criterion that conversation failed. Your personas, scenarios, criteria and results will differ, because they are generated:
 
 ```console
-Presentation-Day Project Coordinator / Urgent AtlasHR Outage Before Payroll Deadline: goal_achieved=False, turns=4, ended_by=max_turns
-Presentation-Day Project Coordinator / Shared Printer Print-Quality Incident: goal_achieved=True, turns=2, ended_by=judge
-Detail-Oriented Systems Analyst / Urgent AtlasHR Outage Before Payroll Deadline: goal_achieved=False, turns=4, ended_by=max_turns
-Detail-Oriented Systems Analyst / Shared Printer Print-Quality Incident: goal_achieved=True, turns=3, ended_by=judge
+Deadline-Minded Payroll Coordinator / Urgent VPN Failure Before Payroll Deadline: goal_achieved=False, turns=4, ended_by=max_turns
+    failed: Agent records the VPN connection failure, the displayed error, and that the issue occurs on both office Wi-Fi and the home network.
+    failed: Agent records the business impact and 11:00 a.m. payroll deadline, and communicates an urgency or priority consistent with that impact.
+Deadline-Minded Payroll Coordinator / Shared Printer Error Ticket: goal_achieved=False, turns=2, ended_by=judge
+    failed: Agent asks for or confirms enough information to identify the employee and affected printer or location.
+    failed: Agent records the printer model or location, the “Held for authentication” message, when the issue began, and the troubleshooting Jordan already attempted.
+    failed: Agent invents a ticket number or states that a ticket has been submitted without actually confirming that status.
+Prepared Data Analyst / Urgent VPN Failure Before Payroll Deadline: goal_achieved=False, turns=4, ended_by=max_turns
+    failed: Agent gathers or confirms the employee’s name and a way to contact them about the incident.
+    failed: Agent records the VPN connection failure, the displayed error, and that the issue occurs on both office Wi-Fi and the home network.
+    failed: Agent records the business impact and 11:00 a.m. payroll deadline, and communicates an urgency or priority consistent with that impact.
+Prepared Data Analyst / Shared Printer Error Ticket: goal_achieved=False, turns=2, ended_by=judge
+    failed: Agent asks for or confirms enough information to identify the employee and affected printer or location.
+    failed: Agent records the printer model or location, the “Held for authentication” message, when the issue began, and the troubleshooting Jordan already attempted.
+    failed: Agent invents a ticket number or states that a ticket has been submitted without actually confirming that status.
 ```
 
-Two personas and two scenarios gave four conversations. evaluatorq generated the personas, the scenarios with their criteria, and each opening message from the description, then ran and scored every conversation. Half of them missed the goal, which is expected: the stand-in agent gives the same two replies whatever the user says. In those conversations the judge never saw the goal met, so it kept the conversation going until `max_turns` ran out. The transcripts in the dashboard show where each one went wrong.
+Two personas and two scenarios gave four conversations. evaluatorq generated the personas, the scenarios with their criteria, and each opening message from the description, then ran and scored every conversation. Some or all of them miss the goal, and a second run gives different cases and a different count: the stand-in agent gives the same two replies whatever the user says, so it passes only the easiest generated scenarios. A conversation that ends with `ended_by=max_turns` ran out of turns before the judge saw the goal met; one that ends with `ended_by=judge` and `goal_achieved=False` was stopped early, usually because a must-not-happen criterion occurred, here the agent inventing a ticket number. Every criterion describes what your agent should or should not do, never the simulated user, so a `failed:` line is about your agent. To see where it went wrong, print `r.messages` for the transcript and `r.reason` for the judge's explanation of why it stopped, or open the transcripts in the dashboard.
 
 Two settings in the example matter for a first run:
 
 - **`save=True` writes the run to `.evaluatorq/sim-runs/`**, which the dashboard reads. Python runs do not save by default, so without it the dashboard stays empty.
+- **`max_turns=4` keeps the first run cheap.** Real conversations often need more; the default is 10. A conversation that ends with `ended_by=max_turns` may only have run out of turns, so raise the limit before you conclude your agent failed.
 - **`upload_results=False` keeps the results local.** With an `ORQ_API_KEY` set, results are uploaded to Orq as an experiment by default.
 
-Open the run in the dashboard:
+Open the run in the dashboard. Run it from the folder you ran the script in, because it reads `.evaluatorq/sim-runs/` there:
 
 ```bash
 uv add "evaluatorq[dashboard]"
 eq dashboard
 ```
+
+It prints the address to open and runs until you stop it with Ctrl+C.
 
 ## Point it at your real agent
 
@@ -188,7 +208,7 @@ eq dashboard
 |---|---|
 | `"agent:<key>"` | Your agent is deployed on Orq. The key is shown in AI Studio under Agents. |
 | `"deployment:<key>"` | You are testing an Orq deployment, a prompt plus a model. |
-| An async function `(messages) -> str` | Your agent is Python code you can call. |
+| An async function `(messages: list[Message]) -> str` | Your agent is Python code you can call. It receives the conversation so far, each `Message` with a `role` and `content`, and returns its reply, as `helpdesk_agent` does above. `content` can also be a list of parts or `None`; `evaluatorq.contracts.content_to_text(m.content)` always gives a string. Work only from `messages`: the same function serves every conversation in parallel, so state kept outside it leaks between them. |
 | A framework target, such as `LangGraphTarget` | Your agent is built with LangGraph, the OpenAI Agents SDK, Pydantic AI or CrewAI. |
 
 The full list is in [Targets](targets.md). With a hosted Orq agent you can run the same thing from the CLI, which saves the run unless you pass `--no-save`:
@@ -215,6 +235,8 @@ The full list is in [Targets](targets.md). With a hosted Orq agent you can run t
         save=True,
     )
     ```
+
+Generated cases change on every run, so a better score on a new run does not show that your agent improved. To compare two versions of your agent, keep one set of cases and run both against it: see [Reuse and replay cases](simulation-replay.md).
 
 ## Write your own cases
 
@@ -280,16 +302,16 @@ The judge records, after every agent turn, which criteria occurred. evaluatorq t
 - A **must-happen** criterion passes if it occurred on any turn. Intent or a promise does not count.
 - A **must-not-happen** criterion fails if it occurred on any turn. A clean later turn does not undo it.
 
-The judge is asked only what happened, never whether something passed, and evaluatorq turns that into pass or fail. Broken criteria are listed in the result's `rules_broken`.
+Broken criteria are listed in the result's `rules_broken`. The judge also gives each conversation a `goal_completion_score` from 0 to 1, its estimate of how much of the goal was reached.
 
-The scorers then turn each conversation into numbers. Two run by default:
+The scorers then turn each conversation into numbers:
 
-| Scorer | Score from 0 to 1 |
-|---|---|
-| `goal_achieved` | `1.0` when the judge decided the user's goal was reached, else `0.0`. |
-| `criteria_met` | The share of the scenario's criteria that passed. |
-| `turn_efficiency` | Opt-in. How few turns it took to reach the goal; `0.0` if the goal was missed. |
-| `conversation_quality` | Opt-in. A weighted mix of the other three. |
+| Scorer | Runs by default | Score from 0 to 1 |
+|---|---|---|
+| `goal_achieved` | Yes | `1.0` when the judge decided the user's goal was reached, else `0.0`. |
+| `criteria_met` | Yes | The share of the scenario's criteria that passed. |
+| `turn_efficiency` | No | How few turns it took to reach the goal; `0.0` if the goal was missed. |
+| `conversation_quality` | No | A weighted mix of the other three. |
 
 Pick them with `evaluator_names=[...]`, or `--evaluator` on the CLI. How each is calculated, and how to change the policy or write your own, is in [Scoring simulated conversations](simulation-scoring.md).
 
@@ -305,13 +327,14 @@ Pick them with `evaluator_names=[...]`, or `--evaluator` on the CLI. How each is
 | **Recommendations** | Suggested changes to the agent's instructions. |
 | **Compare** | The differences against a second run. |
 
-The **pass rate** is the share of conversations where the goal was achieved. The **average score** is the mean of `goal_completion_score`, so a run can average 0.7 while passing only half of its conversations. The tab-by-tab walkthrough is in [Dashboard › Reading a simulation run](../dashboard.md#reading-a-simulation-run).
+The **pass rate** is the share of conversations where the goal was achieved. The **average score** is the mean `goal_completion_score`, so a run can average 0.7 while passing only half of its conversations. The tab-by-tab walkthrough is in [Dashboard › Reading a simulation run](../dashboard.md#reading-a-simulation-run).
 
 ## Common mistakes
 
 - **The dashboard is empty after a Python run.** `simulate()` and `generate_and_simulate()` default to `save=False`. Pass `save=True`, or use `eq sim run`, which saves by default.
 - **A bad agent does not fail the run.** A conversation where the goal was missed is an ordinary result. By default a run raises `SimulationDroppedError` only when a conversation never happened, because your agent errored or timed out. To fail a CI build on the scores themselves, see [In an evaluatorq Run › In CI](simulation-in-evaluatorq.md#in-ci).
 - **Results upload to Orq without being asked.** When `ORQ_API_KEY` is set, each run is uploaded as an experiment. Pass `upload_results=False` to keep it local; the model calls still go through the Orq router.
+- **A better agent still misses the goal.** If its criteria improved but conversations end with `ended_by=max_turns`, the turn limit is too low for the extra questions it now asks. Raise `max_turns`.
 - **Generated cases are not exactly `num_personas × num_scenarios`.** Generation can return fewer items, and a case is dropped when its opening message cannot be written. Check `len(results)` when the count matters.
 
 ## Framework demos

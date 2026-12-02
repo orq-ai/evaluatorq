@@ -2,6 +2,8 @@
 
 Production traces show you the users and situations your agent actually meets. evaluatorq can read recorded conversations from Orq traces and turn each one into a simulation case: it infers the persona and scenario from the conversation and writes a fresh opening message. The simulation then runs against your agent as usual.
 
+In agent simulation, a **persona** is who the simulated user is, a **scenario** is what they want plus the **criteria** the agent must or must not meet, and a **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the user's opening message. A model plays the user against your agent, the **target**, and a **judge** model reads every agent turn and decides when the conversation is over. [Agent Simulation › The parts](agent-simulation.md#the-parts) has the full list.
+
 Reach for this page once your agent has real traffic and you want test cases that look like it. A new agent with no traffic should start from a description instead: see [Agent Simulation](agent-simulation.md). Building cases from traces makes model calls and costs money, and the cases can carry personal data from the traces, so read [What lands in the generated dataset](#what-lands-in-the-generated-dataset) before you commit one.
 
 ## Ground new cases in real traces

@@ -1,5 +1,9 @@
 # Simulation inside an evaluatorq run
 
+`wrap_simulation_agent()` turns an agent simulation into an evaluatorq **job**, so a simulated conversation becomes one scored row of an ordinary `evaluatorq()` run.
+
+In agent simulation, a **persona** is who the simulated user is, a **scenario** is what they want plus the **criteria** the agent must or must not meet, and a **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the user's opening message. A model plays the user against your agent, the **target**, and a **judge** model reads every agent turn and decides when the conversation is over. [Agent Simulation › The parts](agent-simulation.md#the-parts) has the full list.
+
 `simulate()` runs conversations and hands you `SimulationResult` objects in memory. That is the right shape when simulation *is* the run. It is the wrong shape when a simulated conversation is one column of a larger evaluation — when you also score retrieval quality, or compare two prompts, or want the whole batch to land in Orq as one Experiment.
 
 `wrap_simulation_agent()` is the seam between the two. It turns a simulation into an evaluatorq **job**: a callable `evaluatorq()` invokes once per `DataPoint`, returning the finished conversation in OpenResponses form. From there the conversation is an ordinary evaluatorq output — your evaluators score it, the results table prints it, and the run uploads as an Experiment with a URL you can send to someone.

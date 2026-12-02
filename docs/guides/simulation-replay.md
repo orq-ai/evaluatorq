@@ -1,6 +1,6 @@
 # Reuse and replay simulation cases
 
-A **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the opening message the simulated user sends first. Generating cases costs model calls and gives a different set every time, so once you have a set you trust, keep it and run the same cases again.
+A **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the opening message the simulated user sends first. A persona is who the simulated user is; a scenario is what they want and the criteria the agent is judged on. Generating cases costs model calls and gives a different set every time, so once you have a set you trust, keep it and run the same cases again.
 
 Reach for this page to compare two versions of an agent on identical cases, to share a case bank with your team as an Orq dataset, or to rerun a saved run against a new target. To create the first set of cases, start at [Agent Simulation](agent-simulation.md).
 

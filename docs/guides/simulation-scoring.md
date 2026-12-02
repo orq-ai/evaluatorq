@@ -2,6 +2,8 @@
 
 Every simulated conversation is scored twice: once by the **judge**, the model that reads the conversation as it happens and records which criteria occurred, and once by the **scorers**, plain functions that turn the finished result into a number between 0 and 1. This page covers both in depth. For the short version, read [Agent Simulation › How a conversation is scored](agent-simulation.md#how-a-conversation-is-scored) first.
 
+In agent simulation, a **persona** is who the simulated user is, a **scenario** is what they want plus the **criteria** the agent must or must not meet, and a **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the user's opening message. A model plays the user against your agent, the **target**, and a **judge** model reads every agent turn and decides when the conversation is over. [Agent Simulation › The parts](agent-simulation.md#the-parts) has the full list.
+
 Reach for this page when a score surprises you, when you want `turn_efficiency` or `conversation_quality`, or when you need a check of your own. The defaults (`goal_achieved` and `criteria_met`) need no configuration.
 
 ## How criteria are scored
