@@ -1014,6 +1014,20 @@ def test_run_overview_pages_with_the_shared_pager(tmp_path, minimal_run, monkeyp
     assert client.get('/insights?page=2').text.count('class="runs-grid-row"') == 1
 
 
+
+def test_run_overview_flags_spend_from_runs_saved_before_priced_calls(tmp_path, minimal_run, monkeypatch):
+    # A known cost with priced_calls 0 is a pre-priced_calls run: its coverage is unknown, not complete.
+    from evaluatorq.contracts import Usage
+
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    legacy = Usage(input_tokens=10, output_tokens=5, total_cost=0.5, calls=3, priced_calls=0)
+    _write_run(tmp_path, minimal_run.model_copy(update={'cost_by_stage': {'summary': legacy}}))
+
+    html = TestClient(build_app()).get('/insights').text
+
+    assert '$0.50' in html
+    assert '3 calls of unknown coverage' in html
+
 def test_completed_run_shows_escaped_run_warnings(tmp_path, minimal_run, monkeypatch):
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
     warning = 'Small sentiment group: <script>alert(1)</script>'

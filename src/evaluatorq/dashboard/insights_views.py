@@ -149,14 +149,18 @@ def run_overview(
     rows = [row for row, _ in built]
     usages = [usage for _, usage in built if usage is not None]
     costs = [usage.total_cost for usage in usages if usage.total_cost is not None]
+    # A known cost with priced_calls 0 comes from a run saved before priced_calls existed: its coverage is
+    # unknown, not complete. Same split as `metrics._cost_calls`, so all four run lists label spend alike.
+    legacy = [u for u in usages if u.total_cost is not None and u.priced_calls == 0]
+    tracked = [u for u in usages if not (u.total_cost is not None and u.priced_calls == 0)]
     page = min(max(1, page), max(1, -(-len(rows) // per_page)))
     data = InsightsOverview(
         traces=sum(row.traces or 0 for row in rows),
         clusters=sum(row.clusters or 0 for row in rows),
         total_cost=math.fsum(costs) if costs else None,
-        priced_calls=sum(usage.priced_calls for usage in usages),
-        cost_calls=sum(usage.calls for usage in usages),
-        unknown_calls=0,
+        priced_calls=sum(usage.priced_calls for usage in tracked),
+        cost_calls=sum(usage.calls for usage in tracked),
+        unknown_calls=sum(usage.calls or 1 for usage in legacy),
         recent=rows[(page - 1) * per_page : page * per_page],
         total_runs=len(rows),
         page=page,

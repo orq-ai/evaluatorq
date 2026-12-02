@@ -708,9 +708,9 @@ def _run_grid(rows: list[Any], *, row: Callable[[Any], str], heads: RunGridHeads
 
 def _run_pager(surface: str, page: int, total: int, per_page: int, *, href: str = '') -> str:
     """Prev/Next page nav + page-size picker for the run overview. Full-page GET
-    links (no JS), shared by both surfaces. Renders just the size picker when
-    everything fits on one page, and nothing at all on either overview when
-    even the smallest page holds every run. *href* is the list's URL up to its
+    links (no JS), shared by every run overview. Renders just the size picker
+    when everything fits on one page, and nothing at all when even the smallest
+    page holds every run. *href* is the list's URL up to its
     query (default ``/?surface=<surface>&``)."""
     href = href or f'/?surface={esc(surface)}&'  # trusted markup: callers pass a literal path
 
