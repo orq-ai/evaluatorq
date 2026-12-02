@@ -28,7 +28,7 @@ from evaluatorq.trace_finder.models import NumericFilters
 from evaluatorq.trace_finder.settings import effective_settings
 
 from . import presets
-from .models import DimensionName, InsightsPopulation, InsightsRun, LabelSpec, default_insights_models
+from .models import DimensionName, InsightsPopulation, InsightsRun, LabelSpec, default_insights_models, dimension_title
 from .population import PopulationError, describe_local_send, describe_projection_coverage, preview_snapshot
 
 _DIMENSIONS: tuple[DimensionName, ...] = ('intent', 'failure', 'sentiment')
@@ -226,7 +226,7 @@ def _print_run(run: InsightsRun, run_path: Path | None, *, projection_already_sh
     if 'n_source_messages' in run.population and not projection_already_shown:
         console.print(f'Model input coverage: {describe_projection_coverage(run.population)}')
     for name, dimension in run.dimensions.items():
-        table = Table(title=f'{name.title()} clusters (top 5)')
+        table = Table(title=f'{dimension_title(name)} clusters (top 5)')
         table.add_column('Cluster')
         table.add_column('Traces', justify='right')
         clusters = sorted(
@@ -239,7 +239,7 @@ def _print_run(run: InsightsRun, run_path: Path | None, *, projection_already_sh
         if clusters:
             console.print(table)
         else:
-            console.print(f'{name.title()}: no top-level clusters.')
+            console.print(f'{dimension_title(name)}: no top-level clusters.')
 
     for name, label in run.labels.items():
         title = f'Label: {name}'

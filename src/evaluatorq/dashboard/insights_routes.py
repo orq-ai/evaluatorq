@@ -65,6 +65,7 @@ from evaluatorq.dashboard.insights_uploads import (
     store_upload,
 )
 from evaluatorq.dashboard.insights_views import (
+    LIVE_TARGET,
     TABS,
     map_payload,
     overview_page,
@@ -989,6 +990,9 @@ def register_insights_routes(app: Any) -> None:  # noqa: C901
             return _html('<h1>Insights run not found</h1>', 404)
         _, run = resolved
         if isinstance(run, InsightsRun):
+            if req.headers.get('hx-target') == LIVE_TARGET:
+                # The in-page progress poll saw the run finish: reload once so the results page replaces it.
+                return Response('', headers={'HX-Refresh': 'true'})
             return _html(review_page(run, manifest=manifests.get(run.run_id)))
         if run in ('running', 'error', 'cancelled', 'completed') and run_id in manifests:
             return _html(running_page(run_id, manifests[run_id].run_name, manifests[run_id]))

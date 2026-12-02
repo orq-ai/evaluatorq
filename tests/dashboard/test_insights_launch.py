@@ -2560,11 +2560,18 @@ def test_running_and_completed_pages_show_manifest_stages(monkeypatch: pytest.Mo
     assert 'Summarize traces' in running.text
     assert 'pending' in running.text
     assert 'Summarize traces' in overview.text
-    assert 'location.reload()' in running.text
+    assert 'location.reload()' not in running.text
+    assert 'hx-trigger="every 3s"' in running.text
+    assert 'hx-trigger="every 3s"' in overview.text
+    poll = client.get('/insights/run-1', headers={'HX-Request': 'true', 'HX-Target': 'insights-live'})
+    assert 'id="insights-live"' in poll.text
 
     writer.end_stage('summary')
     report = save_run(build_minimal_run(), directory)
     writer.complete(report)
+    finished_poll = client.get('/insights/run-1', headers={'HX-Request': 'true', 'HX-Target': 'insights-live'})
+    assert finished_poll.headers['HX-Refresh'] == 'true'
+    assert 'hx-trigger="every 3s"' not in client.get('/insights').text
     completed = client.get('/insights/run-1')
     assert completed.status_code == 200
     assert 'Load recent traces' in completed.text

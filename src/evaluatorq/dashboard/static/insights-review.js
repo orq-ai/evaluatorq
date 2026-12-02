@@ -49,6 +49,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
 const human = s => s.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+// Display name of a dimension key; the `failure` key is shown as Issues.
+const dimName = d => d === 'failure' ? 'Issues' : cap(d);
 const NA = '<span class="na" title="Not measured for these traces">—</span>';
 const fmtShare = v => v == null ? NA : Math.round(v * 100) + '%';
 const hasErr = t => (t.errors || []).length > 0;
@@ -256,7 +258,7 @@ function fids(f) {
   return f.ids;
 }
 function flabel(f) {
-  if (f.t === 'c') { const c = C[f.id]; return `${cap(c.dim)} · ${c.name}`; }
+  if (f.t === 'c') { const c = C[f.id]; return `${dimName(c.dim)} · ${c.name}`; }
   if (f.t === 'l') return `${human(f.name)} · ${ldisp(f.name, f.v)}`;
   if (f.t === 'e') return f.yes ? 'Assistant made errors' : 'No assistant errors';
   if (f.t === 'x') return XF[f.k].label;
@@ -568,16 +570,16 @@ const ICON = {
   compare: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>',
 };
 function colorOptions() {
-  return [...(S.dim ? [['cluster', `${cap(S.dim)} theme`]] : []), ['err', 'Assistant errors'], ...LABELS.map(l => ['l:' + l.name, human(l.name)])];
+  return [...(S.dim ? [['cluster', `${dimName(S.dim)} theme`]] : []), ['err', 'Assistant errors'], ...LABELS.map(l => ['l:' + l.name, human(l.name)])];
 }
 function cmpOptions() {
-  return [...LABELS.map(l => ['l:' + l.name, human(l.name)]), ['err', 'Assistant errors'], ...DIMS.filter(d => d !== S.dim).map(d => ['d:' + d, cap(d) + ' themes'])];
+  return [...LABELS.map(l => ['l:' + l.name, human(l.name)]), ['err', 'Assistant errors'], ...DIMS.filter(d => d !== S.dim).map(d => ['d:' + d, dimName(d) + ' themes'])];
 }
 function renderStage() {
   $('tabs').innerHTML = [['themes', 'Themes'], ['activity', 'Activity'], ['map', 'Map'], ['compare', 'Compare']].map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-v="${k}">${ICON[k]}${l}</button>`).join('');
   $('tabs').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { S.view = b.dataset.v; if (S.view === 'activity') S.sel = null; commit(); });
   $('dims').style.display = S.view === 'activity' || !DIMS.length ? 'none' : '';
-  $('dims').innerHTML = `<span>Group by</span><div class="seg">${DIMS.map(d => `<button class="${S.dim === d ? 'on' : ''}" data-d="${d}">${cap(d)}</button>`).join('')}</div>`;
+  $('dims').innerHTML = `<span>Group by</span><div class="seg">${DIMS.map(d => `<button class="${S.dim === d ? 'on' : ''}" data-d="${d}">${dimName(d)}</button>`).join('')}</div>`;
   $('dims').querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
     S.dim = b.dataset.d;
     if (S.cmp === 'd:' + S.dim) S.cmp = 'err';
@@ -796,7 +798,7 @@ function renderMap() {
   const mapState = D.map_states && D.map_states[S.dim];
   if (pts.length < 5) {
     const reason = mapState?.reason || `Only ${pts.length} valid points are available; at least 5 are needed.`;
-    $('canvas').innerHTML = `<div class="empty map-empty"><b>No map for ${esc(cap(S.dim))}</b>${esc(reason)}</div>`;
+    $('canvas').innerHTML = `<div class="empty map-empty"><b>No map for ${esc(dimName(S.dim))}</b>${esc(reason)}</div>`;
     return;
   }
   const vis = new Set(visible().map(t => t.id));
@@ -1037,7 +1039,7 @@ function clusterPanel(c) {
   const parent = C[c.parent_id];
   const ex = (c.example_trace_ids || [...c.members]).filter(id => byId[id]).slice(0, 4);
   return `<div class="inner">${parent ? `<button class="back" data-go="${esc(parent.id)}">↑ ${esc(parent.name)}</button>` : `<button class="back" data-close>✕ Close</button>`}
-    <div class="kick"><i style="background:${c.color}"></i>${cap(c.dim)} ${c.level === 'top' ? `group · ${ks.length} themes` : 'theme'}</div>
+    <div class="kick"><i style="background:${c.color}"></i>${dimName(c.dim)} ${c.level === 'top' ? `group · ${ks.length} themes` : 'theme'}</div>
     <h2>${esc(c.name)}</h2><p>${esc(c.description || '')}</p>
     <div class="stats">
       <div class="stat"><div class="l">Traces</div><div class="v">${s.n} <span style="font-size:12px;color:var(--text-faint)">${pct(s.n, N)}%</span></div></div>
@@ -1160,7 +1162,7 @@ function tracePanel(t) {
     ${flagsText(t) ? `<h5>Flags</h5><div>${flagsText(t)}</div>` : ''}
     <h5>All answers</h5>${LABELS.map(l => { const v = lval(t, l.name);
       return `<div class="lrow"><span>${esc(human(l.name))}</span><span>${answerCell(t, l.name, () => `<span class="sdot" style="color:var(--text-strong)"><i style="background:${lcolor(l.name, v)}"></i>${l.name === 'user_frustration' ? lnum(l.name, v) : esc(ldisp(l.name, v))}</span>`)}</span></div>`; }).join('')}
-    <h5>Themes</h5><div class="tags">${DIMS.map(d => { const c = clusterOf(t, d); return `<button data-go="${esc(c.id)}"><i style="background:${c.color}"></i>${cap(d)}: ${esc(c.name.length > 40 ? c.name.slice(0, 39) + '…' : c.name)}</button>`; }).join('')}</div>
+    <h5>Themes</h5><div class="tags">${DIMS.map(d => { const c = clusterOf(t, d); return `<button data-go="${esc(c.id)}"><i style="background:${c.color}"></i>${dimName(d)}: ${esc(c.name.length > 40 ? c.name.slice(0, 39) + '…' : c.name)}</button>`; }).join('')}</div>
     <h5>Tools <span>calls</span></h5>${tagCounts(t.tools, 'no tool calls')}
     <h5>Shell commands <span>calls</span></h5>${tagCounts(t.commands, 'no shell commands', true)}
     <h5>Skills <span>loads</span></h5>${tagCounts(t.skills, 'no skills loaded')}</div>`;
