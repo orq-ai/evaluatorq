@@ -68,6 +68,20 @@ class OrqCLIError(RuntimeError):
         self.failure_kind = failure_kind or _infer_failure_kind(message)
 
 
+# Process groups of in-flight `orq` calls. Each call runs in its own session, so a signal to
+# the caller's group misses them; `kill_live_orq_groups` lets a cancelled worker stop them.
+_LIVE_ORQ_GROUPS: set[int] = set()
+
+
+def kill_live_orq_groups() -> None:
+    """SIGKILL every in-flight `orq` process group. Safe to call from a signal handler."""
+    if not hasattr(os, 'killpg'):
+        return
+    for pgid in tuple(_LIVE_ORQ_GROUPS):
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
 async def _kill_process_group(process: asyncio.subprocess.Process) -> None:
     with suppress(ProcessLookupError, PermissionError):
         if hasattr(os, 'killpg'):
@@ -127,9 +141,12 @@ class _CLI:
             )
         except OSError as exc:
             raise OrqCLIError(f'Could not start the orq CLI: {exc}') from exc
+        _LIVE_ORQ_GROUPS.add(process.pid)
         body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
+        answered = False
         try:
             stdout, stderr = await asyncio.wait_for(process.communicate(body), timeout=timeout_s)
+            answered = True
         except asyncio.TimeoutError as exc:
             raise OrqCLIError(
                 f'The orq CLI did not answer within {timeout_s:.0f} s.', failure_kind='unavailable'
@@ -138,8 +155,10 @@ class _CLI:
             raise OrqCLIError(f'Could not run the orq CLI: {exc}') from exc
         finally:
             # Also on an outer cancel (a caller's own timeout): a cancelled `communicate` leaves the child running.
-            if process.returncode is None:
+            # Kill even when `orq` itself exited: a descendant holding its pipes open is what kept us waiting.
+            if not answered:
                 await _kill_process_group(process)
+            _LIVE_ORQ_GROUPS.discard(process.pid)
         if process.returncode:
             detail = _safe_error(stderr.decode(errors='replace'))
             raise OrqCLIError(

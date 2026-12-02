@@ -25,6 +25,7 @@ class _Process:
         self.stderr = stderr.encode()
         self.returncode = returncode
         self.stdin = None
+        self.pid = -1
         self.received: bytes | None = None
 
     async def communicate(self, body: bytes | None) -> tuple[bytes, bytes]:
@@ -446,6 +447,21 @@ async def test_a_caller_timeout_also_kills_the_orq_process(monkeypatch: Any, tmp
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(cli.call(['request', 'GET', '/v2/models']), timeout=1.0)
     await _assert_gone(pid_file)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='needs POSIX process groups')
+async def test_a_timeout_kills_a_grandchild_holding_the_pipes_after_orq_exited(monkeypatch: Any, tmp_path: Any) -> None:
+    fake, pid_file = _hanging_orq(tmp_path)
+    # `orq` itself exits at once; the grandchild inherits stdout and keeps `communicate` waiting.
+    fake.write_text(fake.read_text(encoding='utf-8').replace('time.sleep(60)\n', 'sys.exit(0)\n'), encoding='utf-8')
+    monkeypatch.setattr(cli_oauth.shutil, 'which', lambda _: str(fake))
+    cli = cli_oauth._CLI(server_url=None, workspace=None, project=None)
+
+    with pytest.raises(cli_oauth.OrqCLIError, match='did not answer within 1 s'):
+        await cli.call(['request', 'GET', '/v2/models'], timeout_s=1.0)
+    await _assert_gone(pid_file)
+    assert not cli_oauth._LIVE_ORQ_GROUPS
 
 
 @pytest.mark.asyncio

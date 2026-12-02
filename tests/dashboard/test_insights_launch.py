@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import json
 import os
@@ -2619,11 +2620,20 @@ def test_cancel_button_stops_a_hung_worker_and_its_children(monkeypatch: pytest.
     runs_dir = tmp_path / 'insights-runs'
     writer = start_manifest(run_id='hung-run', surface='insights', run_name='Hung run', runs_dir=runs_dir)
     writer.start_stage('label')
-    # A worker in its own session that waits on a child, like one stuck on an `orq` call.
-    worker = subprocess.Popen(
-        [sys.executable, '-c', 'import subprocess, sys; subprocess.run([sys.executable, "-c", "import time; time.sleep(60)"])'],
-        start_new_session=True,
+    # A worker in its own session stuck on a child that, like a real `orq` call, sits in a session of its own.
+    worker_script = (
+        'import subprocess, sys\n'
+        'from evaluatorq.common import cli_oauth\n'
+        'from evaluatorq.dashboard.insights_worker import _install_cancel_handler\n'
+        '_install_cancel_handler()\n'
+        'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)\n'
+        'cli_oauth._LIVE_ORQ_GROUPS.add(child.pid)\n'
+        'print(child.pid, flush=True)\n'
+        'child.wait()\n'
     )
+    worker = subprocess.Popen([sys.executable, '-c', worker_script], start_new_session=True, stdout=subprocess.PIPE, text=True)
+    assert worker.stdout is not None
+    child_pid = int(worker.stdout.readline())
     try:
         state_path = worker_state_path(runs_dir, 'hung-run')
         _write_worker_state(
@@ -2646,6 +2656,15 @@ def test_cancel_button_stops_a_hung_worker_and_its_children(monkeypatch: pytest.
 
         assert response.status_code == 303
         assert worker.wait(timeout=5) is not None
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail('the detached `orq` stand-in outlived the cancelled worker')
         manifest = list_manifests(runs_dir)[0]
         assert manifest.status.value == 'cancelled'
         assert [stage.status.value for stage in manifest.stages] == ['cancelled']
@@ -2656,6 +2675,8 @@ def test_cancel_button_stops_a_hung_worker_and_its_children(monkeypatch: pytest.
     finally:
         if worker.poll() is None:
             os.killpg(worker.pid, 9)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child_pid, 9)
 
 
 def test_cancel_never_signals_a_reused_pid(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -229,6 +229,17 @@ def _release_worker_artifacts(runs_dir: Path, run_id: str, state: dict[str, obje
         logger.warning('Could not remove stale Insights worker state {}: {}', state_path, exc)
 
 
+INSIGHTS_CANCEL_GRACE_SECONDS = 3.0
+
+
+def _signal_worker(pid: int, signum: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, 'killpg'):
+            os.killpg(pid, signum)
+        else:
+            os.kill(pid, signum)
+
+
 def cancel_insights_run(runs_dir: Path, run_id: str) -> bool:
     """Stop a running Insights worker and mark its run cancelled.
 
@@ -250,12 +261,14 @@ def cancel_insights_run(runs_dir: Path, run_id: str) -> bool:
     if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and isinstance(identity, str):
         observed = _read_worker_process_identity(pid)
         if observed is not None and observed[0] == identity and not observed[1]:
-            # The worker starts its own session, so its group also holds any `orq` children.
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                if hasattr(os, 'killpg'):
-                    os.killpg(pid, signal.SIGTERM)
-                else:
-                    os.kill(pid, signal.SIGTERM)
+            # The worker kills its own `orq` call groups on SIGTERM; its group holds everything else.
+            _signal_worker(pid, signal.SIGTERM)
+            # Release the lease only once the worker is gone, or its heartbeat could write it back.
+            deadline = time.monotonic() + INSIGHTS_CANCEL_GRACE_SECONDS
+            while _worker_process_is_alive(pid, identity) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if _worker_process_is_alive(pid, identity):
+                _signal_worker(pid, getattr(signal, 'SIGKILL', signal.SIGTERM))
     cancelled = False
 
     def apply(manifest: RunManifest) -> None:
