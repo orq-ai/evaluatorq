@@ -26,7 +26,7 @@ The `simulation` extra (`evaluatorq[simulation]`) supplies the optional dependen
 
 ```bash
 eq sim run --target agent:<key>
-eq sim run --agent-description "..." --openai-model gpt-5.6-luna
+eq sim run --agent-description "..." --openai-model gpt-6-luna
 eq sim simulate --input dp.jsonl --target agent:<key>
 ```
 
@@ -61,7 +61,7 @@ These flags work the same on both commands. A flag that is unset unless passed i
 | `--report-md` | `Path \| None` / `None` | Write a Markdown report. Pass a file, or a directory for an auto-named `sim-report-*.md` inside it. |
 | `--report-html` | `Path \| None` / `None` | Write an HTML report. Pass a file, or a directory for an auto-named `sim-report-*.html` inside it. |
 | `--config` | `JSON \| PATH \| -` / `None` | JSON object (shell-quote it), file path, or `-` to read JSON from stdin. See [Driving the CLI from a config file or inline JSON](#driving-the-cli-from-a-config-file-or-inline-json). |
-| `--llm-config` | JSON / `None` | `LLMCallConfig` for every simulation-side LLM call, as a JSON object such as `'{"model": "openai/gpt-5.6-luna", "temperature": 0.2}'`. Merged field by field into `"llm_config"` from `--config`. `--sim-model` wins over its `"model"` when passed. |
+| `--llm-config` | JSON / `None` | `LLMCallConfig` for every simulation-side LLM call, as a JSON object such as `'{"model": "openai/gpt-6-luna", "temperature": 0.2}'`. Merged field by field into `"llm_config"` from `--config`. `--sim-model` wins over its `"model"` when passed. |
 | `--json` | `bool` / `False` | Print the final `SimulationRun` as JSON on stdout. Progress and messages go to stderr. |
 | `--yes` / `-y` | `bool` / `False` | Skip the interactive confirmation prompt. |
 | `--verbose` / `-v` | count / `0` | Increase verbosity: `-v` info logs, `-vv` debug logs. |
@@ -77,7 +77,7 @@ These flags work the same on both commands. A flag that is unset unless passed i
 | `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, for example `"angry retiree"`. Each seed becomes one persona the LLM fleshes out, and seeds override `--num-personas`. Omit to auto-generate. |
 | `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, for example `"disputes a refund denial"`. Each seed becomes one scenario, and seeds override `--num-scenarios`. Omit to auto-generate. |
 | `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
-| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. |
+| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. The count is rounded down. |
 | `--datapoints` / `-d` | `Path \| None` / `None` | Also write the generated datapoints to this JSONL path, for re-runs through `eq sim simulate --input`. |
 
 ### Flags only on `eq sim simulate`
@@ -139,7 +139,7 @@ Inline `datapoints`, or `personas` with `scenarios`, count as the input source o
     }
   ],
   "max_turns": 6,
-  "llm_config": {"model": "openai/gpt-5.6-luna", "temperature": 0.2},
+  "llm_config": {"model": "openai/gpt-6-luna", "temperature": 0.2},
   "target_reasoning_effort": "low",
   "per_simulation_timeout_s": 300
 }
@@ -158,7 +158,7 @@ eq sim simulate --input dp.jsonl --config '{"target":"agent:my-agent","max_turns
   "num_personas": 4,
   "edge_case_percentage": 0.25,
   "generation_instructions": "customers replying in German",
-  "llm_config": {"model": "openai/gpt-5.6-luna"}
+  "llm_config": {"model": "openai/gpt-6-luna"}
 }
 ```
 
@@ -233,7 +233,7 @@ eq sim generate --datapoints dp.jsonl --agent-description "..."
 | `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, for example `"angry retiree"`. Each seed becomes one persona the LLM fleshes out, and seeds override `--num-personas`. Omit to auto-generate. |
 | `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, for example `"disputes a refund denial"`. Each seed becomes one scenario, and seeds override `--num-scenarios`. Omit to auto-generate. |
 | `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
-| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. |
+| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. The count is rounded down. |
 | `--dataset-format` | `bool` / `False` | Write Orq dataset-row envelopes instead of raw simulation datapoints. |
 | `--verbose` / `-v` | count / `0` | Increase verbosity: `-v` info logs, `-vv` debug logs. |
 | `--quiet` / `-q` | `bool` / `False` | Suppress non-error output. |

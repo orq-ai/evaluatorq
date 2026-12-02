@@ -99,6 +99,8 @@ The `criteria_met` evaluator's `raw_output` carries either per-criterion `Criter
 
 ## Changing the policy
 
+`cases.jsonl` is a case file from `eq sim generate --datapoints cases.jsonl`; see [Reuse and replay cases](simulation-replay.md#replay-stored-datapoints).
+
 === "CLI"
 
     ```bash

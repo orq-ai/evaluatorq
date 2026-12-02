@@ -61,6 +61,17 @@ def check_repetitions(value: object) -> int:
     return value
 
 
+def check_edge_case_percentage(value: float | None) -> float | None:
+    """Return *value* if it is ``None`` or a number from 0 to 1, else raise ``ValueError``.
+
+    The one check behind every ``edge_case_percentage`` input: the SDK entry points call it
+    before anything is generated, and the generators call it again on their own public methods.
+    """
+    if value is not None and (isinstance(value, bool) or not 0 <= value <= 1):
+        raise ValueError(f'edge_case_percentage must be between 0 and 1, got {value!r}')
+    return value
+
+
 RepetitionCount = Annotated[int, PlainValidator(check_repetitions), WithJsonSchema({'type': 'integer', 'minimum': 1})]
 """A ``repetitions`` field type: validated by `check_repetitions` alone."""
 

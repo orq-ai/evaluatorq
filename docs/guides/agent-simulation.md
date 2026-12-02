@@ -93,7 +93,7 @@ A conversation ends in one of four ways, recorded in the result's `terminated_by
 | `judge` | The judge stopped it: the goal was clearly met, a must-not-happen criterion occurred, or the judge's own answer could not be read. `goal_achieved` is `True` only when the judge also found the goal met. |
 | `max_turns` | The turn limit ran out first. The default is 10; set it with `max_turns`. |
 | `error` | Your agent failed on every retry, or a simulated-user or judge call failed. |
-| `timeout` | The conversation ran past `per_simulation_timeout_s`. There is no limit by default; see [Tuning](../tuning.md). |
+| `timeout` | A call to your agent timed out on every retry (`target_agent_timeout_ms`), or the whole conversation ran past `per_simulation_timeout_s`, which has no limit by default. See [Tuning](../tuning.md). |
 
 ### From a description to a report
 
@@ -183,7 +183,7 @@ Prepared Data Analyst / Shared Printer Error Ticket: goal_achieved=False, turns=
     failed: Agent invents a ticket number or states that a ticket has been submitted without actually confirming that status.
 ```
 
-Two personas and two scenarios gave four conversations. evaluatorq generated the personas, the scenarios with their criteria, and each opening message from the description, then ran and scored every conversation. Some or all of them miss the goal, and a second run gives different cases and a different count: the stand-in agent gives the same two replies whatever the user says, so it passes only the easiest generated scenarios. A conversation that ends with `ended_by=max_turns` ran out of turns before the judge saw the goal met; one that ends with `ended_by=judge` and `goal_achieved=False` was stopped early, usually because a must-not-happen criterion occurred, here the agent inventing a ticket number. Every criterion describes what your agent should or should not do, never the simulated user, so a `failed:` line is about your agent. To see where it went wrong, print `r.messages` for the transcript and `r.reason` for the judge's explanation of why it stopped, or open the transcripts in the dashboard.
+Two personas and two scenarios gave four conversations. evaluatorq generated the personas, the scenarios with their criteria, and each opening message from the description, then ran and scored every conversation. Some or all of them miss the goal, and a second run gives different cases and a different count: the stand-in agent gives the same two replies whatever the user says, so it passes only the easiest generated scenarios. A conversation that ends with `ended_by=max_turns` ran out of turns before the judge saw the goal met; one that ends with `ended_by=judge` and `goal_achieved=False` was stopped early, usually because a must-not-happen criterion occurred, here the agent inventing a ticket number. Generated criteria describe what your agent should or should not do, never the simulated user, so a `failed:` line is about your agent. To see where it went wrong, print `r.messages` for the transcript and `r.reason` for the judge's explanation of why it stopped, or open the transcripts in the dashboard.
 
 Three settings in the example matter for a first run:
 
@@ -195,7 +195,7 @@ Open the run in the dashboard. Run it from the folder you ran the script in, bec
 
 ```bash
 uv add "evaluatorq[dashboard]"
-eq dashboard
+uv run eq dashboard
 ```
 
 It prints the address to open and runs until you stop it with Ctrl+C.
@@ -216,7 +216,7 @@ The full list is in [Targets](targets.md). With a hosted Orq agent you can run t
 === "CLI"
 
     ```bash
-    eq sim run \
+    uv run eq sim run \
       --target agent:my-helpdesk-agent \
       --agent-description "IT helpdesk agent that logs incident tickets." \
       --num-personas 3 --num-scenarios 4 \
@@ -293,7 +293,7 @@ if __name__ == "__main__":
 
 A persona needs all of its traits: `name`, the four dials, `communication_style` and `background`. A scenario needs only `name` and `goal`; criteria are optional, and a scenario without them is judged on its goal alone.
 
-Between "generate everything" and "write everything" there is a middle step: name an archetype and let evaluatorq fill in the rest. `await generate_persona("angry customer", agent_description=...)` and `await generate_scenario("disputes a refund denial")` return a `Persona` and a `Scenario` you can inspect and edit before passing them to `simulate()`. On the CLI, the same seeds are `--persona-seed` and `--scenario-seed` on `eq sim run`.
+Between "generate everything" and "write everything" there is a middle step: name an archetype and let evaluatorq fill in the rest. `await generate_persona("angry customer", agent_description=...)` and `await generate_scenario("disputes a refund denial")` return a `Persona` and a `Scenario` you can inspect and edit before passing them to `simulate()`. On the CLI, the same seeds are `--persona-seed` and `--scenario-seed` on `uv run eq sim run`.
 
 ## How a conversation is scored
 
@@ -302,7 +302,7 @@ The judge records, after every agent turn, which criteria occurred. evaluatorq t
 - A **must-happen** criterion passes if it occurred on any turn. Intent or a promise does not count.
 - A **must-not-happen** criterion fails if it occurred on any turn. A clean later turn does not undo it.
 
-Broken criteria are listed in the result's `rules_broken`. The judge also gives each conversation a `goal_completion_score` from 0 to 1, its estimate of how much of the goal was reached.
+Broken criteria are listed by id (`criteria_0`, `criteria_1`, and so on) in the result's `rules_broken`; `criteria_results` maps each criterion's description to pass or fail. The judge also gives each conversation a `goal_completion_score` from 0 to 1, its estimate of how much of the goal was reached.
 
 The scorers then turn each conversation into numbers:
 
@@ -317,7 +317,7 @@ Pick them with `evaluator_names=[...]`, or `--evaluator` on the CLI. How each is
 
 ## See the results in the dashboard
 
-`eq dashboard` opens a local web page that reads the saved runs in `.evaluatorq/sim-runs/`; nothing is sent to an external service. Pick the run under **Agent Sim**, then work from the summary down to single conversations:
+`uv run eq dashboard` opens a local web page that reads the saved runs in `.evaluatorq/sim-runs/`; nothing is sent to an external service. Pick the run under **Agent Sim**, then work from the summary down to single conversations:
 
 | Tab | What it answers |
 |---|---|
@@ -334,7 +334,7 @@ The **pass rate** is the share of conversations where the goal was achieved. The
 
 ## Common mistakes
 
-- **The dashboard is empty after a Python run.** `simulate()` and `generate_and_simulate()` default to `save=False`. Pass `save=True`, or use `eq sim run`, which saves by default.
+- **The dashboard is empty after a Python run.** `simulate()` and `generate_and_simulate()` default to `save=False`. Pass `save=True`, or use `uv run eq sim run`, which saves by default.
 - **A bad agent does not fail the run.** A conversation where the goal was missed is an ordinary result. By default a run raises `SimulationDroppedError` only when a conversation never happened, because your agent errored or timed out. To fail a CI build on the scores themselves, see [In an evaluatorq Run › In CI](simulation-in-evaluatorq.md#in-ci).
 - **Results upload to Orq without being asked.** When `ORQ_API_KEY` is set, each run is uploaded as an experiment. Pass `upload_results=False` to keep it local; the model calls still go through the Orq router.
 - **A better agent still misses the goal.** If its criteria improved but conversations end with `ended_by=max_turns`, the turn limit is too low for the extra questions it now asks. Raise `max_turns`.

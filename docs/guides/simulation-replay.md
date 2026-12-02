@@ -82,6 +82,8 @@ To **replay** those rows as they are, pass the ID to `simulate()`:
 
 === "Python"
 
+    Run this inside an async function, as in the [quickstart](agent-simulation.md#quickstart).
+
     ```python
     results = await simulate(
         run_name="support-dataset-replay",

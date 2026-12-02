@@ -31,6 +31,7 @@ from evaluatorq.simulation._config import (
     DEFAULT_MAX_TOOL_RESULT_CHARS,
     DEFAULT_TARGET_AGENT_TIMEOUT_MS,
     SimulationConfig,
+    check_edge_case_percentage,
     check_repetitions,
     require_sim_models_served,
     sim_llm_config,
@@ -823,6 +824,8 @@ async def generate_and_simulate(
     generator's own default (0.2 for personas, 0.3 for scenarios). Only affects
     the auto-generated portion of a dimension — a seeded persona/scenario
     (``persona_seeds`` / ``scenario_seeds``) never gets edge-case padding.
+    Must be between 0 and 1; the count is rounded down, and an out-of-range
+    value raises ``ValueError`` before anything is generated.
 
     ``persona_seeds`` / ``scenario_seeds``: Archetype seeds (e.g. ``"angry
     retiree"``) that steer a dimension — one persona/scenario per seed, LLM-
@@ -1011,9 +1014,6 @@ async def _generate_datapoints_inner(
     from evaluatorq.openresponses.client import build_simulation_client
     from evaluatorq.simulation.hooks import DefaultHooks
 
-    if edge_case_percentage is not None and not 0 <= edge_case_percentage <= 1:
-        raise ValueError(f'edge_case_percentage must be between 0 and 1, got {edge_case_percentage!r}')
-
     gen_client, gen_owned = build_simulation_client(generation_client or llm_config.client, max_retries=0)
     try:
         gen_hooks = hooks or DefaultHooks()
@@ -1099,6 +1099,9 @@ async def _generate_and_simulate_run(
     from evaluatorq.simulation.tracing import with_simulation_span
     from evaluatorq.tracing.setup import flush_tracing, init_tracing_if_needed
 
+    check_edge_case_percentage(edge_case_percentage)
+    if repetitions is not None:
+        check_repetitions(repetitions)
     await init_tracing_if_needed()
 
     run_name = run_name or ''
@@ -1281,7 +1284,9 @@ async def generate(
     ``edge_case_percentage`` overrides the fraction of the auto-generated
     portion of each dimension that are edge cases (default 0.2 for personas,
     0.3 for scenarios, applied independently per generator). Has no effect on
-    a seeded dimension, which never gets edge-case padding.
+    a seeded dimension, which never gets edge-case padding. Must be between 0
+    and 1; the count is rounded down, and an out-of-range value raises
+    ``ValueError`` before anything is generated.
 
     This freezes the simulation *inputs* (personas, scenarios, first messages)
     so every `simulate` run scores the same fixed dataset — useful for
@@ -1301,6 +1306,7 @@ async def generate(
     from evaluatorq.simulation.tracing import with_simulation_span
     from evaluatorq.tracing.setup import flush_tracing, init_tracing_if_needed
 
+    check_edge_case_percentage(edge_case_percentage)
     await init_tracing_if_needed()
 
     resolved_llm_config = sim_llm_config(llm_config)

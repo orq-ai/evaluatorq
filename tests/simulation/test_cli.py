@@ -1,6 +1,7 @@
 """Unit tests for evaluatorq.simulation.cli."""
 from __future__ import annotations
 
+import re
 import json
 import sys
 import typing
@@ -2430,6 +2431,8 @@ def test_edge_case_percentage_outside_zero_to_one_is_a_usage_error(command: str,
 
     assert result.exit_code == 2
     mock_impl.assert_not_called()
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output + result.stderr)
+    assert "--edge-case-percentage" in re.sub(r"[│\s]+", " ", plain).replace("- -", "--")
 
 
 def test_run_forwards_generation_instructions(tmp_path: Path) -> None:

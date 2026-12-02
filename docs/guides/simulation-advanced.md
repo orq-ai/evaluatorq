@@ -1,6 +1,6 @@
 # Advanced case generation and run control
 
-This page covers the options that change how simulation cases are generated and how a simulation run behaves.
+Six options change how simulation cases are generated and how a run behaves; each has a working default.
 
 In agent simulation, a **persona** is who the simulated user is, a **scenario** is what they want plus the **criteria** the agent must or must not meet, and a **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the user's opening message. A model plays the user against your agent, the **target**, and a **judge** model reads every agent turn and decides when the conversation is over. [Agent Simulation › The parts](agent-simulation.md#the-parts) has the full list.
 
@@ -35,6 +35,8 @@ One conversation per case tells you what happened once. An agent, a simulated us
 
 === "Python"
 
+    Run this inside an async function, as in the [quickstart](agent-simulation.md#quickstart).
+
     ```python
     from evaluatorq.simulation import generate_and_simulate
 
@@ -66,7 +68,7 @@ What to expect from a repeated run:
 - **A retry is not a repetition.** A target call that fails and is retried stays inside the same conversation and does not add a result.
 - **`datapoint_parallelism` bounds all conversations together**, not each case separately.
 - **The run plan shows the total before it starts**, for example `6 cases x 10 repetitions = 60 conversations`. The `on_confirm` and `on_run_start` payload carries `num_cases`, `num_conversations` and `repetitions`; the run span records `orq.simulation.cases_count`, `orq.simulation.conversations_count` and `orq.simulation.repetitions`.
-- **Report steps scale with the conversations.** The judge runs after every agent turn of every conversation, every evaluator and the recommendations pass run once per conversation, and the executive summary reads all of them, so 10 repetitions cost roughly 10 times as much as one in those steps too, not only in the conversations. The run plan says so when `repetitions` is above 1.
+- **Report steps scale with the conversations.** The judge runs after every agent turn of every conversation, and every evaluator runs once per conversation, so 10 repetitions cost roughly 10 times as much as one in those steps too, not only in the conversations. The recommendations pass analyses only conversations with a remediable failure signal, capped at 10 by default (`max_results`), and the executive summary reads them all. The run plan says so when `repetitions` is above 1.
 - **Replay restores the count.** A saved run stores each case once, next to the `repetitions` it ran with. `previous_run` / `--from-run` reloads those cases and runs each of them that many times again. Pass `repetitions` to override it, for example `repetitions=1` to run each case once.
 
 In the dashboard, all repetitions of a case land in the same heatmap cell. The cell shows the mean goal-completion score and, when it holds more than one conversation, `n`; hovering `n` gives the completed and errored counts and how many conversations reached the goal, for example `goal achieved in 7 of 10 (70%)`. The Markdown and HTML reports print that count next to the cell's rate, as `70% (7 of 10)`. The mean score and the goal-achieved rate are different numbers: three conversations scored 60% each have a mean of 60% and a goal-achieved rate of 0%.
@@ -126,6 +128,8 @@ To judge personas or scenarios you already have, without regenerating anything, 
 ## Noisy first messages
 
 Real users paste text with zero-width spaces, send half a sentence, or drop markdown into a chat box. `DatapointGenerator.generate_from_description()` can rewrite a share of the generated opening messages that way. `perturbation_rate` is the probability, per datapoint, that its `first_message` gets one randomly chosen perturbation; it defaults to `0.0`:
+
+Run this inside an async function, as in the [quickstart](agent-simulation.md#quickstart).
 
 ```python
 from evaluatorq.simulation import DatapointGenerator, simulate
