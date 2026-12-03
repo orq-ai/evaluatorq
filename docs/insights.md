@@ -909,7 +909,7 @@ The run header shows known provider cost. The report's `cost_by_stage` records u
 
 If only some calls have known prices, the header says “priced for N of M calls” and shows a lower bound. Failed, excluded, or unpriced calls may make the displayed amount lower than total spend.
 
-On the run overview, stage dots show each stage's status and a count shows how many are complete. The run page shows the current stage and completed stages out of the plan. Label and Summary stages also show completed traces out of the total, such as `running 27/100`; those counts update while the run is active and remain in the saved manifest.
+On the run overview, the Stages column counts the completed stages out of the plan, and hovering it lists every stage with its status. While a run is active, its current stage shows under its name. The run page shows the current stage and completed stages out of the plan. Label and Summary stages also show completed traces out of the total, such as `running 27/100`; those counts update while the run is active and remain in the saved manifest.
 
 For the finder’s **Analyze matches** handoff, see [Trace Finder](trace-finder.md).
 

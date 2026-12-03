@@ -18,7 +18,7 @@ import pytest
 
 from evaluatorq.common import model_catalogue as catalogue
 from evaluatorq.common.model_catalogue import cost_of
-from evaluatorq.common.model_frontier import scored_model_from_card
+from evaluatorq.common.model_frontier import scored_model_from_workspace_card
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'v2_models_time_of_day_cards.json'
 
@@ -269,7 +269,7 @@ def test_modulo_condition_without_an_hour_window_is_not_a_peak():
 def test_frontier_prices_the_card_at_the_averaged_rates():
     card = _card('deepseek-v4-pro')
     card['metadata']['autorouter'] = {'v2': {'intelligence_index': 36.0}}
-    scored = scored_model_from_card(card)
+    scored = scored_model_from_workspace_card(card)
     assert scored is not None
     # Uses the real clock, which is after the recorded dated set.
     assert scored.input_price == pytest.approx(0.99)

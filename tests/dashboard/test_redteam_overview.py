@@ -169,7 +169,7 @@ class TestRedTeamOverviewScreen:
                 score=0.78, cases=4, cost=0.5, error=False, vulnerable=9, evaluated=40,
             )
         ]
-        grid = view._run_grid(rows, redteam=True)
+        grid = view._run_grid(rows, row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert (
             'aria-label="red-team, 3d ago, completed, target a, b, c, ASR 22% (above 10%, flagged), '
             '9/40 broke, 4 cases, cost $0.5000"'
@@ -189,7 +189,7 @@ class TestRedTeamOverviewScreen:
             'title="Attack success rate: share of evaluated attacks that broke the agent; '
             f'above {view._ASR_FLAG:.0%} is flagged, above {view._ASR_HIGH:.0%} is high"'
         ) in grid
-        single = view._run_grid([replace(rows[0], targets=[('solo-agent', 'agent')])], redteam=True)
+        single = view._run_grid([replace(rows[0], targets=[('solo-agent', 'agent')])], row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="rg-targets" title="solo-agent">' in single
         assert '<nav class="runs-pager" aria-label="Pagination">' in view._run_pager('redteam', 1, 20, 8)
         assert 'aria-current="true"' in view._run_pager('redteam', 1, 20, 8)
@@ -207,7 +207,7 @@ class TestRedTeamOverviewScreen:
             )
             for i, w in enumerate((now - timedelta(days=3), old, older))
         ]
-        grid = view._run_grid(rows, redteam=True)
+        grid = view._run_grid(rows, row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="rg-sub">3d ago</span>' in grid
         assert f'<span class="rg-sub" title="30d ago">{old:%b} {old.day}' in grid
         assert 'Apr 1, 2024</span>' in grid
@@ -238,7 +238,7 @@ class TestRedTeamOverviewScreen:
             )
 
         def grid(v: int, e: int) -> str:
-            return view._run_grid([row(v, e)], redteam=True)
+            return view._run_grid([row(v, e)], row=view._redteam_row, heads=view.REDTEAM_HEADS)
 
         assert 'run-score rg-score good' in grid(4, 40)  # exactly 10% is fine
         assert 'sr-only' not in grid(4, 40)
@@ -293,7 +293,7 @@ class TestRedTeamOverviewScreen:
             rid='r', name='n', when=datetime.now(), targets=[('a', 'agent')],  # noqa: DTZ005
             status='finished', score=None, cases=3, cost=None, error=False,
         )
-        grid = view._run_grid([run], redteam=True)
+        grid = view._run_grid([run], row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="rg-broke-n is-none">—</span>' in grid
         assert 'run-score rg-score none" title=' in grid
         assert '>—</span>' in grid
@@ -305,7 +305,7 @@ class TestRedTeamOverviewScreen:
             rid='r', name='n', when=datetime.now(), targets=[('a', 'agent')],  # noqa: DTZ005
             status='error', score=None, cases=40, cost=None, error=False, vulnerable=9, evaluated=40,
         )
-        grid = view._run_grid([run], redteam=True)
+        grid = view._run_grid([run], row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="run-status error">error</span><span class="rg-broke-n">9/40</span>' in grid
 
     def test_aggregate_fills_vulnerable_and_evaluated(self, tmp_path: Path) -> None:
