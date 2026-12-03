@@ -34,6 +34,7 @@ from evaluatorq.dashboard.insights_estimate_views import (
 from evaluatorq.dashboard.insights_launch import (
     InsightsLaunchSpec,
     _read_approved_finder_export,
+    cancel_insights_run,
     get_finder_exports_dir,
     launch_insights,
     reconcile_stale_worker,
@@ -994,6 +995,17 @@ def register_insights_routes(app: Any) -> None:  # noqa: C901
         if run in ('running', 'error', 'cancelled', 'completed') and run_id in manifests:
             return _html(running_page(run_id, manifests[run_id].run_name, manifests[run_id]))
         return _html(unreadable_page(str(run)))
+
+    @app.post('/insights/{run_id}/cancel')
+    async def insights_cancel(req: Request, run_id: str) -> Response:
+        rejected = request_rejected(req, await req.form())
+        if rejected:
+            return _html(f'<p>{esc(rejected)}</p>', 403)
+        try:
+            await asyncio.to_thread(cancel_insights_run, get_insights_runs_dir(), run_id)
+        except ValueError:
+            return _html('<h1>Insights run not found</h1>', 404)
+        return RedirectResponse(f'/insights/{quote(run_id, safe="")}', status_code=303)
 
     @app.get('/insights/{run_id}/review-data.json')
     def insights_review_data(run_id: str) -> Response:
