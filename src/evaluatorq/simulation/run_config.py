@@ -24,6 +24,7 @@ from evaluatorq.simulation._config import (
     DEFAULT_MAX_TARGET_RETRIES,
     DEFAULT_MAX_TOOL_RESULT_CHARS,
     DEFAULT_TARGET_AGENT_TIMEOUT_MS,
+    EdgeCasePercentage,
     RepetitionCount,
 )
 from evaluatorq.simulation.contracts import Persona, Scenario, SimulationDatapoint  # noqa: TC001
@@ -123,7 +124,7 @@ class GenerateAndSimulateRunConfig(_SharedRunConfig):
     agent_description: str | None = None
     num_personas: int = Field(default=5, ge=1)
     num_scenarios: int = Field(default=5, ge=1)
-    edge_case_percentage: float | None = None
+    edge_case_percentage: EdgeCasePercentage | None = None
     persona_seeds: list[str] | None = None
     scenario_seeds: list[str] | None = None
     generation_instructions: str = ''

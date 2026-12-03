@@ -1,6 +1,7 @@
 """Unit tests for evaluatorq.simulation.cli."""
 from __future__ import annotations
 
+import re
 import json
 import sys
 import typing
@@ -2386,6 +2387,52 @@ def test_generate_forwards_generation_instructions(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert mock_impl.call_args.kwargs["generation_instructions"] == "all replying in German"
+
+
+def test_generate_forwards_edge_case_percentage_to_the_sdk(tmp_path: Path) -> None:
+    """--edge-case-percentage on `sim generate` must reach `evaluatorq.simulation.api.generate`."""
+    out_file = tmp_path / "dp.jsonl"
+
+    with patch("evaluatorq.simulation.api.generate", new_callable=AsyncMock) as mock_generate:
+        mock_generate.return_value = _make_datapoints(2)
+
+        result = runner.invoke(
+            app,
+            [
+                "generate",
+                "--agent-description", "A helpful bot",
+                "--datapoints", str(out_file),
+                "--edge-case-percentage", "0.5",
+            ],
+            env={"OPENAI_API_KEY": "test-key"},
+        )
+
+    assert result.exit_code == 0, result.output
+    assert mock_generate.call_args.kwargs["edge_case_percentage"] == 0.5
+
+
+@pytest.mark.parametrize(
+    ("command", "patched_target"),
+    [
+        ("generate", "evaluatorq.simulation.cli._generate_impl"),
+        ("run", "evaluatorq.simulation.api._generate_and_simulate_run"),
+    ],
+)
+def test_edge_case_percentage_outside_zero_to_one_is_a_usage_error(command: str, patched_target: str) -> None:
+    with (
+        patch(patched_target, new_callable=AsyncMock) as mock_impl,
+        patch("evaluatorq.simulation.cli._resolve_target", return_value=MagicMock()),
+    ):
+        result = runner.invoke(
+            app,
+            [command, "--agent-description", "A helpful bot", "--edge-case-percentage", "1.5"],
+            env={"OPENAI_API_KEY": "test-key"},
+        )
+
+    assert result.exit_code == 2
+    mock_impl.assert_not_called()
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output + result.stderr)
+    assert "--edge-case-percentage" in re.sub(r"[│\s]+", " ", plain).replace("- -", "--")
 
 
 def test_run_forwards_generation_instructions(tmp_path: Path) -> None:

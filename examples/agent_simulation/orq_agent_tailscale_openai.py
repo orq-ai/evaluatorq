@@ -325,7 +325,7 @@ async def main() -> None:
 
     try:
         results = await generate_and_simulate(
-            evaluation_name=f"sim:{args.agent}:tailscale-openai",
+            run_name=f"sim:{args.agent}:tailscale-openai",
             agent_description=description,
             target=target,
             num_personas=num_personas,

@@ -498,3 +498,136 @@ html { font-size: 100%; }
     margin: 0;
   }
 }
+
+/* --- Agent simulation intro animation -------------------------------- */
+/* One simulated conversation on a CSS-only loop: the simulated user speaks,
+   the agent replies (and calls a tool), the judge reads every agent turn and
+   decides continue or stop. Each step has its own keyframes so all steps stay
+   in sync on every repeat. Reduced motion shows the final frame. Markup lives
+   in docs/guides/agent-simulation.md. */
+.sim-loop {
+  --sim-user: var(--orq-teal);
+  --sim-agent: var(--orq-orange-deep);
+  --sim-judge: var(--md-default-fg-color);
+  --sim-card: var(--md-default-bg-color);
+  --sim-rule: color-mix(in srgb, var(--md-default-fg-color) 18%, transparent);
+  --sim-muted: color-mix(in srgb, var(--md-default-fg-color) 68%, transparent);
+  --sim-cycle: 16s;
+  margin: 1.2em 0 1.6em;
+  padding: 1rem 1.1rem 0.9rem;
+  border: 1px solid var(--sim-rule);
+  border-radius: 0.6rem;
+  background: var(--md-code-bg-color);
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+[data-md-color-scheme="slate"] .sim-loop {
+  --sim-user: var(--orq-teal-light);
+  --sim-agent: var(--orq-orange);
+}
+.sim-loop__case {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.2rem;
+  padding-bottom: 0.7rem;
+  margin-bottom: 0.8rem;
+  border-bottom: 1px dashed var(--sim-rule);
+  color: var(--sim-muted);
+}
+.sim-loop__case b { color: var(--md-default-fg-color); font-weight: 600; }
+.sim-loop__lanes {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.85fr;
+  column-gap: 0.9rem;
+  row-gap: 0.45rem;
+  align-items: start;
+}
+.sim-loop__head {
+  font-family: var(--md-code-font-family);
+  font-size: 0.62rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--sim-muted);
+  padding-bottom: 0.2rem;
+}
+.sim-loop__head small { display: block; text-transform: none; letter-spacing: 0; }
+.sim-loop__msg {
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.55rem;
+  border: 1.5px solid;
+  background: var(--sim-card);
+  opacity: 0;
+  transform: translateY(6px);
+}
+.sim-loop__msg em {
+  display: block;
+  font-style: normal;
+  font-family: var(--md-code-font-family);
+  font-size: 0.58rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 0.15rem;
+  color: var(--sim-muted);
+}
+.sim-loop__msg--user { grid-column: 1; border-color: var(--sim-user); }
+.sim-loop__msg--user em { color: var(--sim-user); }
+.sim-loop__msg--agent { grid-column: 2; border-color: var(--sim-agent); }
+.sim-loop__msg--agent em { color: var(--sim-agent); }
+.sim-loop__msg--tool {
+  grid-column: 2;
+  border-style: dashed;
+  border-color: var(--sim-rule);
+  font-family: var(--md-code-font-family);
+  font-size: 0.62rem;
+}
+.sim-loop__msg--judge { grid-column: 3; border-color: var(--sim-judge); }
+.sim-loop__msg--judge em { color: var(--sim-judge); }
+.sim-loop__msg--judge .go { color: var(--sim-user); font-weight: 600; }
+.sim-loop__msg--judge .stop { color: var(--sim-agent); font-weight: 600; }
+.sim-loop__result {
+  grid-column: 1 / -1;
+  margin-top: 0.35rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.45rem;
+  background: var(--sim-judge);
+  color: var(--sim-card);
+  font-family: var(--md-code-font-family);
+  font-size: 0.64rem;
+  opacity: 0;
+}
+.sim-loop__caption { margin: 0.7rem 0 0; color: var(--sim-muted); font-size: 0.64rem; }
+.sim-loop [data-row="3"] { grid-row: 3; }
+.sim-loop [data-row="4"] { grid-row: 4; }
+.sim-loop [data-row="5"] { grid-row: 5; }
+.sim-loop [data-row="6"] { grid-row: 6; }
+.sim-loop [data-row="7"] { grid-row: 7; }
+
+/* Each step fades in at its moment, holds, and fades out together at the end. */
+.sim-loop [data-step="1"] { animation: sim-step-1 var(--sim-cycle) infinite; }
+.sim-loop [data-step="2"] { animation: sim-step-2 var(--sim-cycle) infinite; }
+.sim-loop [data-step="3"] { animation: sim-step-3 var(--sim-cycle) infinite; }
+.sim-loop [data-step="4"] { animation: sim-step-4 var(--sim-cycle) infinite; }
+.sim-loop [data-step="5"] { animation: sim-step-5 var(--sim-cycle) infinite; }
+.sim-loop [data-step="6"] { animation: sim-step-6 var(--sim-cycle) infinite; }
+.sim-loop [data-step="7"] { animation: sim-step-7 var(--sim-cycle) infinite; }
+.sim-loop [data-step="8"] { animation: sim-step-8 var(--sim-cycle) infinite; }
+@keyframes sim-step-1 { 0%, 4%  { opacity: 0; transform: translateY(6px); } 7%, 93%  { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+@keyframes sim-step-2 { 0%, 13% { opacity: 0; transform: translateY(6px); } 16%, 93% { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+@keyframes sim-step-3 { 0%, 22% { opacity: 0; transform: translateY(6px); } 25%, 93% { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+@keyframes sim-step-4 { 0%, 32% { opacity: 0; transform: translateY(6px); } 35%, 93% { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+@keyframes sim-step-5 { 0%, 41% { opacity: 0; transform: translateY(6px); } 44%, 93% { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+@keyframes sim-step-6 { 0%, 49% { opacity: 0; transform: translateY(6px); } 52%, 93% { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+@keyframes sim-step-7 { 0%, 58% { opacity: 0; transform: translateY(6px); } 61%, 93% { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+@keyframes sim-step-8 { 0%, 68% { opacity: 0; transform: translateY(6px); } 71%, 93% { opacity: 1; transform: none; } 98%, 100% { opacity: 0; } }
+
+@media (max-width: 40em) {
+  .sim-loop__lanes { grid-template-columns: 1fr; }
+  .sim-loop__head { display: none; }
+  .sim-loop [data-row] { grid-row: auto; }
+  .sim-loop__msg--user, .sim-loop__msg--agent, .sim-loop__msg--tool, .sim-loop__msg--judge { grid-column: 1; }
+  .sim-loop__msg--agent, .sim-loop__msg--tool { margin-left: 1.2rem; }
+  .sim-loop__msg--judge { margin-left: 2.4rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sim-loop [data-step] { animation: none; opacity: 1; transform: none; }
+}

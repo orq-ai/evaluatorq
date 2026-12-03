@@ -574,6 +574,11 @@ def _run_default(field: str) -> Any:
     return GenerateAndSimulateCliConfig.model_fields[field].default
 
 
+_EDGE_CASE_HELP = (
+    'Fraction (0 to 1) of the generated personas and scenarios that are edge cases. Omit to keep each '
+    "generator's default (0.2 for personas, 0.3 for scenarios). Has no effect on seeded personas or scenarios. The count is rounded down."
+)
+
 _NAME_HELP = (
     f'Run name. Unset unless passed: the SDK then saves the run as "{DEFAULT_RUN_NAME}" and names an uploaded '
     'experiment simulation-<timestamp>-<id>.'
@@ -681,6 +686,7 @@ _RUN_FLAGS: tuple[Flag, ...] = (
     Flag('persona_seed', 'persona_seeds'),
     Flag('scenario_seed', 'scenario_seeds'),
     Flag('generation_instructions'),
+    Flag('edge_case_percentage'),
 )
 
 # Config fields the CLI consumes itself: ``target`` and ``memory_entity_id`` become the resolved target object
@@ -1276,6 +1282,15 @@ def run(
             ),
         ),
     ] = None,
+    edge_case_percentage: Annotated[
+        float | None,
+        typer.Option(
+            '--edge-case-percentage',
+            min=0.0,
+            max=1.0,
+            help=_EDGE_CASE_HELP,
+        ),
+    ] = None,
     target_reasoning_effort: Annotated[
         str | None,
         typer.Option(
@@ -1378,7 +1393,7 @@ def run(
     fetched from Orq agent context. Other targets require --agent-description.
 
     Every option above can also come from --config, which accepts inline JSON, a config path, or "-" for stdin.
-    This config object can also reach options without a flag, such as "edge_case_percentage".
+    This config object can also reach options without a flag, such as "target_agent_timeout_ms".
     """
     cli_args = dict(locals())
     emit_json = reserve_stdout_for_json(ctx) if json_output else None
@@ -1537,6 +1552,15 @@ def generate(
             ),
         ),
     ] = '',
+    edge_case_percentage: Annotated[
+        float | None,
+        typer.Option(
+            '--edge-case-percentage',
+            min=0.0,
+            max=1.0,
+            help=_EDGE_CASE_HELP,
+        ),
+    ] = None,
     dataset_format: Annotated[  # noqa: FBT002
         bool,
         typer.Option(
@@ -1615,6 +1639,7 @@ def generate(
                 persona_seeds=persona_seed,
                 scenario_seeds=scenario_seed,
                 generation_instructions=generation_instructions,
+                edge_case_percentage=edge_case_percentage,
             )
         )
     except KeyboardInterrupt:
@@ -1877,6 +1902,7 @@ async def _generate_impl(
     persona_seeds: list[str] | None = None,
     scenario_seeds: list[str] | None = None,
     generation_instructions: str = '',
+    edge_case_percentage: float | None = None,
 ) -> list[Any]:
     from evaluatorq.simulation.api import generate
 
@@ -1889,6 +1915,7 @@ async def _generate_impl(
         persona_seeds=persona_seeds,
         scenario_seeds=scenario_seeds,
         generation_instructions=generation_instructions,
+        edge_case_percentage=edge_case_percentage,
     )
 
 
@@ -1899,7 +1926,7 @@ async def _generate_impl(
 
 def _load_results_for_export(input_path: Path) -> tuple[list[Any], list[Any]]:
     """Load ``(results, stored_recommendations)`` from a results JSONL or a
-    full ``SimulationRun`` report JSON (the ``--report-output`` file)."""
+    full ``SimulationRun`` report JSON (the ``--report`` file)."""
     from evaluatorq.simulation.contracts import SimulationResult, SimulationRun
     from evaluatorq.simulation.utils.dataset_export import parse_jsonl
 
@@ -1924,7 +1951,7 @@ def export(
         typer.Option(
             '--input',
             '-i',
-            help='Path to a results JSONL file or a SimulationRun report JSON (--report / --report-output).',
+            help='Path to a results JSONL file (--results) or a SimulationRun report JSON (--report).',
         ),
     ],
     output: Annotated[

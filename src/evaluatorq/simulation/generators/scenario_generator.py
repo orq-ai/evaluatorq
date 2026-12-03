@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from evaluatorq.common.sanitize import delimit
 from evaluatorq.common.structured_output import token_budget_for_items
 from evaluatorq.contracts import LLMCallConfig  # noqa: TC001
+from evaluatorq.simulation._config import check_edge_case_percentage
 from evaluatorq.simulation._usage import UsageTracking
 from evaluatorq.simulation.contracts import (
     Criterion,
@@ -260,6 +261,7 @@ class ScenarioGenerator(UsageTracking):
 
         Retry is owned by ``with_retry``; client retries are disabled.
         """
+        check_edge_case_percentage(edge_case_percentage)
         from evaluatorq.simulation.tracing import with_simulation_span
 
         try:
@@ -333,6 +335,7 @@ Return ONLY a JSON array, no other text."""
         edge_case_percentage: float = 0.3,
     ) -> list[Scenario]:
         """Generate scenarios with guaranteed emotion and criteria coverage."""
+        check_edge_case_percentage(edge_case_percentage)
         emotions = ['neutral', 'frustrated', 'confused', 'happy', 'urgent']
         num_edge_cases = int(num_scenarios * edge_case_percentage)
 
