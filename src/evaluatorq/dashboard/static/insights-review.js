@@ -812,7 +812,7 @@ function renderMap() {
     return `<circle class="pt" role="button" tabindex="0" aria-label="Open trace ${esc(t.request || t.id)}" data-t="${esc(t.id)}" cx="${sx(t.xy[S.dim][0]).toFixed(1)}" cy="${sy(t.xy[S.dim][1]).toFixed(1)}" r="${t.id === sel ? 8 : 5.5}" fill="${colorOf(t)}" stroke="${t.id === sel ? '#25232e' : '#fff'}" stroke-width="${t.id === sel ? 2.5 : 1.2}" style="opacity:${vis.has(t.id) ? .92 : .1}"
       data-tt="${esc((t.request || '').slice(0, 140))}" data-tt2="${esc(c.name)}${frus(t) != null ? ' · frustration ' + frus(t) : ''}${hasErr(t) ? ' · ' + t.errors.length + ' error' + (t.errors.length > 1 ? 's' : '') : ''}"/>`;
   }).join('');
-  $('canvas').innerHTML = `<p class="caption">Each dot is a trace, placed by what its <b>${esc(S.dim)}</b> text says; similar traces sit close together. <b>Drag</b> to select an area, <b>click</b> a dot to read it.</p>
+  $('canvas').innerHTML = `<p class="caption">Each dot is a trace, placed by what its <b>${esc(dimName(S.dim).toLowerCase())}</b> text says; similar traces sit close together. <b>Drag</b> to select an area, <b>click</b> a dot to read it.</p>
     <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" id="msvg" style="background:var(--surface-app);border-radius:10px;cursor:crosshair">${dots}<rect class="brush" id="brush" width="0" height="0" style="display:none"/></svg>
     <div class="legend">${mapLegend()}</div>`;
   const svg = $('msvg');
@@ -865,7 +865,7 @@ function renderCompare() {
   const hasDimensions = Object.keys(D.dims).length > 0;
   const vis = visible(), cols = cmpCols(), rows = hasDimensions ? withOther(bases(S.dim, true)) : [{id: 'all-traces', name: 'All traces', color: OTHER, members: new Set(T.map(t => t.id))}];
   const what = S.cmp === 'err' ? 'assistant errors' : S.cmp.startsWith('l:') ? human(S.cmp.slice(2)).toLowerCase() : S.cmp.slice(2) + ' themes';
-  let html = `<p class="caption">${hasDimensions ? `How <b>${esc(S.dim)} themes</b> break down` : 'How all traces break down'} by <b>${esc(what)}</b>. Each percentage uses traces with both values in that row. Unmeasured values are excluded. Click a cell to filter${hasDimensions ? ' to both' : ''}.</p>
+  let html = `<p class="caption">${hasDimensions ? `How <b>${esc(dimName(S.dim).toLowerCase())} themes</b> break down` : 'How all traces break down'} by <b>${esc(what)}</b>. Each percentage uses traces with both values in that row. Unmeasured values are excluded. Click a cell to filter${hasDimensions ? ' to both' : ''}.</p>
     ${vis.length ? '' : '<div class="empty compare-empty"><b>No traces match</b>Remove a filter or clear the search to compare traces.</div>'}
     <div style="overflow-x:auto"><table class="heat"><thead><tr><th></th>${cols.map(c => `<th title="${esc(c.label)}"><span style="display:inline-block;max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom">${esc(c.label)}</span></th>`).join('')}</tr></thead><tbody>`;
   rows.forEach(r => {
@@ -877,7 +877,7 @@ function renderCompare() {
     });
     html += '</tr>';
   });
-  if (!rows.length) html += `<tr><td class="compare-no-rows" colspan="${cols.length + 1}">No ${esc(S.dim)} themes or ungrouped traces are available.</td></tr>`;
+  if (!rows.length) html += `<tr><td class="compare-no-rows" colspan="${cols.length + 1}">No ${esc(dimName(S.dim).toLowerCase())} themes or ungrouped traces are available.</td></tr>`;
   $('canvas').innerHTML = html + '</tbody></table></div>';
   const choose = td => {
     const row = rows.find(candidate => candidate.id === td.dataset.r), col = cols[+td.dataset.j];

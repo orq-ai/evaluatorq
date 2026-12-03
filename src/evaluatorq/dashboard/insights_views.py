@@ -384,7 +384,7 @@ def _bar(size: int, total: int) -> str:
 def dimensions(run: InsightsRun, selected_cluster: str | None = None) -> str:
     if not run.dimensions:
         return '<section class="insights-empty-state"><h3>No dimensions available</h3><p>This run did not produce any cluster dimensions.</p></section>'
-    controls = ''.join(f'<option value="{esc(name)}">{esc(name)}</option>' for name in run.dimensions)
+    controls = ''.join(f'<option value="{esc(name)}">{esc(dimension_title(name))}</option>' for name in run.dimensions)
     parts = [
         (
             '<div class="insights-dimension-control"><label for="insights-dimension">Dimension</label>'
