@@ -80,7 +80,7 @@ from evaluatorq.dashboard.project_browser import list_project_directories
 from evaluatorq.dashboard.security import csrf_token, request_rejected
 from evaluatorq.dashboard.trace_finder.routes import browser_offset_zone, selected_dashboard_auth, span_tree_fragment
 from evaluatorq.dashboard.trace_finder.views import trace_conversation, unavailable_conversation
-from evaluatorq.dashboard.view import model_control
+from evaluatorq.dashboard.view import model_control, run_paging
 from evaluatorq.insights.estimate import StageModels, estimate_run, stage_seconds, trace_bound
 from evaluatorq.insights.models import InsightsRun, LabelSpec, label_key, population_source, reads_orq
 from evaluatorq.insights.population import PopulationError, preview_snapshot, projection_coverage, snapshot_documents
@@ -635,12 +635,13 @@ def register_insights_routes(app: Any) -> None:  # noqa: C901
     search_generations = itertools.count(1)
 
     @app.get('/insights')
-    def insights_home() -> Response:
+    def insights_home(req: Request) -> Response:
         directory = get_insights_runs_dir()
         cleanup_expired_uploads(directory)
         entries, loaded, manifests = _entries(directory)
         runs = {run_id: item[1] for run_id, item in loaded.items() if isinstance(item[1], InsightsRun)}
-        return _html(overview_page(entries, runs, manifests))
+        page, per_page = run_paging(req.query_params)
+        return _html(overview_page(entries, runs, manifests, run_page=page, per_page=per_page))
 
     @app.get('/insights/new')
     def insights_new(req: Request) -> Response:

@@ -79,13 +79,13 @@ from evaluatorq.dashboard.trace_finder.routes import (
 from evaluatorq.dashboard.trace_finder.sessions import TraceSessionMiddleware
 from evaluatorq.dashboard.view import (
     MODEL_FIELDS,
-    RUN_PAGE_SIZES,
     SURFACE_LABELS,
     filter_fragment,
     landing_body,
     model_field_source,
     oauth_scope_field,
     oauth_session_field,
+    pairwise_overview_body,
     redteam_overview_body,
     render_filter_form,
     report_actions,
@@ -93,6 +93,7 @@ from evaluatorq.dashboard.view import (
     report_broken,
     report_not_found,
     report_view_with_filters,
+    run_paging,
     runs_screen_body,
     search_results,
     settings_body,
@@ -118,22 +119,6 @@ _STATIC_DIR = Path(__file__).parent / 'static'
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-
-def _paging(req: Request) -> tuple[int, int]:
-    """Parse ``?page=`` / ``?per_page=`` into a (page, per_page) pair. Bad input
-    falls back to page 1 and the default page size; ``per_page`` is allow-listed."""
-    try:
-        page = max(1, int(req.query_params.get('page', 1)))
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        per_page = int(req.query_params.get('per_page', RUN_PAGE_SIZES[0]))
-    except (TypeError, ValueError):
-        per_page = RUN_PAGE_SIZES[0]
-    if per_page not in RUN_PAGE_SIZES:
-        per_page = RUN_PAGE_SIZES[0]
-    return page, per_page
 
 
 _CSV_FORMULA_LEAD = ('=', '+', '-', '@', '\t', '\r')
@@ -226,14 +211,16 @@ def _index(req: Request) -> NotStr:
         # Combined Dashboard landing — aggregates across all run stores.
         body = landing_body(metrics.landing(roots))
         return NotStr(page('Dashboard', body, active_nav='dashboard'))
-    # Simulation and red team share the overview layout with surface-specific
+    # Simulation, red team and pairwise share the overview layout with surface-specific
     # metrics. Unknown surfaces fall through to an empty run-list screen.
     label = SURFACE_LABELS.get(surface, 'Reports')
-    pg, per_pg = _paging(req)
+    pg, per_pg = run_paging(req.query_params)
     if surface == 'sim':
         body = sim_overview_body(metrics.sim_overview(roots, page=pg, per_page=per_pg))
     elif surface == 'redteam':
         body = redteam_overview_body(metrics.redteam_overview(roots, page=pg, per_page=per_pg))
+    elif surface == 'pairwise':
+        body = pairwise_overview_body(metrics.pairwise_overview(roots, page=pg, per_page=per_pg))
     else:
         rows = [r for r in metrics.run_rows(roots) if r.surface == surface]
         body = runs_screen_body(rows, surface)
