@@ -20,7 +20,7 @@ from evaluatorq.dashboard.shell import page
 from evaluatorq.dashboard.trace_links import trace_link_button, trace_span_url
 from evaluatorq.dashboard.ui_components import component_assets, script_asset, stylesheet_asset
 from evaluatorq.dashboard.view import RUN_PAGE_SIZES, insights_overview_body
-from evaluatorq.insights.models import label_key, label_order
+from evaluatorq.insights.models import dimension_title, label_key, label_order
 from evaluatorq.insights.population import describe_projection_coverage
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ def _run_row(
     usage = sum_structured_usage(list(run.cost_by_stage.values())) if run is not None else None
     dimensions = '—'
     if run is not None:
-        dimensions = ', '.join(name.title() for name in run.dimensions) or 'None'
+        dimensions = ', '.join(dimension_title(name) for name in run.dimensions) or 'None'
     row = InsightsRunRow(
         rid=run_id,
         name=label,
@@ -179,7 +179,7 @@ def progress(manifest: RunManifest | None) -> str:
     for name, label, status in rows:
         record = records.get(name)
         short_label = (
-            name.split(':', 1)[1].title()
+            dimension_title(name.split(':', 1)[1])
             if name.startswith('dimension:')
             else {
                 'Load local traces': 'Load local',
@@ -428,7 +428,7 @@ def _bar(size: int, total: int) -> str:
 def dimensions(run: InsightsRun, selected_cluster: str | None = None) -> str:
     if not run.dimensions:
         return '<section class="insights-empty-state"><h3>No dimensions available</h3><p>This run did not produce any cluster dimensions.</p></section>'
-    controls = ''.join(f'<option value="{esc(name)}">{esc(name)}</option>' for name in run.dimensions)
+    controls = ''.join(f'<option value="{esc(name)}">{esc(dimension_title(name))}</option>' for name in run.dimensions)
     parts = [
         (
             '<div class="insights-dimension-control"><label for="insights-dimension">Dimension</label>'
@@ -471,7 +471,7 @@ def dimensions(run: InsightsRun, selected_cluster: str | None = None) -> str:
         hidden = ' hidden' if index else ''
         tree = f'<div class="insights-tree">{"".join(rows)}</div>'
         parts.append(
-            f'<section class="insights-dimension" data-dimension="{esc(name)}"{hidden}><h3>{esc(name.title())}</h3>{tree}</section>'
+            f'<section class="insights-dimension" data-dimension="{esc(name)}"{hidden}><h3>{esc(dimension_title(name))}</h3>{tree}</section>'
         )
     side = '<section id="insights-cluster-detail" class="insights-detail"><p class="insights-empty">Select a cluster to see its details and example traces.</p></section>'
     return f'<div class="insights-dimensions"><div class="insights-tree-column">{"".join(parts)}</div>{side}</div>'
@@ -670,7 +670,7 @@ def trace_detail_page(run: InsightsRun, trace: TraceInsight, *, view: Literal['a
     }
     dimensions = ''.join(
         field(
-            name.replace('_', ' ').title(),
+            dimension_title(name),
             cluster_names.get(name, {}).get(assignment.base, assignment.base),
         )
         for name, assignment in trace.assignments.items()
@@ -892,7 +892,7 @@ def _cross_value(run: InsightsRun, trace: TraceInsight, field: str) -> str | Non
 
 def _cross_fields(run: InsightsRun) -> list[tuple[str, str]]:
     return [
-        *((f'dimension:{name}', f'{name.title()} cluster') for name in run.dimensions),
+        *((f'dimension:{name}', f'{dimension_title(name)} cluster') for name in run.dimensions),
         *((f'label:{name}', name) for name in run.labels),
     ]
 
@@ -1098,7 +1098,7 @@ def _dimension_map(run: InsightsRun, dimension_name: str) -> str:
         return _map_empty(reason)
     color_options = ['<option value="cluster">Clusters</option>']
     color_options.extend(
-        f'<option value="dimension:{esc(name)}">{esc(name.title())} clusters</option>'
+        f'<option value="dimension:{esc(name)}">{esc(dimension_title(name))} clusters</option>'
         for name in run.dimensions
         if name != dimension_name
     )
@@ -1126,7 +1126,7 @@ def map_tab(run: InsightsRun, selected: str | None = None) -> str:
         return _map_empty('This run has no discovered dimensions.')
     current = selected if selected in run.dimensions else next(iter(run.dimensions))
     options = ''.join(
-        f'<option value="{esc(name)}"{" selected" if name == current else ""}>{esc(name.title())}</option>'
+        f'<option value="{esc(name)}"{" selected" if name == current else ""}>{esc(dimension_title(name))}</option>'
         for name in run.dimensions
     )
     panels = ''.join(
@@ -1335,34 +1335,44 @@ def overview_page(
     run_page: int = 1,
     per_page: int = RUN_PAGE_SIZES[0],
 ) -> str:
-    body = (
-        f'<div class="insights-layout">{run_overview(entries, runs, manifests, page=run_page, per_page=per_page)}</div>'
-    )
+    body = f'<div class="insights-layout">{overview_live(entries, runs, manifests, run_page=run_page, per_page=per_page)}</div>'
     return page(
         'Insights',
-        body + _refresh_if_running(entries),
+        body,
         active_nav='insights',
         actions_html='<a class="insights-overview-new" href="/insights/new">+ New Run</a>',
     )
 
 
-def _refresh_if_running(entries: list[tuple[str, str, str]]) -> str:
-    return (
-        '<script>setTimeout(function(){location.reload()},3000)</script>'
-        if any(row[2] == 'running' for row in entries)
-        else ''
-    )
+LIVE_TARGET = 'insights-live'
 
 
-def running_page(
-    run_id: str,
-    label: str,
-    manifest: RunManifest,
+def _live(url: str, inner: str, *, running: bool) -> str:
+    """Wrap live content; while running, htmx fetches *url* (which returns only this element) every 3s and swaps it."""
+    poll = f' hx-get="{esc(url)}" hx-trigger="every 3s" hx-swap="outerHTML"' if running else ''
+    return f'<div id="{LIVE_TARGET}"{poll}>{inner}</div>'
+
+
+def overview_live(
+    entries: list[tuple[str, str, str]],
+    runs: dict[str, InsightsRun],
+    manifests: dict[str, RunManifest],
+    *,
+    run_page: int = 1,
+    per_page: int = RUN_PAGE_SIZES[0],
 ) -> str:
+    """The run list, polling itself (same page of runs) while any run is still running."""
+    running = any(row[2] == 'running' for row in entries)
+    inner = run_overview(entries, runs, manifests, page=run_page, per_page=per_page)
+    return _live(f'/insights?{urlencode({"page": run_page, "per_page": per_page})}', inner, running=running)
+
+
+def run_progress_live(run_id: str, label: str, manifest: RunManifest) -> str:
+    """The notice and stage list of a run without a report, polling its progress endpoint while running."""
     if manifest.status == 'running':
         notice = (
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
-            '<p>This run updates every few seconds. Results appear when it finishes.</p></section>'
+            '<p>Progress updates live. Results open here when the run finishes.</p></section>'
         )
     elif manifest.status == 'error':
         notice = (
@@ -1374,9 +1384,17 @@ def running_page(
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
             '<p>This run ended without a report file.</p></section>'
         )
-    body = f'<div class="insights-layout"><div class="insights-main">{notice}{progress(manifest)}</div></div>'
-    refresh = _refresh_if_running([(run_id, label, 'running')]) if manifest.status == 'running' else ''
-    return page('Insights', body + refresh, active_nav='insights', back_html=_back_to_runs())
+    return _live(
+        f'/insights/{quote(run_id, safe="")}/progress',
+        notice + progress(manifest),
+        running=manifest.status == 'running',
+    )
+
+
+def running_page(run_id: str, label: str, manifest: RunManifest) -> str:
+    live = run_progress_live(run_id, label, manifest)
+    body = f'<div class="insights-layout"><div class="insights-main">{live}</div></div>'
+    return page('Insights', body, active_nav='insights', back_html=_back_to_runs())
 
 
 def unreadable_page(error: str) -> str:

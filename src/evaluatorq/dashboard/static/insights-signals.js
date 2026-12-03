@@ -69,7 +69,7 @@
     const results = report.results || {}, names = Object.keys(results);
     const fullResults = options.detail?.signals?.results || {};
     const flagged = names.filter(name => state(results[name]).kind === 'flagged').sort();
-    const highlights = `<div class="signal-highlights"><div class="signal-highlights-heading"><h5>Flagged signals</h5><span>${flagged.length}</span></div>${flagged.length ? `<div class="signal-tags">${flagged.map(name => `<button type="button" class="signal-tag" data-signal-focus="${esc(name)}" aria-label="View ${esc(title(name))}"><span aria-hidden="true">!</span>${esc(title(name))}<span aria-hidden="true">›</span></button>`).join('')}</div>` : '<p class="signal-empty">No flagged L4 signals.</p>'}</div>`;
+    const highlights = `<div class="signal-highlights"><div class="signal-highlights-heading"><h5>Flagged signals</h5><span>${flagged.length}</span></div>${flagged.length ? `<div class="signal-tags">${flagged.map(name => `<button type="button" class="signal-tag" data-signal-focus="${esc(name)}" aria-label="View ${esc(title(name))}"><span aria-hidden="true">!</span>${esc(title(name))}<span aria-hidden="true">›</span></button>`).join('')}</div>` : '<p class="signal-empty">No signals flagged.</p>'}</div>`;
     const error = options.error ? `<p class="signal-empty" role="status">Could not load signal details: ${esc(options.error)} <button type="button" class="btn" data-signal-retry="${esc(options.retryId || '')}">Retry</button></p>` : options.loading ? '<p class="signal-empty" role="status">Loading signal details…</p>' : '';
     const groups = Object.keys(labels).reverse().map(level => {
       const groupNames = names.filter(name => levels[results[name].group] === level);

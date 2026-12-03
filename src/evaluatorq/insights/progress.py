@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from evaluatorq.contracts import ManifestStatus, ManifestSurface, RunManifest, StageRecord
-from evaluatorq.insights.models import InsightsStageHistory
+from evaluatorq.insights.models import InsightsStageHistory, dimension_title
 from evaluatorq.trace_finder.models import FacetSelection, NumericFilters
 
 if TYPE_CHECKING:
@@ -66,7 +66,7 @@ def stage_plan(
     if source is None:
         raise ValueError(f'Unknown Insights population mode: {mode}')
     plan = [('population', source), ('label', classify), ('summary', 'Summarize traces')]
-    plan.extend((f'dimension:{name}', f'Cluster and map {name}') for name in dimensions)
+    plan.extend((f'dimension:{name}', f'Cluster and map {dimension_title(name).lower()}') for name in dimensions)
     priority_ready = priority_dimension in dimensions and any(spec.name == 'customer_satisfaction' for spec in labels)
     plan.extend((
         ('priority', 'Build priority matrix' if priority_ready else 'Check priority matrix'),
@@ -124,7 +124,7 @@ def _rebuilt_labels(run: InsightsRun) -> dict[str, str]:
     labels = {'label': classify, 'summary': 'Summarize traces'}
     if source is not None:
         labels['population'] = source
-    labels.update({f'dimension:{name}': f'Cluster and map {name}' for name in dimensions})
+    labels.update({f'dimension:{name}': f'Cluster and map {dimension_title(name).lower()}' for name in dimensions})
     labels['priority'] = 'Build priority matrix' if priority_ready else 'Check priority matrix'
     labels['write'] = 'Save run'
     return labels
