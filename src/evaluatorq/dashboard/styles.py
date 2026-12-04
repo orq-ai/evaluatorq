@@ -621,6 +621,30 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .run-status.running { background: var(--orange-500); }
 .run-status.cancelled { background: var(--text-muted, #8a8a8a); }
 .run-status.unreadable { background: var(--red-600); }
+/* Insights run list: dimension pills, then one dot per stage joined by a line.
+   Dots: done green, running teal, failed larger red, anything not finished (pending, skipped) plain grey. */
+.rg-dims { gap:4px; }
+/* One tint per dimension: intent teal, issues red, sentiment amber; unknown dimensions stay neutral. */
+.dim-pill { display:inline-flex; align-items:center; flex:0 0 auto; height:22px; padding:0 9px; border-radius:999px; background:var(--app-gray-100, #efede9); color:var(--text-body); font-size:12px; font-weight:500; line-height:1; white-space:nowrap; }
+.dim-pill.dim-intent { background:var(--teal-50); color:var(--teal-600); box-shadow:inset 0 0 0 1px var(--teal-100); }
+.dim-pill.dim-failure { background:var(--red-50); color:var(--red-700); box-shadow:inset 0 0 0 1px var(--red-100); }
+.dim-pill.dim-sentiment { background:var(--orange-50); color:var(--amber-ink); box-shadow:inset 0 0 0 1px var(--amber-100); }
+.run-filter { display:inline-flex; align-items:center; gap:10px; margin-left:auto; }
+.run-filter-note { color:var(--text-muted); font-size:12px; white-space:nowrap; }
+.run-filter .btn-secondary { height:28px; font-size:12.5px; white-space:nowrap; }
+.rg-sub.is-failed { color:var(--red-700); font-weight:500; }
+.rg-stages { display:flex; align-items:center; width:100%; margin:0; padding:0; list-style:none; }
+.rg-stages li { position:relative; flex:0 0 16px; height:9px; }
+.rg-stages li::before { content:''; display:none; position:absolute; top:50%; left:0; right:0; height:2px; transform:translateY(-50%); background:var(--border-default); }
+.rg-stages li:last-child { flex:0 0 7px; }
+/* A line joins a reached stage to the next one; nothing is drawn into or between skipped stages. */
+.rg-stages li:is(.completed,.running,.error):not(:last-child):has(+ li:not(.skipped))::before { display:block; }
+.rg-stages li.completed:not(:last-child):has(+ li:not(.skipped))::before { background:color-mix(in srgb, var(--green-600) 40%, transparent); }
+.rg-stages li:not(:last-child):has(+ li.error)::before { background:var(--red-700); }
+.rg-stages li::after { content:''; position:absolute; top:1px; left:0; width:7px; height:7px; border-radius:50%; background:var(--border-strong); box-shadow:none; }
+.rg-stages li.completed::after { background:var(--green-600); }
+.rg-stages li.running::after { background:var(--teal-600); }
+.rg-stages li.error::after { background:var(--red-700); }
 
 /* Landing 'Recent runs' Type column: surface glyph + label (no colored bubble) */
 .type-cell { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; white-space: nowrap; }
@@ -665,7 +689,7 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .rr-head span:nth-child(5), .rr-row .run-score { text-align: right; }
 
 /* ==== combined landing ============================================== */
-.dash-wrap { display: flex; flex-direction: column; gap: 16px; max-width: 1100px; }
+.dash-wrap { display: flex; flex-direction: column; gap: 16px; max-width: 1210px; }
 .stat-band { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .stat-tile {
     background: var(--surface-card);
@@ -756,6 +780,15 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .run-overview .rg-job { gap: 0; }
 .run-overview .rg-name, .run-overview .rg-sub { line-height: 1.35; }
 .run-overview .runs-grid-head span:nth-child(n+3):nth-child(-n+6) { text-align: right; white-space: nowrap; }
+/* The Insights list has one more numeric column (Top clusters, Subclusters) and a wider Stages track. */
+@media (min-width: 901px) {
+    .insights-overview .runs-grid-head, .insights-overview .runs-grid-row {
+        grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 124px 96px 92px 56px 84px 18px; column-gap: 16px;
+    }
+    .run-overview.insights-overview .runs-grid-head span:nth-child(3) { text-align: left; }
+    .run-overview.insights-overview .runs-grid-head span:nth-child(7) { text-align: right; }
+    .insights-overview .rg-status { align-items: flex-start; }
+}
 .run-overview .rg-status { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .run-overview .rg-broke-n { font-family: var(--font-mono); font-size: 13px; color: var(--text-body); }
 .run-overview .rg-broke-n.is-none { color: var(--text-faint); }
@@ -3087,7 +3120,7 @@ _SIM_COMPARE_CSS = """
    it), and "Compare selected" in the panel head. The row rule moves from the
    link to the wrapper so it spans the checkbox column too. */
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.run-overview .panel-head { margin-bottom: 14px; }
+.run-overview .panel-head { margin-bottom: 14px; min-height: 28px; }
 .run-overview .panel-head .panel-title { margin-bottom: 0; }
 .cmp-pick { margin: 0; }
 .cmp-pick .btn-secondary { height: 28px; font-size: 12.5px; }

@@ -41,6 +41,11 @@ if TYPE_CHECKING:
 # Named and rendered last instead.
 UNKNOWN_SEVERITY = 'unknown'
 
+# Allow-listed run-overview page sizes. Shared with view.py so the query parser, the size picker and the
+# overview functions' defaults agree.
+RUN_PAGE_SIZES: tuple[int, ...] = (8, 15, 25)
+DEFAULT_PAGE_SIZE = 15
+
 
 @dataclass(frozen=True)
 class RunRow:
@@ -935,7 +940,7 @@ class SimOverview:
     recent: list[SimRunRow] = field(default_factory=list)  # newest run first, current page
     total_runs: int = 0  # total runs before paging (for the pager)
     page: int = 1
-    per_page: int = 8
+    per_page: int = DEFAULT_PAGE_SIZE
 
 
 def _sim_run_score(data: dict[str, object]) -> float | None:
@@ -1188,7 +1193,7 @@ def _sim_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, int]
     )
 
 
-def sim_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> SimOverview:
+def sim_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = DEFAULT_PAGE_SIZE) -> SimOverview:
     """Aggregate the sim run store into headline KPIs plus a run-level table
     (one row per full simulation run). Rows are newest-first, sliced to the
     requested page of ``per_page`` (``total_runs`` carries the full count)."""
@@ -1241,7 +1246,7 @@ class RedTeamOverview:
     recent: list[RedTeamRunRow] = field(default_factory=list)  # newest run first, current page
     total_runs: int = 0  # total runs before paging (for the pager)
     page: int = 1
-    per_page: int = 8
+    per_page: int = DEFAULT_PAGE_SIZE
 
 
 def _redteam_targets(data: dict[str, object]) -> list[tuple[str, str]]:
@@ -1432,7 +1437,9 @@ def _redteam_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, 
     )
 
 
-def redteam_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> RedTeamOverview:
+def redteam_overview(
+    roots: list[Path] | None = None, *, page: int = 1, per_page: int = DEFAULT_PAGE_SIZE
+) -> RedTeamOverview:
     """Aggregate the red team run store into headline KPIs plus a run-level table
     (one row per full red team run). Rows are newest-first, sliced to the requested
     page of ``per_page`` (``total_runs`` carries the full count)."""
@@ -1477,7 +1484,7 @@ class PairwiseOverview:
     recent: list[PairwiseRunRow] = field(default_factory=list)  # newest run first, current page
     total_runs: int = 0
     page: int = 1
-    per_page: int = 8
+    per_page: int = DEFAULT_PAGE_SIZE
 
 
 @dataclass(frozen=True)
@@ -1579,7 +1586,9 @@ def _pairwise_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int,
     )
 
 
-def pairwise_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> PairwiseOverview:
+def pairwise_overview(
+    roots: list[Path] | None = None, *, page: int = 1, per_page: int = DEFAULT_PAGE_SIZE
+) -> PairwiseOverview:
     """Aggregate the pairwise run store into headline KPIs plus a run-level table. See `sim_overview`."""
     agg = _pairwise_aggregate(_roots_key(roots), library.fingerprint(roots))
     page = min(max(1, page), max(1, -(-agg.total_runs // per_page)))

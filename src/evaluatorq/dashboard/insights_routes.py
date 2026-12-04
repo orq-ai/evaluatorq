@@ -83,7 +83,7 @@ from evaluatorq.dashboard.project_browser import list_project_directories
 from evaluatorq.dashboard.security import csrf_token, request_rejected
 from evaluatorq.dashboard.trace_finder.routes import browser_offset_zone, selected_dashboard_auth, span_tree_fragment
 from evaluatorq.dashboard.trace_finder.views import trace_conversation, unavailable_conversation
-from evaluatorq.dashboard.view import model_control, run_paging
+from evaluatorq.dashboard.view import model_control, remember_run_list, run_list_params, run_paging
 from evaluatorq.insights.estimate import StageModels, estimate_run, stage_seconds, trace_bound
 from evaluatorq.insights.models import InsightsRun, LabelSpec, label_key, population_source, reads_orq
 from evaluatorq.insights.population import PopulationError, preview_snapshot, projection_coverage, snapshot_documents
@@ -643,11 +643,14 @@ def register_insights_routes(app: Any) -> None:  # noqa: C901
         cleanup_expired_uploads(directory)
         entries, loaded, manifests = _entries(directory)
         runs = {run_id: item[1] for run_id, item in loaded.items() if isinstance(item[1], InsightsRun)}
-        page, per_page = run_paging(req.query_params)
+        params = run_list_params(req.query_params, cookies=req.cookies)
+        page, per_page = run_paging(params)
+        show_all = params.get('all') == '1'
         if req.headers.get('hx-target') == LIVE_TARGET:
             # The run list's own poll: send only the list, not the page around it.
-            return _html(overview_live(entries, runs, manifests, run_page=page, per_page=per_page))
-        return _html(overview_page(entries, runs, manifests, run_page=page, per_page=per_page))
+            return _html(overview_live(entries, runs, manifests, run_page=page, per_page=per_page, show_all=show_all))
+        response = _html(overview_page(entries, runs, manifests, run_page=page, per_page=per_page, show_all=show_all))
+        return remember_run_list(response, req.query_params, cookies=req.cookies)
 
     @app.get('/insights/new')
     def insights_new(req: Request) -> Response:

@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote
 from typing import Any, cast
 
 import pytest
@@ -420,6 +422,11 @@ def test_insights_progress_renders_stage_completed_and_total() -> None:
     assert '<small>40/100</small>' in progress(manifest)
 
 
+def _analysed(run: InsightsRun, n_traces: int = 40) -> InsightsRun:
+    """*run* with enough analysed traces to clear the run list's default minimum."""
+    return run.model_copy(update={'counts': {**run.counts, 'n_traces': n_traces}})
+
+
 def _write_run(base, run: InsightsRun, name: str = 'insights_fixture.json'):
     directory = base / 'insights-runs'
     directory.mkdir(parents=True, exist_ok=True)
@@ -657,21 +664,25 @@ def test_insights_overview_shows_saved_stage_progress(tmp_path, monkeypatch):
     assert 'Load traces: completed' in running.text
     assert 'Summarize traces: running' in running.text
     assert 'Save run: pending' in running.text
-    # The shared run overview: the stage count in the status cell, the current stage under the name.
+    # The shared run overview: one dot per stage in the status cell, no status pill; the current stage under the name.
     assert 'class="dash-wrap run-overview insights-overview"' in running.text
-    assert '<span>Dimensions</span><span>Stages</span><span>Clusters</span><span>Traces</span>' in running.text
-    assert '>1/3</span>' in running.text
+    assert '<span>Dimensions</span><span>Stages</span><span>Top clusters</span><span>Subclusters</span><span>Traces</span>' in running.text
+    assert '<li class="completed" title="Load traces: completed"></li><li class="running"' in running.text
+    assert 'class="run-status' not in running.text
     assert '<span class="rg-sub">Summarize traces</span>' in running.text
 
     writer.fail('Summary failed', stage='summary')
     failed = client.get('/insights')
     assert 'Summarize traces: error' in failed.text
     assert 'Save run: skipped' in failed.text
+    # Failure is stated in words under the name, not only by the red dot.
+    assert '<span class="rg-sub is-failed"' in failed.text and 'Failed at Summarize traces</span>' in failed.text
+    assert 'Stage run, Failed at Summarize traces, status error' in failed.text
 
 
 def test_overview_rebuilds_stages_for_a_run_without_a_sidecar_manifest(tmp_path, minimal_run, monkeypatch):
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
-    _write_run(tmp_path, minimal_run)
+    _write_run(tmp_path, _analysed(minimal_run))
 
     response = TestClient(build_app()).get('/insights')
 
@@ -690,7 +701,7 @@ def test_sidecar_manifest_wins_over_the_stored_stage_history(tmp_path, minimal_r
         stage_labels={'population': 'Stored stage'},
         stages=[StageRecord(name='population', status=ManifestStatus.COMPLETED, started_at=now, ended_at=now)],
     )
-    _write_run(tmp_path, minimal_run)
+    _write_run(tmp_path, _analysed(minimal_run))
     writer = start_manifest(
         run_id=minimal_run.run_id,
         surface='insights',
@@ -710,7 +721,7 @@ def test_sidecar_manifest_wins_over_the_stored_stage_history(tmp_path, minimal_r
 
 def test_insights_overview_opens_a_dedicated_run_page(tmp_path, minimal_run, monkeypatch):
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
-    _write_run(tmp_path, minimal_run)
+    _write_run(tmp_path, _analysed(minimal_run))
     client = TestClient(build_app())
 
     response = client.get('/insights')
@@ -987,9 +998,9 @@ def test_truncated_run_stays_visible_and_insights_page_renders(tmp_path, monkeyp
 
 def test_run_overview_keeps_newest_first_order(tmp_path, minimal_run, monkeypatch):
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
-    older = _write_run(tmp_path, minimal_run, 'insights_older.json')
+    older = _write_run(tmp_path, _analysed(minimal_run), 'insights_older.json')
     newer_run = minimal_run.model_copy(update={'run_id': 'run-2', 'run_name': 'newer run'})
-    newer = _write_run(tmp_path, newer_run, 'insights_newer.json')
+    newer = _write_run(tmp_path, _analysed(newer_run), 'insights_newer.json')
     os.utime(older, ns=(1_000_000_000, 1_000_000_000))
     os.utime(newer, ns=(2_000_000_000, 2_000_000_000))
 
@@ -1001,18 +1012,282 @@ def test_run_overview_keeps_newest_first_order(tmp_path, minimal_run, monkeypatc
 
 def test_run_overview_pages_with_the_shared_pager(tmp_path, minimal_run, monkeypatch):
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
-    for i in range(9):
+    for i in range(16):
         run = minimal_run.model_copy(update={'run_id': f'run-{i}', 'run_name': f'run number {i}'})
-        _write_run(tmp_path, run, f'insights_{i}.json')
+        _write_run(tmp_path, _analysed(run), f'insights_{i}.json')
     client = TestClient(build_app())
 
     first = client.get('/insights').text
-    assert 'All 9 runs' in first
-    assert first.count('class="runs-grid-row"') == 8
-    assert 'href="/insights?page=2&per_page=8"' in first
-    assert 'Traces analysed' in first and 'Clusters found' in first
+    assert 'All 16 runs' in first
+    assert first.count('class="runs-grid-row"') == 15
+    assert 'href="/insights?all=0&page=2&per_page=15"' in first
+    assert 'Traces analysed' in first and 'Top clusters' in first
     assert client.get('/insights?page=2').text.count('class="runs-grid-row"') == 1
 
+
+
+def test_run_overview_hides_small_runs_until_show_all_and_remembers_the_choice(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _write_run(tmp_path, minimal_run, 'insights_small.json')  # two traces: under the default threshold
+    big = minimal_run.model_copy(update={'run_id': 'run-big', 'run_name': 'big run', 'counts': {'n_traces': 40}})
+    _write_run(tmp_path, big, 'insights_big.json')
+    client = TestClient(build_app())
+
+    hidden = client.get('/insights').text
+    assert 'big run' in hidden and 'minimal run' not in hidden
+    assert '1 of 2 runs' in hidden and 'href="/insights?all=1"' in hidden
+
+    shown = client.get('/insights?all=1&per_page=25')
+    assert 'minimal run' in shown.text
+    # The choice sticks: a bare visit (the sidebar link) shows all runs, 25 a page, until it is switched back.
+    remembered = client.get('/insights').text
+    assert 'minimal run' in remembered
+    assert unquote(client.cookies.get('eq_run_list') or '') == 'per_page=25&all=1'
+    assert 'minimal run' not in client.get('/insights?all=0').text
+    assert 'minimal run' not in client.get('/insights').text
+
+
+def _manifest(tmp_path, run_id: str, name: str):
+    return start_manifest(
+        run_id=run_id,
+        surface='insights',
+        run_name=name,
+        runs_dir=tmp_path / 'insights-runs',
+        planned_stages=['population', 'summary', 'write'],
+        stage_labels={'population': 'Load traces', 'summary': 'Summarize traces', 'write': 'Save run'},
+    )
+
+
+def test_run_overview_hides_only_completed_runs_under_the_minimum(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _write_run(tmp_path, minimal_run.model_copy(update={'run_id': 'a', 'run_name': 'small done'}), 'insights_a.json')
+    failed = minimal_run.model_copy(update={'run_id': 'b', 'run_name': 'small failed', 'status': 'error'})
+    _write_run(tmp_path, failed, 'insights_b.json')
+    _write_run(tmp_path, _analysed(minimal_run.model_copy(update={'run_id': 'c', 'run_name': 'big done'})), 'insights_c.json')
+    _manifest(tmp_path, 'd', 'still running').start_stage('population')
+    _manifest(tmp_path, 'e', 'was cancelled').cancel()
+
+    text = TestClient(build_app()).get('/insights').text
+
+    assert 'small done' not in text
+    for name in ('small failed', 'big done', 'still running', 'was cancelled'):
+        assert name in text
+    assert '4 of 5 runs' in text and '1 under 10 traces hidden' in text
+    assert '<span class="rg-sub">Cancelled</span>' in text
+
+
+def test_run_overview_poll_url_always_carries_the_filter_flag(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _manifest(tmp_path, 'live', 'live run').start_stage('population')
+    client = TestClient(build_app())
+    poll = {'HX-Request': 'true', 'HX-Target': 'insights-live'}
+
+    assert 'hx-get="/insights?page=1&amp;per_page=15&amp;all=0"' in client.get('/insights', headers=poll).text
+    assert 'all=1' in client.get('/insights?all=1', headers=poll).text
+    # A cookie another tab set does not leak into a request that names the flag.
+    client.get('/insights?all=1')
+    assert unquote(client.cookies.get('eq_run_list') or '') == 'all=1'
+    assert 'hx-get="/insights?page=1&amp;per_page=15&amp;all=0"' in client.get('/insights?all=0', headers=poll).text
+
+
+def test_run_overview_says_so_when_every_run_is_hidden(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _write_run(tmp_path, minimal_run)
+
+    text = TestClient(build_app()).get('/insights').text
+
+    assert 'class="runs-grid-row"' not in text
+    assert 'Every run has fewer than 10 traces and is hidden.' in text
+    assert '<a href="/insights?all=1">Show all</a>' in text
+
+
+def test_run_overview_has_no_filter_toggle_when_nothing_is_under_the_minimum(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _write_run(tmp_path, _analysed(minimal_run))
+    client = TestClient(build_app())
+
+    assert 'run-filter' not in client.get('/insights').text
+    assert 'run-filter' not in client.get('/insights?all=1').text
+
+
+def test_run_list_cookie_ignores_values_the_lists_do_not_accept(tmp_path, minimal_run, monkeypatch):
+    from evaluatorq.dashboard.view import run_list_params
+
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _write_run(tmp_path, _analysed(minimal_run))
+    client = TestClient(build_app())
+
+    assert client.get('/insights?per_page=abc&all=yes').status_code == 200
+    assert 'eq_run_list' not in client.cookies
+    client.get('/insights?per_page=25&all=yes')
+    assert unquote(client.cookies.get('eq_run_list') or '') == 'per_page=25'
+    # A junk cookie already in the browser is not read back either.
+    assert run_list_params({}, cookies={'eq_run_list': 'per_page=999&all=2'}) == {}
+    # A bad query value does not override a good remembered one.
+    good = {'eq_run_list': 'per_page=25&all=1'}
+    assert run_list_params({'per_page': 'abc', 'all': 'yes'}, cookies=good) == {'per_page': '25', 'all': '1'}
+    assert run_list_params({'per_page': '8', 'page': '2'}, cookies=good) == {'per_page': '8', 'all': '1', 'page': '2'}
+
+
+def test_insights_row_orders_dimension_pills_and_shows_a_dash_for_none():
+    from evaluatorq.dashboard.insights_views import InsightsRunRow
+    from evaluatorq.dashboard.view import _insights_row
+
+    row = InsightsRunRow(
+        rid='r', name='r', when=None, stage='', status='completed', stages=(),
+        dimensions=('sentiment', 'custom', 'intent', 'failure'), top_clusters=1, subclusters=2, traces=20, cost=None, error=False,
+    )
+    html = _insights_row(row)
+    order = [html.index(f'dim-{key}"') for key in ('intent', 'failure', 'sentiment', 'custom')]
+    assert order == sorted(order)
+
+    empty = _insights_row(InsightsRunRow(**{**row.__dict__, 'dimensions': ()}))
+    assert '<span class="rg-broke-n is-none">—</span>' in empty
+    assert 'None' not in empty
+
+
+def test_stage_track_reads_left_to_right_for_a_setup_failure(tmp_path):
+    from evaluatorq.dashboard.insights_views import _stage_rows
+
+    writer = _manifest(tmp_path, 'early', 'early failure')
+    writer.start_stage('setup')
+    writer.fail('no credentials', stage='setup')
+
+    rows = _stage_rows(writer.manifest)
+
+    assert [(name, status) for name, _, status in rows] == [
+        ('setup', 'error'),
+        ('population', 'skipped'),
+        ('summary', 'skipped'),
+        ('write', 'skipped'),
+    ]
+
+
+def _halted_manifest(tmp_path):
+    writer = _manifest(tmp_path, 'halted', 'halted run')
+    writer.start_stage('population')
+    writer.fail('no traces', stage='population')
+    now = datetime.now(timezone.utc)
+    # `write` still runs after a failure and records itself as completed.
+    writer.manifest.stages.append(StageRecord(name='write', status=ManifestStatus.COMPLETED, started_at=now, ended_at=now))
+    return writer
+
+
+def test_stage_rows_report_the_recorded_statuses_for_the_progress_page(tmp_path):
+    from evaluatorq.dashboard.insights_views import _stage_rows
+
+    rows = _stage_rows(_halted_manifest(tmp_path).manifest)
+
+    assert [(name, status) for name, _, status in rows] == [
+        ('population', 'error'),
+        ('summary', 'skipped'),
+        ('write', 'completed'),
+    ]
+
+
+def test_run_list_shows_write_after_a_failure_as_skipped(tmp_path, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _halted_manifest(tmp_path)
+
+    text = TestClient(build_app()).get('/insights').text
+
+    assert 'Save run: skipped' in text and 'Save run: completed' not in text
+    assert 'Load traces: error' in text
+
+
+def _dimension_manifest(tmp_path, failing: str):
+    writer = start_manifest(
+        run_id='run-1',
+        surface='insights',
+        run_name='minimal run',
+        runs_dir=tmp_path / 'insights-runs',
+        planned_stages=['population', 'dimension:intent', 'dimension:failure', 'dimension:sentiment', 'write'],
+        stage_labels={'population': 'Load traces', 'write': 'Save run'},
+    )
+    for name in ('population', 'dimension:intent', 'dimension:failure', 'dimension:sentiment'):
+        writer.start_stage(name)
+        if name == f'dimension:{failing}':
+            writer.fail('boom', stage=name)
+        else:
+            writer.end_stage(name)
+    return writer
+
+
+def test_run_list_keeps_finished_dimensions_green_when_one_dimension_failed(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    run = minimal_run.model_copy(update={'status': 'error'})
+    _write_run(tmp_path, run)
+    _dimension_manifest(tmp_path, 'failure')
+
+    text = TestClient(build_app()).get('/insights').text
+
+    assert 'Cluster Failure: error' in text
+    assert 'Cluster Intent: completed' in text
+    # Only intent was saved with the run: it stays done, the dimension that finished unsaved reads skipped.
+    assert 'Cluster Sentiment: skipped' in text
+    assert 'Save run: skipped' in text
+
+
+def test_progress_page_shows_the_real_stage_statuses_after_a_failure(tmp_path):
+    html = progress(_halted_manifest(tmp_path).manifest)
+
+    assert 'Save run: completed' in html
+
+
+def test_failed_run_row_shows_requested_dimension_pills_and_dashes(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    failed = minimal_run.model_copy(update={'status': 'error', 'dimensions': {}, 'counts': {'n_traces': 0}, 'traces': []})
+    _write_run(tmp_path, failed)
+
+    text = TestClient(build_app()).get('/insights').text
+
+    for key in minimal_run.config.dimensions:
+        assert f'dim-{key}"' in text
+    assert '<span class="rg-num" title="Top-level clusters across every dimension">—</span>' in text
+    assert '<span class="rg-num rg-cases">—</span>' in text
+
+
+def test_kpis_count_every_run_while_only_the_list_is_filtered(tmp_path, minimal_run, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    _write_run(tmp_path, minimal_run, 'insights_small.json')  # two traces, hidden by default
+    big = minimal_run.model_copy(update={'run_id': 'run-big', 'run_name': 'big run', 'counts': {'n_traces': 40}})
+    _write_run(tmp_path, big, 'insights_big.json')
+    client = TestClient(build_app())
+
+    hidden = client.get('/insights?all=0').text
+    shown = client.get('/insights?all=1').text
+
+    def kpi(text: str, label: str) -> str:
+        return re.search(rf'<div class="kpi-value">([^<]*)</div><div class="kpi-label">{label}</div>', text).group(1)
+
+    assert '1 of 2 runs' in hidden
+    for label in ('Runs', 'Traces analysed', 'Top clusters'):
+        assert kpi(hidden, label) == kpi(shown, label)
+    assert kpi(hidden, 'Traces analysed') == '42'
+    assert 'Total 2 runs' not in hidden and 'Total 1 run' not in hidden
+
+
+def test_run_list_page_size_cookie_is_shared_across_surfaces(tmp_path, monkeypatch):
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    client = TestClient(build_app())
+
+    assert client.get('/?surface=redteam&per_page=25').status_code == 200
+    assert unquote(client.cookies.get('eq_run_list') or '') == 'per_page=25'
+    from evaluatorq.dashboard import app as app_module
+
+    seen = []
+    real = app_module.run_paging
+    monkeypatch.setattr(app_module, 'run_paging', lambda params: seen.append(dict(params)) or real(params))
+    client.get('/?surface=sim')
+    assert seen[-1].get('per_page') == '25'
+
+
+def test_run_lists_default_to_15_a_page_and_read_the_remembered_size():
+    from evaluatorq.dashboard.view import run_list_params, run_paging
+
+    assert run_paging({}) == (1, 15)
+    assert run_paging(run_list_params({}, cookies={'eq_run_list': 'per_page=25'})) == (1, 25)
+    assert run_paging(run_list_params({'per_page': '8'}, cookies={'eq_run_list': 'per_page=25'})) == (1, 8)
 
 
 def test_run_overview_flags_spend_from_runs_saved_before_priced_calls(tmp_path, minimal_run, monkeypatch):
@@ -1021,7 +1296,7 @@ def test_run_overview_flags_spend_from_runs_saved_before_priced_calls(tmp_path, 
 
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
     legacy = Usage(input_tokens=10, output_tokens=5, total_cost=0.5, calls=3, priced_calls=0)
-    _write_run(tmp_path, minimal_run.model_copy(update={'cost_by_stage': {'summary': legacy}}))
+    _write_run(tmp_path, _analysed(minimal_run.model_copy(update={'cost_by_stage': {'summary': legacy}})))
 
     html = TestClient(build_app()).get('/insights').text
 
