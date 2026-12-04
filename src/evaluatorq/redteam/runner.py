@@ -28,10 +28,10 @@ from evaluatorq.common.llm_client import (
     resolve_orq_credential,
     resolve_results_base_url,
 )
-from evaluatorq.common.llm_limit import llm_concurrency_limit
+from evaluatorq.common.llm_limit import active_llm_parallelism, llm_concurrency_limit
 from evaluatorq.common.messages import coerce_content_text
 from evaluatorq.common.model_catalogue import validate_reasoning_effort
-from evaluatorq.common.model_roles import model_source
+from evaluatorq.common.model_roles import model_source, role_model
 from evaluatorq.common.parallelism import resolve_datapoint_parallelism
 from evaluatorq.common.recommendations import resolve_recommendations
 from evaluatorq.common.replay import REPLAY_VERSION, REPLAY_VERSION_KEY
@@ -85,6 +85,7 @@ from evaluatorq.redteam.contracts import (
     AttackTechnique,
     DeliveryMethod,
     LLMConfig,
+    ModelRole,
     Pipeline,
     PipelineStage,
     RedTeamRecommendationConfig,
@@ -115,6 +116,7 @@ from evaluatorq.redteam.replay import DATAPOINTS_KEY as REPLAY_DATAPOINTS_KEY
 from evaluatorq.redteam.replay import RUN_CONFIG_KEY as REPLAY_RUN_CONFIG_KEY
 from evaluatorq.redteam.replay import RedTeamReplay, load_redteam_replay
 from evaluatorq.redteam.reports.recommendations import generate_focus_area_recommendations
+from evaluatorq.redteam.run_settings import build_run_settings, stamp_result_models
 from evaluatorq.redteam.runtime.jobs import (
     _build_messages,
     _sanitize_job_name,
@@ -283,6 +285,65 @@ def _restore_replayed_backtracks(llm_config: LLMConfig | None, replay: RedTeamRe
     return (llm_config or LLMConfig()).model_copy(update={'max_backtracks': replay.max_backtracks})
 
 
+def _restore_replayed_models(
+    llm_config: LLMConfig | None, replay: RedTeamReplay | None
+) -> tuple[LLMConfig | None, frozenset[ModelRole]]:
+    """Run a replay on the attacker and judges the stored run used, unless the caller chose them.
+
+    The attacker model always reads as set on an `LLMConfig` (a validator fills it from the smart role), so
+    an attacker equal to the role default counts as not chosen, the same rule `redteam_models` labels by.
+    Returns the config and the roles it restored, so the new run file can say where those models came from.
+    """
+    stored = replay.run_settings if replay is not None else None
+    if replay is None or stored is None:
+        return llm_config, frozenset()
+    config = llm_config or LLMConfig()
+    update: dict[str, Any] = {}
+    roles: set[ModelRole] = set()
+    restored: list[str] = []
+    attack_model = stored.model_for('attacker')
+    attacker_is_default = config.attacker.model == role_model('smart', task='redteam.attacker')
+    if attack_model and attacker_is_default and attack_model != config.attacker.model:
+        update['attacker'] = config.attacker.model_copy(update={'model': attack_model})
+        roles.add('attacker')
+        restored.append(f'attacker {attack_model}')
+    evaluator = config.evaluator
+    chosen = evaluator.model_fields_set
+    judges = stored.models_for('judge')
+    judges_chosen = bool({'model', 'judges'} & chosen)
+    evaluator_update: dict[str, Any] = {}
+    if judges and not judges_chosen and judges != list(evaluator.judges):
+        # `model` is set alongside `judges`: model_copy skips the validator that keeps them in step, and the
+        # judge call reads `model` first.
+        evaluator_update = {'model': judges[0], 'judges': judges}
+        panel = {
+            'min_successful_judges': stored.min_successful_judges,
+            'repetitions': stored.judge_repetitions,
+            'strict_panel': stored.strict_panel,
+        }
+        evaluator_update.update({k: v for k, v in panel.items() if v is not None and k not in chosen})
+        roles.add('judge')
+        restored.append(f'judges {", ".join(judges)}')
+    replacements = stored.models_for('replacement_judge')
+    if (
+        judges
+        and not judges_chosen
+        and 'replacement_judges' not in chosen
+        and replacements != list(evaluator.replacement_judges)
+    ):
+        evaluator_update['replacement_judges'] = replacements
+        if replacements:
+            roles.add('replacement_judge')
+            restored.append(f'replacement judges {", ".join(replacements)}')
+    if evaluator_update:
+        update['evaluator'] = evaluator.model_copy(update=evaluator_update)
+    if not update:
+        return llm_config, frozenset()
+    if restored:
+        logger.info(f'Replay uses the models of {replay.path.name}: {"; ".join(restored)}. Pass a model to override.')
+    return config.model_copy(update=update), frozenset(roles)
+
+
 def _backtracking_warnings(results: list[RedTeamResult], *, max_backtracks: int) -> list[str]:
     """Report a backtracking setting that applied to nothing, or turns where the keep-or-erase decision failed."""
     if max_backtracks == 0:
@@ -447,6 +508,8 @@ async def _send_cleaned_results(
             report.rows_created = response.rows_created
             if response.experiment_url:
                 report.experiment_url = response.experiment_url
+            if response.workspace_key:
+                report.workspace_key = response.workspace_key
     except Exception:
         # With raise_on_error=False the upload call swallows its own errors, so
         # anything landing here is a bug in the diagnostics block above — keep
@@ -1694,6 +1757,7 @@ async def red_team(
         trace_datapoints if trace_datapoints is not None else replay.datapoints if replay is not None else None,
     )
     llm_config = _restore_replayed_backtracks(llm_config, replay)
+    llm_config, replayed_roles = _restore_replayed_models(llm_config, replay)
     llm_client = as_llm_client(llm_client)
 
     # Build or merge config -------------------------------------------------
@@ -1852,6 +1916,35 @@ async def red_team(
             _fold_post_processing_usage(report=report, post_processing_usages=post_processing_usages)
 
             report.add_pipeline_warnings(*_backtracking_warnings(report.results, max_backtracks=config.max_backtracks))
+
+            stamp_result_models(report, attack_model=attack_model, judge_model=evaluator_model)
+            report.token_usage_summary = report.summary.token_usage_total
+            report.run_settings = build_run_settings(
+                report=report,
+                config=config,
+                mode=resolved_mode,
+                replay_file=replay.path.name if replay is not None else None,
+                replayed_roles=replayed_roles,
+                dataset=dataset,
+                max_turns=resolved_max_turns,
+                max_per_category=max_per_category,
+                max_dynamic_datapoints=max_dynamic_datapoints,
+                max_static_datapoints=max_static_datapoints,
+                generate_strategies=generate_strategies,
+                generated_strategy_count=generated_strategy_count,
+                strategies=sorted(resolved_strategy_names) if resolved_strategy_names is not None else None,
+                attack_techniques=sorted(map(str, resolved_attack_techniques))
+                if resolved_attack_techniques is not None
+                else None,
+                delivery_methods=sorted(map(str, resolved_delivery_methods))
+                if resolved_delivery_methods is not None
+                else None,
+                attacker_instructions=attacker_instructions,
+                datapoint_parallelism=datapoint_parallelism,
+                llm_parallelism=active_llm_parallelism(),
+                recommendations=recommendation_config is not None,
+                executive_summary=generate_executive_summary,
+            )
 
             persisted = _persist_and_index_run(
                 report=report,

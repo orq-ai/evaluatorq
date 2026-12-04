@@ -1574,6 +1574,9 @@ _SIM_REPORT_CSS = """
 .report-aligned table tbody td:not(:first-child) {
     text-align: right; font-variant-numeric: tabular-nums;
 }
+.report-aligned .rt-models table thead th,
+.report-aligned .rt-models table tbody td { text-align: left; vertical-align: top; }
+.report-aligned .rt-models code { white-space: nowrap; }
 
 /* ---- Turn quality tab (spec §Turn) ---- */
 /* Line chart legend (report_kit.line_chart) */

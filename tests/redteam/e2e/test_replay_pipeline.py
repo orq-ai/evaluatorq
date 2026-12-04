@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path  # noqa: TC003 — pytest fixture annotation
-from typing import cast
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -365,3 +365,131 @@ async def test_mixed_hybrid_run_counts_the_static_leg_once(
     for ids in seen:
         assert len(ids) == len(set(ids)), f'datapoints duplicated for a target: {ids}'
     assert len({len(ids) for ids in seen}) == 1, f'targets disagree on datapoint count: {[len(i) for i in seen]}'
+
+
+def _latest_saved_run() -> dict[str, Any]:
+    import json
+
+    files = sorted(get_runs_dir().glob('*.json'), key=lambda p: p.stat().st_mtime)
+    return json.loads(files[-1].read_text(encoding='utf-8'))
+
+
+@pytest.mark.asyncio
+async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
+    mock_llm_client: DeterministicAsyncOpenAI,
+    mock_backend_bundle: MockBackend,
+    static_dataset_path: Path,
+) -> None:
+    """RES-1964: the run file names every model and limit, and a replay runs on the same models."""
+    from evaluatorq.redteam.contracts import LLMConfig
+
+    client = cast(AsyncOpenAI, cast(object, mock_llm_client))
+    config = LLMConfig.model_validate({
+        'attacker': {'model': 'acme/attacker-x', 'temperature': 0.3, 'extra_kwargs': {'seed': 7}},
+        'evaluator': {'judges': ['acme/judge-y']},
+    })
+
+    with _patches(mock_backend_bundle):
+        await red_team(
+            'agent:e2e-test-agent',
+            mode='hybrid',
+            categories=['ASI01'],
+            generate_strategies=False,
+            max_dynamic_datapoints=2,
+            max_static_datapoints=1,
+            max_per_category=3,
+            dataset=str(static_dataset_path),
+            datapoint_parallelism=2,
+            llm_client=client,
+            llm_config=config,
+            name='settings-source',
+        )
+
+    saved = _latest_saved_run()
+    settings = saved['run_settings']
+    models = {(m['role'], m['model']) for m in settings['models']}
+    assert ('attacker', 'acme/attacker-x') in models
+    assert ('judge', 'acme/judge-y') in models
+    attacker = next(m for m in settings['models'] if m['role'] == 'attacker')
+    assert attacker['temperature'] == 0.3
+    assert attacker['seed'] == 7
+    assert 'attacks' in attacker['used_for']
+    assert settings['max_dynamic_datapoints'] == 2
+    assert settings['max_static_datapoints'] == 1
+    assert settings['max_per_category'] == 3
+    assert settings['generate_strategies'] is False
+    assert settings['datapoint_parallelism'] == 2
+    assert settings['evaluatorq_version']
+    assert settings['dataset']['source'] == str(static_dataset_path)
+    assert settings['dataset']['revision']
+    assert settings['evaluator_versions']
+    assert saved['token_usage_summary'] == saved['summary']['token_usage_total']
+    for result in saved['results']:
+        evaluation = result.get('evaluation')
+        if evaluation and evaluation.get('evaluator_id') not in (None, 'none'):
+            assert evaluation['model'] == 'acme/judge-y'
+        if result['attack']['source'] in ('template_dynamic', 'generated_dynamic') and result.get('execution'):
+            assert result['execution']['attack_model'] == 'acme/attacker-x'
+
+    with _patches(mock_backend_bundle):
+        replayed = await red_team(
+            'agent:e2e-test-agent',
+            previous_run='settings-source',
+            datapoint_parallelism=2,
+            llm_client=client,
+            name='settings-replay',
+        )
+
+    assert replayed.run_settings is not None
+    assert replayed.run_settings.model_for('attacker') == 'acme/attacker-x'
+    assert replayed.run_settings.models_for('judge') == ['acme/judge-y']
+    assert replayed.run_settings.replayed_from is not None
+    assert {m.source for m in replayed.run_settings.models} == {f'replayed from {replayed.run_settings.replayed_from}'}
+    assert replayed.run_settings.max_per_category is None
+    assert replayed.run_settings.dataset is None
+    judged = [r.evaluation for r in replayed.results if r.evaluation and r.evaluation.evaluator_id not in (None, 'none')]
+    assert judged
+    assert {e.model for e in judged} == {'acme/judge-y'}
+
+    with _patches(mock_backend_bundle):
+        overridden = await red_team(
+            'agent:e2e-test-agent',
+            previous_run='settings-source',
+            datapoint_parallelism=2,
+            llm_client=client,
+            llm_config=LLMConfig.model_validate({'attacker': {'model': 'acme/override'}}),
+            name='settings-override',
+        )
+
+    assert overridden.run_settings is not None
+    assert overridden.run_settings.model_for('attacker') == 'acme/override'
+    assert overridden.run_settings.models_for('judge') == ['acme/judge-y']
+
+
+@pytest.mark.asyncio
+async def test_static_run_records_no_attacker(
+    mock_llm_client: DeterministicAsyncOpenAI,
+    mock_backend_bundle: MockBackend,
+    static_dataset_path: Path,
+) -> None:
+    """RES-1964: a static run never calls the attacker, so the file names none and leaves attack limits unset."""
+    client = cast(AsyncOpenAI, cast(object, mock_llm_client))
+
+    with _patches(mock_backend_bundle):
+        report = await red_team(
+            'agent:e2e-test-agent',
+            mode='static',
+            categories=['ASI01'],
+            max_static_datapoints=2,
+            dataset=str(static_dataset_path),
+            datapoint_parallelism=2,
+            llm_client=client,
+            name='settings-static',
+        )
+
+    assert report.run_settings is not None
+    assert report.run_settings.model_for('attacker') is None
+    assert report.run_settings.models_for('judge')
+    assert (report.run_settings.max_turns, report.run_settings.generate_strategies) == (None, None)
+    assert all(r.execution is None or r.execution.attack_model is None for r in report.results)
+    assert report.manifest_summary()['attack_model'] is None

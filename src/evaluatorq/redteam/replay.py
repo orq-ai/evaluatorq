@@ -16,8 +16,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
+from pydantic import ValidationError
+
 from evaluatorq.common.replay import ReplayError, load_run_payload
-from evaluatorq.redteam.contracts import Pipeline, Vulnerability, is_known_open_value, known_open_values
+from evaluatorq.redteam.contracts import (
+    Pipeline,
+    RunSettings,
+    Vulnerability,
+    is_known_open_value,
+    known_open_values,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -52,6 +61,9 @@ class RedTeamReplay:
     max_backtracks: int | None = None
     """Erasures per attack the original run allowed, restored so a before/after
     comparison does not change the attack behaviour along with the agent."""
+    run_settings: RunSettings | None = None
+    """Models and settings the original run recorded; None for runs saved before RES-1964
+    or when the stored block no longer parses."""
 
 
 def _looks_like_a_simulation_run(payload: dict[str, Any], rows: list[Any]) -> bool:
@@ -166,4 +178,17 @@ def load_redteam_replay(reference: str, runs_dir: Path) -> RedTeamReplay:
         max_turns=max_turns if isinstance(max_turns, int) else None,
         attacker_instructions=instructions if isinstance(instructions, str) else None,
         max_backtracks=max_backtracks if isinstance(max_backtracks, int) else None,
+        run_settings=_stored_settings(payload, path.name),
     )
+
+
+def _stored_settings(payload: dict[str, Any], file_name: str) -> RunSettings | None:
+    """The run's ``run_settings`` block, or None when it is absent or no longer parses."""
+    raw = payload.get('run_settings')
+    if raw is None:
+        return None
+    try:
+        return RunSettings.model_validate(raw)
+    except ValidationError as exc:
+        logger.warning(f'{file_name}: stored run_settings do not parse, so the replay uses the current models: {exc}')
+        return None
