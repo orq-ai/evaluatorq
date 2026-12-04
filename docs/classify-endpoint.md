@@ -127,7 +127,7 @@ Three things in that snippet are not obvious and bite later if you change them:
 | `raw_content` | The validated response as JSON on success, and the raw wire payload on a `parse` failure, which is the case where you most need it. |
 | `error_kind` | `None` on success; otherwise one of `timeout`, `parse`, `api_connection`, `api_status`, `content_filter`, `unknown`. `content_filter` is a reply the provider's content filter stopped on the structured fallback route; it is not retried. |
 | `error_message` | The provider's text, or the validation error. |
-| `error_exc` | The original exception, which is what the retry section below re-raises. `None` on a `parse` failure. |
+| `error_exc` | The original exception, which is what the retry section below re-raises. `None` on a `parse` failure. On a `content_filter` failure it is the `StructuredGenerationError` wrapper, and the `ContentFilteredError` is its `__cause__`. |
 
 `ClassifyAnswer` fills only the field matching its `type`, and `probabilities`, `confidence` and `legend` are present only when the provider reported them — a `noul` answer typically carries none of the three. A field evaluatorq does not know is kept rather than dropped.
 
