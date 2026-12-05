@@ -932,6 +932,25 @@ def test_wizard_accepts_local_snapshot_and_rejects_raw_sessions(tmp_path: Path) 
         InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
 
 
+def test_wizard_reads_an_unchanged_snapshot_once(tmp_path: Path) -> None:
+    """Continue, the estimate and Start each validate the spec; an unchanged file is parsed only the first time."""
+    import os
+
+    from evaluatorq.trace_finder.models import Snapshot
+
+    path = tmp_path / 'traces.json'
+    path.write_text(Snapshot(traces=(make_trace('local'),)).model_dump_json(), encoding='utf-8')
+    with patch.object(Snapshot, 'model_validate_json', wraps=Snapshot.model_validate_json) as parse:
+        InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
+        InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
+        assert parse.call_count == 1
+        path.write_text(Snapshot(traces=()).model_dump_json(), encoding='utf-8')
+        os.utime(path, ns=(1, 1))
+        with pytest.raises(ValidationError, match='contains no traces'):
+            InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
+        assert parse.call_count == 2
+
+
 def test_wizard_accepts_documents_only_snapshot(tmp_path: Path) -> None:
     from tests.insights.test_population import make_document
     from evaluatorq.trace_finder.models import Snapshot
