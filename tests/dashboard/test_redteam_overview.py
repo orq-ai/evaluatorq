@@ -385,9 +385,9 @@ class TestRedTeamOverviewPaging:
         roots = _seed_many(tmp_path, 20)
         ov = metrics.redteam_overview(roots, page=99, per_page=8)
         assert ov.page == 3
-        assert [r.name for r in ov.recent] == [r.name for r in metrics.redteam_overview(roots, page=3).recent]
+        assert [r.name for r in ov.recent] == [r.name for r in metrics.redteam_overview(roots, page=3, per_page=8).recent]
         assert ov.total_runs == 20
-        body = TestClient(build_app(roots=roots)).get('/?surface=redteam&page=99').text
+        body = TestClient(build_app(roots=roots)).get('/?surface=redteam&page=99&per_page=8').text
         assert '17&ndash;20 of 20' in body
         assert body.count('class="runs-grid-row"') == 4
 
@@ -399,17 +399,17 @@ class TestRedTeamOverviewPaging:
     def test_per_page_allowlisted(self, tmp_path: Path) -> None:
         roots = _seed_many(tmp_path, 20)
         client = TestClient(build_app(roots=roots))
-        # Bad per_page falls back to the default page size (8 rows shown).
+        # Bad per_page falls back to the default page size (15 rows shown).
         r = client.get('/?surface=redteam&per_page=999')
         assert r.status_code == 200
-        assert r.text.count('class="runs-grid-row"') == 8
+        assert r.text.count('class="runs-grid-row"') == 15
 
     def test_pager_nav_links(self, tmp_path: Path) -> None:
         roots = _seed_many(tmp_path, 20)
         client = TestClient(build_app(roots=roots))
         page1 = client.get('/?surface=redteam&page=1').text
         assert 'Next &rsaquo;' in page1
-        assert 'href="/?surface=redteam&page=2&per_page=8"' in page1
+        assert 'href="/?surface=redteam&page=2&per_page=15"' in page1
         # Prev is disabled (a span, not a link) on page 1.
         assert '<span class="runs-pager-link is-disabled" aria-disabled="true">&lsaquo; Prev</span>' in page1
 

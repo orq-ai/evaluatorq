@@ -87,12 +87,14 @@ from evaluatorq.dashboard.view import (
     oauth_session_field,
     pairwise_overview_body,
     redteam_overview_body,
+    remember_run_list,
     render_filter_form,
     report_actions,
     report_back_link,
     report_broken,
     report_not_found,
     report_view_with_filters,
+    run_list_params,
     run_paging,
     runs_screen_body,
     search_results,
@@ -204,7 +206,7 @@ def _roots(req: Request) -> list[Path] | None:
     return roots
 
 
-def _index(req: Request) -> NotStr:
+def _index(req: Request) -> NotStr | Response:
     roots = _roots(req)
     surface = req.query_params.get('surface') or None
     if surface is None:
@@ -214,7 +216,7 @@ def _index(req: Request) -> NotStr:
     # Simulation, red team and pairwise share the overview layout with surface-specific
     # metrics. Unknown surfaces fall through to an empty run-list screen.
     label = SURFACE_LABELS.get(surface, 'Reports')
-    pg, per_pg = run_paging(req.query_params)
+    pg, per_pg = run_paging(run_list_params(req.query_params, cookies=req.cookies))
     if surface == 'sim':
         body = sim_overview_body(metrics.sim_overview(roots, page=pg, per_page=per_pg))
     elif surface == 'redteam':
@@ -224,7 +226,8 @@ def _index(req: Request) -> NotStr:
     else:
         rows = [r for r in metrics.run_rows(roots) if r.surface == surface]
         body = runs_screen_body(rows, surface)
-    return NotStr(page(label, body, active_surface=surface))
+    response = Response(page(label, body, active_surface=surface), media_type='text/html')
+    return remember_run_list(response, req.query_params, cookies=req.cookies)
 
 
 def _dashboard_css(v: str = '') -> Response:
