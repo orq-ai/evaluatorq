@@ -1011,7 +1011,8 @@ async def models_by_provider(
     ``kind='classify'`` lists the models that serve ``/decisions``, ``'embedding'`` the
     embedding models and ``'chat'`` the chat models. Empty when the catalogue is unavailable, so a caller can fall back to
     free text. Set ``strict=True`` to propagate request errors and raise ``ModelCatalogueError`` for malformed
-    payloads; strict calls reuse successful non-OAuth cache entries and retry failed ones. OAuth results are never cached.
+    payloads; strict calls reuse successful cache entries and retry failed ones. OAuth results are kept for a minute
+    (`_OAUTH_CARDS_TTL_S`), not for the process, and `forget_catalogue` drops them.
     """
     # `_parse_catalogue` files each entry under its bare and its qualified key with
     # the same ModelInfo object; the qualified key is the longer of the two.
