@@ -149,8 +149,8 @@ def _run_row(
     if status == 'error':
         stages = _after_failure(stages, run)
     usage = sum_structured_usage(list(run.cost_by_stage.values())) if run is not None else None
-    # A failed run saved only the dimensions that finished, so fall back to the ones it asked for.
-    dimensions = (tuple(run.dimensions) or tuple(run.config.dimensions)) if run is not None else None
+    # The requested dimensions: a failed run saved only the ones that finished.
+    dimensions = tuple(run.config.dimensions) if run is not None else None
     row = InsightsRunRow(
         rid=run_id,
         name=label,

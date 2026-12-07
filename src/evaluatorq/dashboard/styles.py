@@ -634,7 +634,7 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .run-filter .btn-secondary { height:28px; font-size:12.5px; white-space:nowrap; }
 .rg-sub.is-failed { color:var(--red-700); font-weight:500; }
 .rg-stages { display:flex; align-items:center; width:100%; margin:0; padding:0; list-style:none; }
-.rg-stages li { position:relative; flex:0 0 16px; height:9px; }
+.rg-stages li { position:relative; flex:0 1 16px; min-width:9px; height:9px; }
 .rg-stages li::before { content:''; display:none; position:absolute; top:50%; left:0; right:0; height:2px; transform:translateY(-50%); background:var(--border-default); }
 .rg-stages li:last-child { flex:0 0 7px; }
 /* A line joins a reached stage to the next one; nothing is drawn into or between skipped stages. */

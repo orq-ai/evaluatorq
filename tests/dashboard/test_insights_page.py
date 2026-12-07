@@ -1247,6 +1247,18 @@ def test_failed_run_row_shows_requested_dimension_pills_and_dashes(tmp_path, min
     assert '<span class="rg-num rg-cases">—</span>' in text
 
 
+def test_failed_run_row_shows_every_requested_dimension_when_some_were_saved(tmp_path, minimal_run, monkeypatch):
+    """A run that failed after saving one dimension still shows a pill for each dimension it asked for."""
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    config = minimal_run.config.model_copy(update={'dimensions': ['intent', 'failure', 'sentiment']})
+    _write_run(tmp_path, minimal_run.model_copy(update={'status': 'error', 'config': config}))
+
+    text = TestClient(build_app()).get('/insights?all=1').text
+
+    for key in ('intent', 'failure', 'sentiment'):
+        assert f'dim-{key}"' in text
+
+
 def test_kpis_count_every_run_while_only_the_list_is_filtered(tmp_path, minimal_run, monkeypatch):
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
     _write_run(tmp_path, minimal_run, 'insights_small.json')  # two traces, hidden by default
