@@ -3,10 +3,12 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from openai import BadRequestError
+from openai import BadRequestError, ContentFilterFinishReasonError
 from pydantic import BaseModel
 
+from evaluatorq.common.content_filter import is_content_filter_error
 from evaluatorq.common.llm_call import execute_chat_parse
+from evaluatorq.common.llm_errors import ContentFilteredError
 
 
 class _V(BaseModel):
@@ -81,3 +83,18 @@ async def test_parse_drops_reasoning_effort_and_retries_once():
     assert parsed.value is True
     assert client.chat.completions.parse.call_count == 2
     assert "reasoning_effort" not in client.chat.completions.parse.call_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_content_filtered_reply_raises_the_project_error_without_retrying():
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(side_effect=ContentFilterFinishReasonError())
+
+    with pytest.raises(ContentFilteredError, match="content filter of model 'm'") as excinfo:
+        await execute_chat_parse(
+            client=client, model="m", messages=[], span=None, timeout_s=5.0, response_model=_V,
+        )
+
+    assert is_content_filter_error(excinfo.value)
+    assert isinstance(excinfo.value.__cause__, ContentFilterFinishReasonError)
+    assert client.chat.completions.parse.await_count == 1

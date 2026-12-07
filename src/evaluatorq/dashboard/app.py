@@ -34,6 +34,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlencode
 
 import httpx
 from fasthtml.core import FastHTML, NotStr
@@ -51,7 +52,7 @@ from evaluatorq.common.llm_errors import status_code as sdk_status_code
 from evaluatorq.common.orq_client import OrqProfile, close_orq_client, list_orq_profiles
 from evaluatorq.dashboard import library, metrics, model_choices, report_tabs
 from evaluatorq.dashboard.apply_ui import register_apply_routes
-from evaluatorq.dashboard.auth import build_auth_clients, resolve_dashboard_auth
+from evaluatorq.dashboard.auth import auth_or_reason, build_auth_clients, resolve_dashboard_auth
 from evaluatorq.dashboard.compression_inspector import register_compression_inspector_routes
 from evaluatorq.dashboard.filter_request import parse_selections
 from evaluatorq.dashboard.filters import FILTERS, apply_or_all
@@ -79,7 +80,6 @@ from evaluatorq.dashboard.trace_finder.sessions import TraceSessionMiddleware
 from evaluatorq.dashboard.ui_components import stylesheet_asset
 from evaluatorq.dashboard.view import (
     MODEL_FIELDS,
-    RUN_PAGE_SIZES,
     SURFACE_LABELS,
     experiment_overview_body,
     filter_fragment,
@@ -87,6 +87,7 @@ from evaluatorq.dashboard.view import (
     model_field_source,
     oauth_scope_field,
     oauth_session_field,
+    pairwise_overview_body,
     redteam_overview_body,
     render_filter_form,
     report_actions,
@@ -94,6 +95,7 @@ from evaluatorq.dashboard.view import (
     report_broken,
     report_not_found,
     report_view_with_filters,
+    run_paging,
     runs_screen_body,
     search_results,
     settings_body,
@@ -119,22 +121,6 @@ _STATIC_DIR = Path(__file__).parent / 'static'
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-
-def _paging(req: Request) -> tuple[int, int]:
-    """Parse ``?page=`` / ``?per_page=`` into a (page, per_page) pair. Bad input
-    falls back to page 1 and the default page size; ``per_page`` is allow-listed."""
-    try:
-        page = max(1, int(req.query_params.get('page', 1)))
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        per_page = int(req.query_params.get('per_page', RUN_PAGE_SIZES[0]))
-    except (TypeError, ValueError):
-        per_page = RUN_PAGE_SIZES[0]
-    if per_page not in RUN_PAGE_SIZES:
-        per_page = RUN_PAGE_SIZES[0]
-    return page, per_page
 
 
 _CSV_FORMULA_LEAD = ('=', '+', '-', '@', '\t', '\r')
@@ -227,16 +213,18 @@ def _index(req: Request) -> NotStr:
         # Combined Dashboard landing — aggregates across all run stores.
         body = landing_body(metrics.landing(roots))
         return NotStr(page('Dashboard', body, active_nav='dashboard'))
-    # Simulation and red team share the overview layout with surface-specific
+    # Simulation, red team and pairwise share the overview layout with surface-specific
     # metrics. Unknown surfaces fall through to an empty run-list screen.
     label = SURFACE_LABELS.get(surface, 'Reports')
-    pg, per_pg = _paging(req)
+    pg, per_pg = run_paging(req.query_params)
     if surface == 'sim':
         body = sim_overview_body(metrics.sim_overview(roots, page=pg, per_page=per_pg))
     elif surface == 'redteam':
         body = redteam_overview_body(metrics.redteam_overview(roots, page=pg, per_page=per_pg))
     elif surface == 'experiment':
         body = experiment_overview_body(metrics.experiment_overview(roots, page=pg, per_page=per_pg))
+    elif surface == 'pairwise':
+        body = pairwise_overview_body(metrics.pairwise_overview(roots, page=pg, per_page=per_pg))
     else:
         rows = [r for r in metrics.run_rows(roots) if r.surface == surface]
         body = runs_screen_body(rows, surface)
@@ -265,16 +253,9 @@ async def _auth_status(req: Request) -> JSONResponse:
     """Verify the selected dashboard credential for the startup toast."""
 
     settings = effective_settings()
-    try:
-        auth = await asyncio.to_thread(resolve_dashboard_auth, settings)
-    except (OSError, RuntimeError, ValueError) as exc:
-        return JSONResponse({'status': 'action', 'method': settings.orq_auth_method, 'message': str(exc)})
-    if auth.method == 'environment' and not auth.api_key:
-        return JSONResponse({
-            'status': 'action',
-            'method': auth.method,
-            'message': 'ORQ_API_KEY is not set. Choose an authentication method in Settings.',
-        })
+    auth, reason = await asyncio.to_thread(auth_or_reason, lambda: resolve_dashboard_auth(settings))
+    if auth is None:
+        return JSONResponse({'status': 'action', 'method': settings.orq_auth_method, 'message': reason})
     orq = None
     llm = None
     try:
@@ -872,12 +853,15 @@ def _search(req: Request) -> NotStr:
     return NotStr(search_results(library.scan(roots), q))
 
 
-def _pairwise_hero_actions(rid: str, roots: list[Path] | None) -> str:
-    """The hero 'Compare with' control: the other pairwise runs, capped like the overview picker."""
-    from evaluatorq.dashboard.view import run_compare_control
+def _compare_menu(rid: str, surface: Literal['sim', 'pairwise'], roots: list[Path] | None) -> str:
+    """The report hero's compare menu: earlier runs to suggest, then any other run of *surface*."""
+    from evaluatorq.dashboard.compare_suggest import MAX_CANDIDATES, candidates, suggest
+    from evaluatorq.dashboard.view import compare_menu
 
-    choices = [(c.id, c.name) for c in library.scan(roots) if c.surface == 'pairwise' and not c.error][:100]
-    return run_compare_control(rid, choices, '/compare/pairwise')
+    cands = candidates(surface, roots)
+    current = next((c for c in cands if c.rid == rid), None)
+    suggestions = suggest(current, cands) if current is not None else []
+    return compare_menu(rid, suggestions, cands[:MAX_CANDIDATES], f'/compare/{surface}/pick')
 
 
 def _report_view(rid: str, req: Request) -> NotStr | Response:
@@ -930,14 +914,7 @@ def _report_view(rid: str, req: Request) -> NotStr | Response:
     # their tabs, so they are no longer appended separately.
 
     if surface == 'sim':
-        from evaluatorq.dashboard.view import run_compare_control
-
-        # Same choice list as the overview picker (sim only, no error runs,
-        # capped); the control itself drops the current run from the options.
-        choices = [(c.id, c.name) for c in library.scan(roots) if c.surface == 'sim' and not c.error][:100]
-        body_html = report_tabs.sim_report_tabs(
-            rid, report_obj, compare_html=run_compare_control(rid, choices, '/compare/sim')
-        )
+        body_html = report_tabs.sim_report_tabs(rid, report_obj, compare_html=_compare_menu(rid, 'sim', roots))
     elif surface == 'redteam':
         body_html = report_tabs.redteam_report_tabs(rid, report_obj)
     elif surface == 'pairwise':
@@ -950,7 +927,7 @@ def _report_view(rid: str, req: Request) -> NotStr | Response:
         body_html = pairwise_tabs.pairwise_report_tabs(
             rid,
             report_obj,
-            hero_actions_html=_pairwise_hero_actions(rid, roots),
+            compare_html=_compare_menu(rid, 'pairwise', roots),
             focus=focus,
         )
     else:
@@ -1030,7 +1007,8 @@ async def _report_filter(rid: str, req: Request) -> NotStr | Response:
     # content (tables, charts) tracks the filter, not just the HTMX panels.
 
     if surface == 'sim':
-        body_html = await asyncio.to_thread(report_tabs.sim_report_tabs, rid, report_obj, filtered)
+        menu = await asyncio.to_thread(_compare_menu, rid, 'sim', roots)
+        body_html = await asyncio.to_thread(report_tabs.sim_report_tabs, rid, report_obj, filtered, menu)
     elif surface == 'redteam':
         from evaluatorq.redteam.reports.converters import rebuild_filtered_report
 
@@ -1039,12 +1017,9 @@ async def _report_filter(rid: str, req: Request) -> NotStr | Response:
     elif surface == 'pairwise':
         from evaluatorq.dashboard import pairwise_tabs
 
+        menu = await asyncio.to_thread(_compare_menu, rid, 'pairwise', roots)
         body_html = await asyncio.to_thread(
-            pairwise_tabs.pairwise_report_tabs,
-            rid,
-            report_obj,
-            filtered,
-            hero_actions_html=_pairwise_hero_actions(rid, roots),
+            pairwise_tabs.pairwise_report_tabs, rid, report_obj, filtered, compare_html=menu
         )
     else:
         body_html = adapter.body_from_results(report_obj, filtered)
@@ -1336,6 +1311,22 @@ def build_app(roots: list[Path] | None = None) -> FastHTML:
     # Routes: GET /compare/sim*  — side-by-side sim run comparison
     # ------------------------------------------------------------------
     register_sim_compare_routes(app, roots)
+
+    @app.get('/compare/{surface}/pick')
+    def compare_pick(req: Request, surface: str) -> Response:
+        """Two picked runs, in any order: the older is A (baseline), the newer B."""
+        from evaluatorq.dashboard.sim_compare import error_page
+
+        if surface not in ('sim', 'pairwise'):
+            return Response('Not found', status_code=404)
+        rids = list(dict.fromkeys(req.query_params.getlist('r')))
+        if len(rids) != 2:
+            return error_page('Pick two different runs to compare.', 400, surface)
+        made = {c.id: c.created_at for c in library.scan(_roots(req)) if c.id in rids}
+        if len(made) == 2:
+            rids.sort(key=lambda rid: made[rid])
+        return RedirectResponse(f'/compare/{surface}?{urlencode({"a": rids[0], "b": rids[1]})}', status_code=303)
+
     register_pairwise_compare_routes(app, roots)
 
     # ------------------------------------------------------------------
@@ -1348,6 +1339,13 @@ def build_app(roots: list[Path] | None = None) -> FastHTML:
     # ------------------------------------------------------------------
     register_insights_routes(app)
     register_compression_inspector_routes(app)
+
+    # ------------------------------------------------------------------
+    # Routes: /models — Pareto view over the Orq model catalogue
+    # ------------------------------------------------------------------
+    from evaluatorq.dashboard.models_views import register_models_routes
+
+    register_models_routes(app)
 
     # Register static file handler LAST so its catch-all /{fname}.{ext} does not
     # intercept the download routes above. Serve under /static/ to match the page

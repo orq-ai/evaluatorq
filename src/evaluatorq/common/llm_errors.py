@@ -25,6 +25,26 @@ TIMEOUT_ERRORS: tuple[type[BaseException], ...] = (openai.APITimeoutError,)
 BAD_REQUEST_ERRORS: tuple[type[BaseException], ...] = (openai.BadRequestError,)
 SDK_ERRORS: tuple[type[BaseException], ...] = (openai.OpenAIError,)
 
+
+class ContentFilteredError(Exception):
+    """A structured-output reply that the provider ended with ``finish_reason='content_filter'``.
+
+    `llm_call.execute_chat_parse` raises this in place of the SDK's
+    ``ContentFilterFinishReasonError``, so its callers handle one project class.
+    The SDK error carries no completion, so the usage of the blocked call is not
+    available here.
+    """
+
+    code = 'content_filter'
+
+
+# A content-filtered ``.parse()`` reply: the SDK's client-side error, for code that
+# calls ``.parse()`` directly, and the project error `execute_chat_parse` raises.
+CONTENT_FILTER_FINISH_ERRORS: tuple[type[BaseException], ...] = (
+    openai.ContentFilterFinishReasonError,
+    ContentFilteredError,
+)
+
 # Gate on installation, not importability: an installed but broken anthropic fails loudly here.
 if importlib.util.find_spec('anthropic') is not None:
     import anthropic
@@ -71,9 +91,11 @@ __all__ = [
     'API_ERRORS',
     'BAD_REQUEST_ERRORS',
     'CONNECTION_ERRORS',
+    'CONTENT_FILTER_FINISH_ERRORS',
     'SDK_ERRORS',
     'STATUS_ERRORS',
     'TIMEOUT_ERRORS',
+    'ContentFilteredError',
     'error_body',
     'error_text',
     'status_code',

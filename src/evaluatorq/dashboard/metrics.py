@@ -961,6 +961,9 @@ _TARGET_LABELS: dict[str, str] = {
     'callback': 'Callback',
 }
 
+# Labels that name a kind of target, not a concrete one: they never identify the agent a run tested.
+GENERIC_TARGET_LABELS = frozenset({*_TARGET_LABELS.values(), 'unknown'})
+
 # Target kind → icon category the view renders ('agent' | 'llm' | 'deployment' | 'other').
 _TARGET_KIND_CATEGORY: dict[str, str] = {
     'orq_agent': 'agent',
@@ -988,7 +991,7 @@ def _split_target(raw: str) -> tuple[str, str] | None:
     return (raw, '')  # no known prefix → treat the whole string as a name
 
 
-def _sim_target(data: dict[str, object]) -> tuple[str, str]:
+def sim_target(data: dict[str, object]) -> tuple[str, str]:
     """Best available (label, icon-kind) for a sim run.
 
     Prefers a concrete identifier when the report carries one — an explicit
@@ -1225,7 +1228,7 @@ def _sim_run_stats(path_str: str, mtime_ns: int) -> _SimRunStats | None:  # mtim
         cost_calls=spend.cost_calls,
         unknown_calls=spend.unknown_calls,
         score=_sim_run_score(data),
-        target=_sim_target(data),
+        target=sim_target(data),
     )
 
 
@@ -1333,6 +1336,11 @@ def sim_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: in
     agg = _sim_aggregate(_roots_key(roots), library.fingerprint(roots))
     page = min(max(1, page), max(1, -(-agg.total_runs // per_page)))
     return replace(agg, recent=agg.recent[(page - 1) * per_page : page * per_page], page=page, per_page=per_page)
+
+
+def sim_run_rows(roots: list[Path] | None = None) -> list[SimRunRow]:
+    """Every sim run row, newest first, from the same cached aggregate as `sim_overview`."""
+    return _sim_aggregate(_roots_key(roots), library.fingerprint(roots)).recent
 
 
 # ---------------------------------------------------------------------------
@@ -1571,4 +1579,149 @@ def redteam_overview(roots: list[Path] | None = None, *, page: int = 1, per_page
     page of ``per_page`` (``total_runs`` carries the full count)."""
     agg = _redteam_aggregate(_roots_key(roots), library.fingerprint(roots))
     page = min(max(1, page), max(1, -(-agg.total_runs // per_page)))  # past the end shows the last page
+    return replace(agg, recent=agg.recent[(page - 1) * per_page : page * per_page], page=page, per_page=per_page)
+
+
+# ---------------------------------------------------------------------------
+# Pairwise overview (run-level, one row per pairwise run)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PairwiseRunRow:
+    """One full pairwise run, as a row of the shared run overview table."""
+
+    rid: str  # report id (row links here)
+    name: str
+    when: datetime
+    label_a: str  # the two systems compared
+    label_b: str
+    comparisons: int
+    decided: int | None  # comparisons the panel decided (a win or a tie); None when the run saved no rollup
+    cost: float | None  # summed comparison cost; None when no comparison recorded one
+    error: bool
+    status: str = 'finished'
+
+
+@dataclass(frozen=True)
+class PairwiseOverview:
+    """Rolled-up Pairwise surface data: KPI cards + recent-runs table."""
+
+    comparisons: int
+    decided: int
+    called_rate: float | None  # decided / comparisons across runs with a rollup
+    judges: int  # distinct judges across every run
+    total_cost: float | None
+    priced_calls: int = 0
+    cost_calls: int = 0
+    unknown_calls: int = 0
+    recent: list[PairwiseRunRow] = field(default_factory=list)  # newest run first, current page
+    total_runs: int = 0
+    page: int = 1
+    per_page: int = 8
+
+
+@dataclass(frozen=True)
+class _PairwiseRunStats:
+    """One pairwise run's contribution to `pairwise_overview`. See `_SimRunStats`."""
+
+    label_a: str
+    label_b: str
+    comparisons: int
+    decided: int | None  # None when the run saved no rollup
+    judges: tuple[str, ...]
+    cost: float | None
+    priced_calls: int
+    cost_calls: int
+    unknown_calls: int
+
+
+@functools.lru_cache(maxsize=4096)
+def _pairwise_run_stats(path_str: str, mtime_ns: int) -> _PairwiseRunStats | None:  # mtime_ns is only the cache key
+    """Distil one pairwise run into overview stats. See `_sim_run_stats`."""
+    try:
+        data = library.read_json_cached(Path(path_str))
+    except (OSError, ValueError):
+        return None
+    entries = _entries(data)
+    usages = [_comparison_usage(entry) for entry in entries]
+    costs = [c for c in (_cost_usd(u) for u in usages) if c is not None]
+    calls = [_cost_calls(u) for u in usages]
+    report = data.get('report')
+    report = report if isinstance(report, dict) else {}
+    comparisons = _as_int(report.get('comparisons')) or len(entries)
+    inconclusive = _as_float_or_none(report.get('inconclusive_rate'))
+    # Same basis as the landing score (`_pairwise_row`): the share of comparisons the panel decided.
+    decided = round(comparisons * (1.0 - inconclusive)) if inconclusive is not None else None
+    judges = data.get('judges')
+    return _PairwiseRunStats(
+        label_a=str(data.get('label_a') or 'A'),
+        label_b=str(data.get('label_b') or 'B'),
+        comparisons=comparisons,
+        decided=decided,
+        judges=tuple(str(j) for j in judges) if isinstance(judges, list) else (),
+        cost=math.fsum(costs) if costs else None,
+        priced_calls=sum(c[0] for c in calls),
+        cost_calls=sum(c[1] for c in calls),
+        unknown_calls=sum(c[2] for c in calls),
+    )
+
+
+@functools.lru_cache(maxsize=4)
+def _pairwise_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, int]) -> PairwiseOverview:
+    """Unpaged pairwise aggregate, cached on fingerprint. See `_sim_aggregate`."""
+    runs: list[PairwiseRunRow] = []
+    costs: list[float] = []
+    judges: set[str] = set()
+    comparisons = decided = rated = 0
+    priced = calls = unknown = 0
+    for card in library.scan([Path(r) for r in roots_key]):
+        if card.surface != 'pairwise' or card.path is None:
+            continue
+        stats = _cached_stats(card.path, _pairwise_run_stats)
+        if stats is None:
+            continue
+        comparisons += stats.comparisons
+        if stats.decided is not None:
+            decided += stats.decided
+            rated += stats.comparisons
+        judges.update(stats.judges)
+        if stats.cost is not None:
+            costs.append(stats.cost)
+        priced += stats.priced_calls
+        calls += stats.cost_calls
+        unknown += stats.unknown_calls
+        runs.append(
+            PairwiseRunRow(
+                rid=card.id,
+                name=card.name,
+                when=card.created_at,
+                label_a=stats.label_a,
+                label_b=stats.label_b,
+                comparisons=stats.comparisons,
+                decided=stats.decided,
+                cost=stats.cost,
+                error=bool(card.error),
+                status=_lifecycle_status(broken=bool(card.error)),
+            )
+        )
+    runs.sort(key=lambda r: r.when, reverse=True)
+    return PairwiseOverview(
+        comparisons=comparisons,
+        decided=decided,
+        called_rate=decided / rated if rated else None,
+        judges=len(judges),
+        total_cost=math.fsum(costs) if costs else None,
+        priced_calls=priced,
+        cost_calls=calls,
+        unknown_calls=unknown,
+        recent=runs,
+        total_runs=len(runs),
+    )
+
+
+def pairwise_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> PairwiseOverview:
+    """Aggregate the pairwise run store into headline KPIs plus a run-level table. See `sim_overview`."""
+    agg = _pairwise_aggregate(_roots_key(roots), library.fingerprint(roots))
+    page = min(max(1, page), max(1, -(-agg.total_runs // per_page)))
     return replace(agg, recent=agg.recent[(page - 1) * per_page : page * per_page], page=page, per_page=per_page)

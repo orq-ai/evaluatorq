@@ -183,7 +183,9 @@ async def test_cancellation_kills_process_group(tmp_path: Path) -> None:
 
 
 def _assert_gone(pid: int) -> None:
-    for _ in range(40):
+    # SIGKILL lands at once, but a loaded macOS CI runner took over 2 s to show the sleeper gone (run 46902235202).
+    # Poll for up to 10 s: a process that survives that long was not killed.
+    for _ in range(200):
         if sys.platform == 'win32':
             if not c.pid_alive(pid):
                 return

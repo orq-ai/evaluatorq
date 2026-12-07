@@ -156,7 +156,7 @@ async def main() -> None:
 
     logger.info(f"Generating {args.num_personas} personas x {args.num_scenarios} scenarios...")
     results = await generate_and_simulate(
-        evaluation_name="orq-deployment-simulation-example",
+        run_name="orq-deployment-simulation-example",
         agent_description=agent_description,
         num_personas=args.num_personas,
         num_scenarios=args.num_scenarios,

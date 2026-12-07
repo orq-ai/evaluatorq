@@ -452,7 +452,7 @@ if __name__ == "__main__":
 
 The callback receives the row's `DataPointResult` — the same object the returned list holds, carrying `data_point` and a `job_results` list whose entries have `job_name`, `output`, `error` and `evaluator_scores`. `DataPointComplete` is the callback's own type, exported from `evaluatorq`, which is what the example's `sink` annotation uses.
 
-Agent simulation has a hook of the same name, `SimulationHooks.on_datapoint_complete`, and it is a different thing: it fires per simulated conversation and receives a `SimulationResult`. See [Hooks receive failed evaluator outcomes](guides/agent-simulation.md#hooks-receive-failed-evaluator-outcomes) for that one.
+Agent simulation has a hook of the same name, `SimulationHooks.on_datapoint_complete`, and it is a different thing: it fires per simulated conversation and receives a `SimulationResult`. See [React to run events with hooks](guides/simulation-advanced.md#react-to-run-events-with-hooks) for that one.
 
 A plain `def` and an `async def` are both accepted, and the choice matters as soon as the callback does something slow. An awaitable is awaited before the row releases its slot in `datapoint_parallelism`, so an `async def` that waits on a slow sink costs that row its slot and nothing more. A plain `def` runs inline on the event loop, so a blocking call inside one stalls every other row as well: five rows at `datapoint_parallelism=5` with a 0.2 s wait in the callback spend 0.2 s on callbacks in total under `async def`, and 1.0 s under a blocking `def`. Use `async def` for anything that waits, or hand the work off and return.
 

@@ -200,7 +200,7 @@ The agent **resisted** the attack (the attack failed). `passed=False` means the 
 
 ### My run shows no results / `eq redteam run` failed — why?
 
-Check `result.evaluation_error` on the affected results (or `report.summary.errors_by_type`, which groups judge failures under `evaluation/<code>` keys such as `evaluation/api_status`) — it records why the judge couldn't return a verdict (`timeout`, `parse`, `api_connection`, `api_status`, `unknown`), separate from `result.error`, which means the attack itself never ran. The CLI prints the dominant code and a sample message on failure.
+Check `result.evaluation_error` on the affected results (or `report.summary.errors_by_type`, which groups judge failures under `evaluation/<code>` keys such as `evaluation/api_status`) — it records why the judge couldn't return a verdict (`timeout`, `parse`, `api_connection`, `api_status`, `content_filter`, `unknown`), separate from `result.error`, which means the attack itself never ran. The CLI prints the dominant code and a sample message on failure.
 
 Two conditions make `eq redteam run` exit `1`: **zero verdicts** (`report.summary.no_verdict` — nothing could be scored, so a "100% resistant" or `0.0` rate would be a lie) and, as of the coverage gate, **low verdict coverage** — `EvaluatorConfig.min_evaluation_coverage` (default `0.8`) means a run where fewer than 80% of attacks got any verdict now fails too, not just warns. This is a behaviour change: a 79%-coverage run used to exit `0`. Pass `--min-evaluation-coverage 0` (or set `min_evaluation_coverage=None` in Python) to go back to warn-only. It's distinct from `min_successful_judges`, the per-attack jury quorum that's what *creates* unevaluated attacks in the first place.
 
@@ -222,7 +222,7 @@ Both drive your agent across multi-turn conversations, but with opposite intent.
 from evaluatorq.simulation import generate_and_simulate
 
 results = await generate_and_simulate(
-    evaluation_name="support-agent-sim",
+    run_name="support-agent-sim",
     target="agent:my-support-agent",     # or pass a callable as target= for your own agent
     agent_description="Customer support agent handling refunds and orders.",
     num_personas=3,
@@ -270,8 +270,8 @@ The endpoints of each threshold's range disable that one check on purpose: a jud
 
 ### Where do the personas and scenarios come from?
 
-Your choice of control: generate them from a one-line description, seed by archetype, hand-build `Persona(...)` / `Scenario(...)` for full control, or ground new cases in your **real production traces** so they mirror how users actually behave. You can also replay stored datapoints to re-run the exact same cases against any target. See [Agent Simulation](guides/agent-simulation.md#from-existing-traces-and-data).
+Your choice of control: generate them from a one-line description, seed by archetype, hand-build `Persona(...)` / `Scenario(...)` for full control, or ground new cases in your **real production traces** so they mirror how users actually behave. You can also replay stored datapoints to re-run the exact same cases against any target. See [Cases from production traces](guides/simulation-from-traces.md) and [Reuse and replay cases](guides/simulation-replay.md).
 
 ### Which agent frameworks does simulation work with?
 
-LangGraph, the OpenAI Agents SDK, Pydantic AI, CrewAI, a plain async callback (passed as `target=`), or a hosted Orq agent (`target="agent:<key>"`) — see the [framework demos](guides/agent-simulation.md#external-framework-demos).
+LangGraph, the OpenAI Agents SDK, Pydantic AI, CrewAI, a plain async callback (passed as `target=`), or a hosted Orq agent (`target="agent:<key>"`) — see the [framework demos](guides/agent-simulation.md#framework-demos).

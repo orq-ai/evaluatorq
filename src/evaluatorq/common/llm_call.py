@@ -22,7 +22,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from evaluatorq.common.cli_oauth import DECISIONS_PATH
 from evaluatorq.common.llm_client import as_llm_client, client_routes_through_orq
-from evaluatorq.common.llm_errors import BAD_REQUEST_ERRORS, error_text
+from evaluatorq.common.llm_errors import (
+    BAD_REQUEST_ERRORS,
+    CONTENT_FILTER_FINISH_ERRORS,
+    ContentFilteredError,
+    error_text,
+)
 from evaluatorq.common.llm_limit import llm_slot
 from evaluatorq.common.model_catalogue import price_usage
 from evaluatorq.common.model_input import classifier_question_wire_payloads
@@ -315,6 +320,9 @@ async def execute_chat_parse(
     with a Pydantic ``response_model``. The parsed object is available on
     ``response.choices[0].message.parsed`` (or ``.refusal``).
 
+    A reply the provider content-filtered raises `llm_errors.ContentFilteredError`
+    and is not retried here.
+
     ``response_model`` is optional so a caller can use ``.parse`` for its *tool*
     validation alone: `common.structured_output`'s forced-tool rung sends
     ``tools`` + a named ``tool_choice`` and **no** ``response_format``, because a
@@ -352,15 +360,23 @@ async def execute_chat_parse(
     if inject_trace_headers:
         await apply_trace_headers(params)
 
+    async def _parse() -> ParsedChatCompletion[Any]:
+        try:
+            return await _bounded_call(client.chat.completions.parse(**params), timeout_s)
+        except CONTENT_FILTER_FINISH_ERRORS as exc:
+            # No retry here: the caller owns the single retry layer.
+            msg = f'the content filter of model {model!r} blocked the structured reply'
+            raise ContentFilteredError(msg) from exc
+
     try:
-        response = await _bounded_call(client.chat.completions.parse(**params), timeout_s)
+        response = await _parse()
     except BAD_REQUEST_ERRORS as exc:
         if not _is_reasoning_effort_rejection(params, exc):
             raise
         _REASONING_EFFORT_REJECTORS.add(_reasoning_key(model, params))
         logger.warning('Model %s rejected reasoning_effort; dropping it and retrying once', model)
         params.pop('reasoning_effort', None)
-        response = await _bounded_call(client.chat.completions.parse(**params), timeout_s)
+        response = await _parse()
     record_llm_response(span, response)
     return response, await price_usage(
         TokenUsage.from_completion(response), model, client, served_model=getattr(response, 'model', None)

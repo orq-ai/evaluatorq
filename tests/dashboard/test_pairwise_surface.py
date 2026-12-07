@@ -586,6 +586,26 @@ def test_run_list_route_renders(client: tuple[TestClient, str]) -> None:
     assert 'v2 vs v3' in r.text
 
 
+def test_run_list_uses_the_shared_run_overview(client: tuple[TestClient, str]) -> None:
+    # Same layout as red team and sim: KPI strip, run grid, the two compared systems in the target slot.
+    c, rid = client
+    html = c.get('/?surface=pairwise').text
+    assert 'class="dash-wrap run-overview pairwise-overview"' in html
+    assert '<span>Compared</span><span>Called</span><span>Called rate</span><span>Pairs</span>' in html
+    assert f'href="/r/{rid}"' in html
+    assert 'prompt-v2<span class="rg-vs">vs</span>prompt-v3' in html
+    assert '>3/4</span>' in html  # one of the four comparisons was inconclusive
+    assert '>75%</span>' in html
+
+
+def test_pairwise_overview_rolls_up_comparisons_judges_and_called_rate(saved: tuple[Path, Path]) -> None:
+    runs_dir, _ = saved
+    data = metrics.pairwise_overview([runs_dir])
+    assert (data.total_runs, data.comparisons, data.decided, data.judges) == (1, 4, 3, 3)
+    assert data.called_rate == 0.75
+    assert data.recent[0].label_a == 'prompt-v2'
+
+
 def test_run_list_route_is_titled_pairwise(client: tuple[TestClient, str]) -> None:
     # Regression: view.SURFACE_LABELS lacked a 'pairwise' entry, so the page
     # fell back to the generic 'Reports' title.

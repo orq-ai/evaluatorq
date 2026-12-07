@@ -101,7 +101,7 @@ Red teaming already had a home for it: `LLMConfig(attacker=..., evaluator=...)` 
 
 One config drives every simulation-side call — five roles: the user simulator, the judge, the persona / scenario / first-message generators, the recommendations pass and the executive summary. It never touches the target under test — that is the thing being measured, and it is configured where it is constructed.
 
-`llm_config` is the only place the simulation-side model is named. The `sim_model=` keyword it replaced is gone from every entry point — `LLMCallConfig(model=...)` says the same thing and can say more beside it. The CLI keeps its `--sim-model` flag, which builds exactly that config for you.
+`llm_config` is the only place the simulation-side model is named: `LLMCallConfig(model=...)` sets it, and can set other call parameters beside it. The CLI's `--sim-model` flag builds exactly that config for you.
 
 Only the fields you set take effect. `LLMCallConfig(model="...")` alone leaves `temperature` unset, so the parameter stays out of the request and a reasoning-class model keeps working.
 
@@ -193,7 +193,7 @@ These bound evaluatorq's own LLM calls, not the target's.
 |---|---|---|
 | `LLMConfig.retry_count` / `--retry-count` | `3` (0–10) | Pipeline-owned LLM calls and Orq context/enrichment/cleanup |
 | `LLMConfig.retry_on_codes` | `[429, 500, 502, 503, 504]` | Which HTTP statuses count as retryable |
-| `LLMConfig.max_content_filter_retries` | `2` | Attacker turns the attack model content-filtered or self-censored |
+| `LLMConfig.max_content_filter_retries` | `2` | Attacker turns and strategy-generation calls the attack model content-filtered or self-censored |
 | `LLMConfig.max_consecutive_adversarial_timeouts` | `2` | Consecutive attacker-LLM timeouts before the orchestrator abandons the attack |
 | `EvaluatorConfig.retry_count` | `1` | Retries per judge call. `0` falls straight through to `replacement_judges` / `min_successful_judges` |
 | `LLMCallConfig.timeout_ms` | `90000` | Per-call timeout for a pipeline role |

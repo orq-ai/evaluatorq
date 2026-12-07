@@ -13,10 +13,11 @@ Every subcommand group is registered at startup regardless of which extras are i
 !!! note "The UI — `eq dashboard`"
     The way to browse saved runs is the multi-run FastHTML dashboard, `eq dashboard`. The canonical invocation scans a run directory — `eq dashboard` browses both default stores (red team + simulation), and `eq dashboard .evaluatorq/sim-runs` scopes to simulation. Passing a single JSON report file is an optional direct deep-link. See [Dashboard](../dashboard.md) and [Simulation](simulation.md).
 
-`redteam` and `sim` have their own pages; `insights` and `sessions` are documented in the Trace Insights guide:
+`redteam`, `sim` and `models` have their own pages; `insights` and `sessions` are documented in the Trace Insights guide:
 
 - **[Red Teaming](redteam.md)** — adversarial testing (`eq redteam`).
 - **[Simulation](simulation.md)** — multi-turn user simulation (`eq sim`; `sim` is shorthand).
+- **[Models](models.md)** — the Pareto frontier of the Orq model catalogue (`eq models pareto`).
 - **[`eq insights`](../insights.md#run-from-the-cli)** — cluster and label a population of traces.
 - **[`eq agent-sessions`](../insights.md#local-coding-agent-sessions)** — inspect local Claude Code, Claude desktop, Codex and omp sessions by date, project directory or text, and export them as a snapshot. Use `eq insights --sessions` to analyze them directly.
 
@@ -36,28 +37,10 @@ Five options sit on `eq` itself, before the subcommand: `--fast-model`, `--smart
     | `sim run` | `--datapoints` / `-d`, `--results` / `-r` | generated inputs, and the results |
     | `sim export` | `--output` / `-o` | OpenResponses payload JSON |
 
-    The generic `--output` / `-o` was **removed** from `generate` / `simulate` / `run` — it wrote a different artifact per command. `sim export` keeps it, as it has a single output. On `sim simulate`, the input file is `--input` / `-i` (there is no `--datapoints` input alias).
-
-    Other historical migrations are:
-
-    | Historical | Current | Command(s) |
-    |---|---|---|
-    | `--report-output` | `--report` | `sim simulate`, `sim run` |
-    | `--save-datapoints` | `--datapoints` | `sim run` |
-    | `--export-md` / `--export-html` | `--report-md` / `--report-html` | `sim simulate`/`run`, `redteam run` |
-    | `--save-report` | `--report` | `redteam run` |
-    | `--output-dir` | `--artifacts-dir` | `redteam run` |
-
-    Unchanged: `sim export --output`, `--no-save`, `--dataset-format`, `redteam --save`.
-
-    **Removed aliases** — these no longer work; calling them raises an error:
-
-    - SDK `simulate(run_output=...)` / `generate_and_simulate(run_output=...)` — removed, use `report_path=...` (raises `TypeError`)
-    - SDK `red_team(output_dir=...)` — removed, use `artifacts_dir=...` (raises `TypeError`)
-    - CLI `redteam run --output-dir` — removed, use `--artifacts-dir` (no such option)
+    `sim export` is the only command with a generic `--output` / `-o`, because it writes a single artifact. On `sim simulate`, the input file is `--input` / `-i`.
 
 !!! note "Simulation validation"
-    Use `eq sim validate --input PATH`. The older `eq sim validate-dataset PATH` command remains as a compatibility alias (see [Simulation](simulation.md)).
+    Use `eq sim validate --input PATH` (see [Simulation](simulation.md)).
 
 ## Top-level options
 

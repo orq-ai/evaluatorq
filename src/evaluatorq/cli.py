@@ -156,9 +156,16 @@ def dashboard(
         typer.Option(help='Host to bind the dashboard server to.'),
     ] = '127.0.0.1',
     port: Annotated[
-        int,
-        typer.Option('--port', '-p', help='Port for the dashboard server.'),
-    ] = 8080,
+        int | None,
+        typer.Option(
+            '--port',
+            '-p',
+            min=1,
+            max=65535,
+            help='Port for the dashboard server. Default: 8080, or the next free port when 8080 is taken. '
+            'A port passed here is never moved; the command stops if it is taken.',
+        ),
+    ] = None,
     no_browser: Annotated[  # noqa: FBT002 — Typer exposes this as a named flag
         bool,
         typer.Option('--no-browser', help='Start the dashboard without opening a browser.'),
@@ -201,7 +208,7 @@ def dashboard(
     resolves.  The direct URL for that report is printed so you can open it
     immediately instead of landing on the index listing.
     """
-    from evaluatorq.dashboard.launch import serve
+    from evaluatorq.dashboard.launch import dashboard_url, resolve_port, serve
     from evaluatorq.dashboard.library import report_id
 
     _apply_model_flags(
@@ -250,10 +257,19 @@ def dashboard(
                 # confident Direct-report URL for a file that does not exist.
                 raise typer.BadParameter(f'Path does not exist: {path}')
 
-    for rid in direct_rids:
-        typer.echo(f'Direct report URL: http://{host}:{port}/r/{rid}')
+    try:
+        bound_port = resolve_port(host, port=port)
+    except OSError as exc:
+        # A taken port, or a host and port this machine cannot bind at all.
+        typer.echo(f'Cannot start the dashboard on {host}: {exc}', err=True)
+        raise typer.Exit(code=1) from None
 
-    serve(roots, host=host, port=port, open_browser=not no_browser)
+    url = dashboard_url(host, port=bound_port)
+    typer.echo(f'Dashboard: {url}')
+    for rid in direct_rids:
+        typer.echo(f'Direct report URL: {url}r/{rid}')
+
+    serve(roots, host=host, port=bound_port, open_browser=not no_browser)
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +278,7 @@ def dashboard(
 
 
 def _register_subapps(app: typer.Typer) -> None:
-    """Register the redteam, sim, coding-agent, and Insights sub-apps.
+    """Register the redteam, sim, coding-agent, models and Insights sub-apps.
 
     Their deps are core, so a failing import here means a broken install — let it
     surface (via run_guarded) rather than silently dropping the subcommand
@@ -271,6 +287,7 @@ def _register_subapps(app: typer.Typer) -> None:
     from evaluatorq.backends.coding_agent_cli import app as coding_agent_app
     from evaluatorq.insights.cli import insights_cmd
     from evaluatorq.local_sessions.cli import sessions_cmd
+    from evaluatorq.models_cli import app as models_app
     from evaluatorq.redteam.cli import app as redteam_app
     from evaluatorq.simulation.cli import app as sim_app
     from evaluatorq.trace_finder.cli import _FIND_EPILOG, find
@@ -278,6 +295,7 @@ def _register_subapps(app: typer.Typer) -> None:
     app.add_typer(redteam_app, name='redteam', help='Red teaming commands.')
     app.add_typer(sim_app, name='sim', help='Agent simulation pipeline.')
     app.add_typer(coding_agent_app, name='coding-agent', help='Coding-agent target utilities.')
+    app.add_typer(models_app, name='models', help='Compare catalogue models on score against price, speed or latency.')
     app.command(
         'find',
         help='Find recent Orq traces with a natural-language classifier task.',

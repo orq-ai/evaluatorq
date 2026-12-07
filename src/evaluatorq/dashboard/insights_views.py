@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import isfinite
 from typing import TYPE_CHECKING
@@ -17,14 +19,15 @@ from evaluatorq.dashboard.insights_trace_source import conversation_unavailable_
 from evaluatorq.dashboard.shell import page
 from evaluatorq.dashboard.trace_links import trace_link_button, trace_span_url
 from evaluatorq.dashboard.ui_components import component_assets, script_asset, stylesheet_asset
-from evaluatorq.insights.models import label_key, label_order
+from evaluatorq.dashboard.view import RUN_PAGE_SIZES, insights_overview_body
+from evaluatorq.insights.models import dimension_title, label_key, label_order
 from evaluatorq.insights.population import describe_projection_coverage
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from typing import Any, Literal
 
-    from evaluatorq.contracts import RunManifest
+    from evaluatorq.contracts import RunManifest, Usage
     from evaluatorq.insights.models import Cluster, InsightsRun, TraceInsight
 
 TABS = ('dimensions', 'labels', 'crosstab', 'traces', 'priority', 'map')
@@ -64,65 +67,106 @@ def _stage_rows(manifest: RunManifest) -> list[tuple[str, str, str]]:
     return rows
 
 
-def _overview_stages(manifest: RunManifest | None) -> str:
-    if manifest is None:
-        return '<span class="insights-overview-no-stages">Stage history unavailable</span>'
-    rows = _stage_rows(manifest)
-    if not rows:
-        return '<span class="insights-overview-no-stages">No stages recorded</span>'
-    marks = ''.join(
-        f'<li class="{esc(status)}" title="{esc(label)}: {esc(status)}" aria-label="{esc(label)}: {esc(status)}"></li>'
-        for _, label, status in rows
+@dataclass(frozen=True)
+class InsightsRunRow:
+    """One Insights run as a row of the shared run overview."""
+
+    rid: str
+    name: str
+    when: datetime | None  # None when neither the run file nor its manifest could be read
+    stage: str  # the current stage while running, else ''
+    status: str  # running | completed | error | cancelled | unreadable
+    stages_done: int
+    stages_total: int
+    stages_title: str  # every stage with its status, for the tooltip
+    dimensions: str
+    clusters: int | None
+    traces: int | None
+    cost: float | None
+    error: bool
+
+
+@dataclass(frozen=True)
+class InsightsOverview:
+    """Rolled-up Insights runs: KPI cards plus one page of rows (same shape as the other overviews)."""
+
+    traces: int
+    clusters: int
+    total_cost: float | None
+    priced_calls: int
+    cost_calls: int
+    unknown_calls: int
+    recent: list[InsightsRunRow]
+    total_runs: int
+    page: int
+    per_page: int
+
+
+def _run_row(
+    run_id: str, label: str, status: str, run: InsightsRun | None, manifest: RunManifest | None
+) -> tuple[InsightsRunRow, Usage | None]:
+    stages = _stage_rows(manifest) if manifest is not None else []
+    usage = sum_structured_usage(list(run.cost_by_stage.values())) if run is not None else None
+    dimensions = '—'
+    if run is not None:
+        dimensions = ', '.join(dimension_title(name) for name in run.dimensions) or 'None'
+    row = InsightsRunRow(
+        rid=run_id,
+        name=label,
+        when=run.created_at if run is not None else manifest.started_at if manifest is not None else None,
+        stage=_stage_name(manifest) if manifest is not None and status == 'running' else '',
+        status=status,
+        stages_done=sum(stage_status == 'completed' for _, _, stage_status in stages),
+        stages_total=len(stages),
+        stages_title=' · '.join(f'{label}: {stage_status}' for _, label, stage_status in stages),
+        dimensions=dimensions,
+        clusters=sum(len(d.clusters) for d in run.dimensions.values()) if run is not None else None,
+        traces=run.counts.get('n_traces', len(run.traces)) if run is not None else None,
+        cost=usage.total_cost if usage is not None else None,
+        error=status in {'error', 'unreadable'},
     )
-    done = sum(status == 'completed' for _, _, status in rows)
-    return (
-        '<span class="insights-overview-stage-wrap"><span>Stages</span>'
-        f'<ol class="insights-overview-stages" aria-label="Run stages">{marks}</ol>'
-        f'<span>{done}/{len(rows)}</span></span>'
-    )
+    return row, usage
 
 
 def run_overview(
-    entries: list[tuple[str, str, str]], runs: dict[str, InsightsRun], manifests: dict[str, RunManifest]
+    entries: list[tuple[str, str, str]],
+    runs: dict[str, InsightsRun],
+    manifests: dict[str, RunManifest],
+    *,
+    page: int = 1,
+    per_page: int = RUN_PAGE_SIZES[0],
 ) -> str:
-    """Render the saved runs as one navigable overview."""
+    """Render the saved runs on the dashboard's shared run overview."""
     if not entries:
         return (
             '<section class="insights-overview-empty"><h2>No Insights runs yet</h2>'
             '<p>Start a run to find patterns across traces. Its progress and results will appear here.</p>'
             '<a class="insights-overview-new" href="/insights/new">+ New Run</a></section>'
         )
-    rows = []
-    for run_id, label, status in entries:
-        run = runs.get(run_id)
-        manifest = manifests.get(run_id)
-        stage = _stage_name(manifest) if manifest is not None and status == 'running' else ''
-        started_at = run.created_at if run is not None else manifest.started_at if manifest is not None else None
-        created = started_at.strftime('%d %b %Y, %H:%M UTC') if started_at is not None else ''
-        count = run.counts.get('n_traces', len(run.traces)) if run is not None else None
-        count_html = str(count) if count is not None else '—'
-        dimensions = ', '.join(name.title() for name in run.dimensions) if run is not None else '—'
-        if run is not None and not run.dimensions:
-            dimensions = 'None'
-        status_class = status if status in {'running', 'completed', 'error', 'cancelled', 'unreadable'} else 'other'
-        rows.append(
-            f'<a class="insights-overview-row" href="/insights/{quote(run_id, safe="")}">'
-            f'<span class="insights-overview-name"><strong>{esc(label)}</strong>'
-            f'<small>{esc(stage or created or "Run file could not be read")}</small></span>'
-            f'{_overview_stages(manifest)}'
-            f'<span class="insights-overview-status {status_class}">{esc(status)}</span>'
-            f'<span class="insights-overview-number">{esc(count_html)}</span>'
-            f'<span class="insights-overview-dimensions">{esc(dimensions)}</span>'
-            '<span class="insights-overview-arrow" aria-hidden="true">→</span></a>'
-        )
-    return (
-        '<section class="insights-overview"><div class="insights-overview-head">'
-        '<div><h2>Recent runs</h2><p>Explore clusters, labels, traces, and 3D maps from each run.</p></div>'
-        f'<span>{len(entries)} run{"s" if len(entries) != 1 else ""}</span></div>'
-        '<div class="insights-overview-table"><div class="insights-overview-columns">'
-        '<span>Run</span><span>Stages</span><span>Status</span><span>Traces</span><span>Dimensions</span><span></span></div>'
-        f'{"".join(rows)}</div></section>'
+    built = [
+        _run_row(run_id, label, status, runs.get(run_id), manifests.get(run_id)) for run_id, label, status in entries
+    ]
+    rows = [row for row, _ in built]
+    usages = [usage for _, usage in built if usage is not None]
+    costs = [usage.total_cost for usage in usages if usage.total_cost is not None]
+    # A known cost with priced_calls 0 comes from a run saved before priced_calls existed: its coverage is
+    # unknown, not complete. Same split as `metrics._cost_calls`, so all four run lists label spend alike.
+    legacy = [u for u in usages if u.total_cost is not None and u.priced_calls == 0]
+    tracked = [u for u in usages if not (u.total_cost is not None and u.priced_calls == 0)]
+    page = min(max(1, page), max(1, -(-len(rows) // per_page)))
+    data = InsightsOverview(
+        traces=sum(row.traces or 0 for row in rows),
+        clusters=sum(row.clusters or 0 for row in rows),
+        total_cost=math.fsum(costs) if costs else None,
+        priced_calls=sum(usage.priced_calls for usage in tracked),
+        cost_calls=sum(usage.calls for usage in tracked),
+        unknown_calls=sum(usage.calls or 1 for usage in legacy),
+        recent=rows[(page - 1) * per_page : page * per_page],
+        total_runs=len(rows),
+        page=page,
+        per_page=per_page,
     )
+    return insights_overview_body(data)
 
 
 def progress(manifest: RunManifest | None) -> str:
@@ -135,7 +179,7 @@ def progress(manifest: RunManifest | None) -> str:
     for name, label, status in rows:
         record = records.get(name)
         short_label = (
-            name.split(':', 1)[1].title()
+            dimension_title(name.split(':', 1)[1])
             if name.startswith('dimension:')
             else {
                 'Load local traces': 'Load local',
@@ -384,7 +428,7 @@ def _bar(size: int, total: int) -> str:
 def dimensions(run: InsightsRun, selected_cluster: str | None = None) -> str:
     if not run.dimensions:
         return '<section class="insights-empty-state"><h3>No dimensions available</h3><p>This run did not produce any cluster dimensions.</p></section>'
-    controls = ''.join(f'<option value="{esc(name)}">{esc(name)}</option>' for name in run.dimensions)
+    controls = ''.join(f'<option value="{esc(name)}">{esc(dimension_title(name))}</option>' for name in run.dimensions)
     parts = [
         (
             '<div class="insights-dimension-control"><label for="insights-dimension">Dimension</label>'
@@ -427,7 +471,7 @@ def dimensions(run: InsightsRun, selected_cluster: str | None = None) -> str:
         hidden = ' hidden' if index else ''
         tree = f'<div class="insights-tree">{"".join(rows)}</div>'
         parts.append(
-            f'<section class="insights-dimension" data-dimension="{esc(name)}"{hidden}><h3>{esc(name.title())}</h3>{tree}</section>'
+            f'<section class="insights-dimension" data-dimension="{esc(name)}"{hidden}><h3>{esc(dimension_title(name))}</h3>{tree}</section>'
         )
     side = '<section id="insights-cluster-detail" class="insights-detail"><p class="insights-empty">Select a cluster to see its details and example traces.</p></section>'
     return f'<div class="insights-dimensions"><div class="insights-tree-column">{"".join(parts)}</div>{side}</div>'
@@ -626,7 +670,7 @@ def trace_detail_page(run: InsightsRun, trace: TraceInsight, *, view: Literal['a
     }
     dimensions = ''.join(
         field(
-            name.replace('_', ' ').title(),
+            dimension_title(name),
             cluster_names.get(name, {}).get(assignment.base, assignment.base),
         )
         for name, assignment in trace.assignments.items()
@@ -848,7 +892,7 @@ def _cross_value(run: InsightsRun, trace: TraceInsight, field: str) -> str | Non
 
 def _cross_fields(run: InsightsRun) -> list[tuple[str, str]]:
     return [
-        *((f'dimension:{name}', f'{name.title()} cluster') for name in run.dimensions),
+        *((f'dimension:{name}', f'{dimension_title(name)} cluster') for name in run.dimensions),
         *((f'label:{name}', name) for name in run.labels),
     ]
 
@@ -1054,7 +1098,7 @@ def _dimension_map(run: InsightsRun, dimension_name: str) -> str:
         return _map_empty(reason)
     color_options = ['<option value="cluster">Clusters</option>']
     color_options.extend(
-        f'<option value="dimension:{esc(name)}">{esc(name.title())} clusters</option>'
+        f'<option value="dimension:{esc(name)}">{esc(dimension_title(name))} clusters</option>'
         for name in run.dimensions
         if name != dimension_name
     )
@@ -1082,7 +1126,7 @@ def map_tab(run: InsightsRun, selected: str | None = None) -> str:
         return _map_empty('This run has no discovered dimensions.')
     current = selected if selected in run.dimensions else next(iter(run.dimensions))
     options = ''.join(
-        f'<option value="{esc(name)}"{" selected" if name == current else ""}>{esc(name.title())}</option>'
+        f'<option value="{esc(name)}"{" selected" if name == current else ""}>{esc(dimension_title(name))}</option>'
         for name in run.dimensions
     )
     panels = ''.join(
@@ -1284,34 +1328,51 @@ def _back_to_runs() -> str:
 
 
 def overview_page(
-    entries: list[tuple[str, str, str]], runs: dict[str, InsightsRun], manifests: dict[str, RunManifest]
+    entries: list[tuple[str, str, str]],
+    runs: dict[str, InsightsRun],
+    manifests: dict[str, RunManifest],
+    *,
+    run_page: int = 1,
+    per_page: int = RUN_PAGE_SIZES[0],
 ) -> str:
-    body = f'<div class="insights-layout">{run_overview(entries, runs, manifests)}</div>'
+    body = f'<div class="insights-layout">{overview_live(entries, runs, manifests, run_page=run_page, per_page=per_page)}</div>'
     return page(
         'Insights',
-        body + _refresh_if_running(entries),
+        body,
         active_nav='insights',
         actions_html='<a class="insights-overview-new" href="/insights/new">+ New Run</a>',
     )
 
 
-def _refresh_if_running(entries: list[tuple[str, str, str]]) -> str:
-    return (
-        '<script>setTimeout(function(){location.reload()},3000)</script>'
-        if any(row[2] == 'running' for row in entries)
-        else ''
-    )
+LIVE_TARGET = 'insights-live'
 
 
-def running_page(
-    run_id: str,
-    label: str,
-    manifest: RunManifest,
+def _live(url: str, inner: str, *, running: bool) -> str:
+    """Wrap live content; while running, htmx fetches *url* (which returns only this element) every 3s and swaps it."""
+    poll = f' hx-get="{esc(url)}" hx-trigger="every 3s" hx-swap="outerHTML"' if running else ''
+    return f'<div id="{LIVE_TARGET}"{poll}>{inner}</div>'
+
+
+def overview_live(
+    entries: list[tuple[str, str, str]],
+    runs: dict[str, InsightsRun],
+    manifests: dict[str, RunManifest],
+    *,
+    run_page: int = 1,
+    per_page: int = RUN_PAGE_SIZES[0],
 ) -> str:
+    """The run list, polling itself (same page of runs) while any run is still running."""
+    running = any(row[2] == 'running' for row in entries)
+    inner = run_overview(entries, runs, manifests, page=run_page, per_page=per_page)
+    return _live(f'/insights?{urlencode({"page": run_page, "per_page": per_page})}', inner, running=running)
+
+
+def run_progress_live(run_id: str, label: str, manifest: RunManifest) -> str:
+    """The notice and stage list of a run without a report, polling its progress endpoint while running."""
     if manifest.status == 'running':
         notice = (
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
-            '<p>This run updates every few seconds. Results appear when it finishes.</p></section>'
+            '<p>Progress updates live. Results open here when the run finishes.</p></section>'
         )
     elif manifest.status == 'error':
         notice = (
@@ -1323,9 +1384,17 @@ def running_page(
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
             '<p>This run ended without a report file.</p></section>'
         )
-    body = f'<div class="insights-layout"><div class="insights-main">{notice}{progress(manifest)}</div></div>'
-    refresh = _refresh_if_running([(run_id, label, 'running')]) if manifest.status == 'running' else ''
-    return page('Insights', body + refresh, active_nav='insights', back_html=_back_to_runs())
+    return _live(
+        f'/insights/{quote(run_id, safe="")}/progress',
+        notice + progress(manifest),
+        running=manifest.status == 'running',
+    )
+
+
+def running_page(run_id: str, label: str, manifest: RunManifest) -> str:
+    live = run_progress_live(run_id, label, manifest)
+    body = f'<div class="insights-layout"><div class="insights-main">{live}</div></div>'
+    return page('Insights', body, active_nav='insights', back_html=_back_to_runs())
 
 
 def unreadable_page(error: str) -> str:

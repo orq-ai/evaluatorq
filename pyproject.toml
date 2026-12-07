@@ -360,6 +360,7 @@ dependencies = [
   "python-fasthtml>=0.13.1,<0.15.0",
   "cryptography>=42.0.0",
   "python-dotenv>=1.0.0,<2.0.0",
+  "tiktoken>=0.7.0",
   "uvicorn>=0.30.0",
   "vl-convert-python>=1.6.0"
 ]
