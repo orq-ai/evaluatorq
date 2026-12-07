@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import inspect
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +34,33 @@ def _accepts_keyword(fn: Any, *, name: str) -> bool:
     except (TypeError, ValueError):
         return True
     return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _sdk_records_its_own_spans(client: Any) -> bool:
+    """True when ``client`` is an SDK 2.x client whose own OpenTelemetry spans are on and OpenTelemetry is installed.
+
+    SDK 0.x has no ``open_telemetry`` property and no spans of its own; without the ``opentelemetry`` package the SDK
+    records nothing.
+    """
+    options = getattr(client, 'open_telemetry', None)
+    if not isinstance(options, dict):
+        return False
+    traces = options.get('traces')
+    if not isinstance(traces, dict) or traces.get('enabled') is not True:
+        return False
+    return importlib.util.find_spec('opentelemetry') is not None
+
+
+def _warn_if_sdk_records_its_own_spans(client: Any) -> None:
+    if not _sdk_records_its_own_spans(client):
+        return
+    logger.warning(
+        'This {} records its own OpenTelemetry span with token usage for every call, and evaluatorq already records '
+        "the same usage on its own 'chat <model>' span, so traces show a second LLM span and count those tokens "
+        'twice. Build the client with open_telemetry=False, or set ANTHROPIC_OPEN_TELEMETRY=false before creating it. '
+        'Shown once per client.',
+        type(client).__name__,
+    )
 
 
 class _Sender:
@@ -164,6 +192,9 @@ class AnthropicLLMClient:
                 'Use AsyncAnthropic, AsyncAnthropicBedrock, AsyncAnthropicVertex or AsyncAnthropicFoundry.'
             )
         self._client = client
+        if _refusal_log is None:
+            # A `with_options` clone shares its parent's log; only a newly wrapped client is checked.
+            _warn_if_sdk_records_its_own_spans(client)
         self._refusal_log = _refusal_log if _refusal_log is not None else _RefusalLog()
         sender = _Sender(client, self._refusal_log)
         self.chat = _Chat(sender)

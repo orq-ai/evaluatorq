@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -13,6 +13,7 @@ from evaluatorq.common.llm_client import (
     ORQ_DEFAULT_HOST,
     MissingLLMCredentialsError,
     ModelClientMismatchError,
+    as_llm_client,
     configured_llm_provider,
     is_anthropic_client,
     require_models_served_by_provider,
@@ -137,6 +138,70 @@ def test_anthropic_branch_leaves_the_sdks_spans_alone_when_the_user_configured_t
     monkeypatch.setenv('ANTHROPIC_OPEN_TELEMETRY', 'true')
     raw = resolve_llm_client().client._client
     assert getattr(raw, 'open_telemetry')['traces']['enabled'] is True  # noqa: B009
+
+
+
+def _sdk_span_warnings(build: Any) -> list[str]:
+    from loguru import logger
+
+    seen: list[str] = []
+    sink = logger.add(lambda message: seen.append(str(message)), level='WARNING')
+    try:
+        build()
+    finally:
+        logger.remove(sink)
+    return [line for line in seen if 'OpenTelemetry span' in line]
+
+
+def _skip_without_sdk_spans() -> None:
+    import importlib.util
+    import inspect
+
+    from anthropic import AsyncAnthropic
+
+    if 'open_telemetry' not in inspect.signature(AsyncAnthropic.__init__).parameters:
+        pytest.skip('anthropic SDK 0.x has no spans of its own')
+    if importlib.util.find_spec('opentelemetry') is None:
+        pytest.skip('the SDK records no spans without opentelemetry')
+
+
+def test_injected_anthropic_client_with_sdk_spans_on_warns_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    _skip_without_sdk_spans()
+    from anthropic import AsyncAnthropic
+
+    monkeypatch.delenv('ANTHROPIC_OPEN_TELEMETRY', raising=False)
+    raw = AsyncAnthropic(api_key='sk-ant-test')
+
+    def build() -> None:
+        as_llm_client(raw)
+        as_llm_client(raw)
+        as_llm_client(raw).with_options(timeout=5)
+
+    warnings = _sdk_span_warnings(build)
+    assert len(warnings) == 1
+    assert 'AsyncAnthropic' in warnings[0]
+    assert 'open_telemetry=False' in warnings[0]
+
+
+@pytest.mark.parametrize('how', ['option', 'env'])
+def test_injected_anthropic_client_with_sdk_spans_off_does_not_warn(
+    monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    _skip_without_sdk_spans()
+    from anthropic import AsyncAnthropic
+
+    if how == 'env':
+        monkeypatch.setenv('ANTHROPIC_OPEN_TELEMETRY', 'false')
+        raw = AsyncAnthropic(api_key='sk-ant-test')
+    else:
+        raw = AsyncAnthropic(api_key='sk-ant-test', open_telemetry=False)
+    assert _sdk_span_warnings(lambda: as_llm_client(raw)) == []
+
+
+def test_anthropic_branch_does_not_warn_about_sdk_spans(monkeypatch: pytest.MonkeyPatch) -> None:
+    _skip_without_sdk_spans()
+    _only_env(monkeypatch, ANTHROPIC_API_KEY='sk-ant-test')
+    assert _sdk_span_warnings(resolve_llm_client) == []
 
 
 def test_anthropic_base_url_reaches_the_built_client(monkeypatch: pytest.MonkeyPatch) -> None:
