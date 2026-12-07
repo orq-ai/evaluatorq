@@ -125,6 +125,7 @@ Save this as `simulate_helpdesk.py`. The `helpdesk_agent` function stands in for
 ```python
 import asyncio
 
+from evaluatorq import SaveMode
 from evaluatorq.contracts import Message
 from evaluatorq.simulation import generate_and_simulate
 
@@ -145,7 +146,7 @@ async def main():
         num_scenarios=2,
         max_turns=4,
         upload_results=False,
-        save=True,
+        save=SaveMode.FINAL,
     )
     for r in results:
         who = f"{r.metadata['persona']} / {r.metadata['scenario']}"
@@ -187,7 +188,7 @@ Two personas and two scenarios gave four conversations. evaluatorq generated the
 
 Three settings in the example matter for a first run:
 
-- **`save=True` writes the run to `.evaluatorq/sim-runs/`**, which the dashboard reads. Python runs do not save by default, so without it the dashboard stays empty.
+- **`save=SaveMode.FINAL` writes the run to `.evaluatorq/sim-runs/`**, which the dashboard reads. Python runs do not save by default, so without it the dashboard stays empty.
 - **`max_turns=4` keeps the first run cheap.** Real conversations often need more; the default is 10. A conversation that ends with `ended_by=max_turns` may only have run out of turns, so raise the limit before you conclude your agent failed.
 - **`upload_results=False` keeps the results local.** With an `ORQ_API_KEY` set, results are uploaded to Orq as an experiment by default.
 
@@ -232,7 +233,7 @@ The full list is in [Targets](targets.md). With a hosted Orq agent you can run t
         num_personas=3,
         num_scenarios=4,
         max_turns=6,
-        save=True,
+        save=SaveMode.FINAL,
     )
     ```
 
@@ -245,6 +246,7 @@ Generated cases are a fast start. When you know exactly which users and rules ma
 ```python
 import asyncio
 
+from evaluatorq import SaveMode
 from evaluatorq.simulation import simulate
 from evaluatorq.simulation.contracts import (
     CommunicationStyle,
@@ -281,7 +283,7 @@ async def main():
         personas=[persona],
         scenarios=[scenario],
         max_turns=6,
-        save=True,
+        save=SaveMode.FINAL,
     )
     result = results[0]
     print(result.goal_achieved, result.criteria_results)
@@ -334,7 +336,7 @@ The **pass rate** is the share of conversations where the goal was achieved. The
 
 ## Common mistakes
 
-- **The dashboard is empty after a Python run.** `simulate()` and `generate_and_simulate()` default to `save=False`. Pass `save=True`, or use `uv run eq sim run`, which saves by default.
+- **The dashboard is empty after a Python run.** `simulate()` and `generate_and_simulate()` default to `save=SaveMode.NONE`. Pass `save=SaveMode.FINAL`, or use `uv run eq sim run`, which saves by default.
 - **A bad agent does not fail the run.** A conversation where the goal was missed is an ordinary result. By default a run raises `SimulationDroppedError` only when a conversation never happened, because your agent errored or timed out. To fail a CI build on the scores themselves, see [In an evaluatorq Run › In CI](simulation-in-evaluatorq.md#in-ci).
 - **Results upload to Orq without being asked.** When `ORQ_API_KEY` is set, each run is uploaded as an experiment. Pass `upload_results=False` to keep it local; the model calls still go through the Orq router.
 - **A better agent still misses the goal.** If its criteria improved but conversations end with `ended_by=max_turns`, the turn limit is too low for the extra questions it now asks. Raise `max_turns`.

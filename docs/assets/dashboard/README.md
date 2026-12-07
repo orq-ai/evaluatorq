@@ -37,6 +37,16 @@ Older screenshots use `sim:refund-agent-fixed` — 10 personas × 5 scenarios = 
 | `sim-08-config.png` | Report → Config — run metadata and the persona dials |
 | `sim-09-compare.png` | Run comparison — two runs of the same agent, what changed, tiles, outcome bars and scorer means |
 
+## Experiments — `experiment-*.png`
+
+Source run: two synthetic `evaluatorq()` runs (`support-bot-v1` and `support-bot-v2`) saved with `save=SaveMode.FINAL`, five factual questions each, one job that raises on one row, a `contains-expected` evaluator that sets `pass`, and a `helpfulness-judge` evaluator that reports token usage. No model is called; the job returns fixed answers. The report shows `support-bot-v2` and is captured at 1400×1560, light theme.
+
+| File | Page |
+|---|---|
+| `experiment-landing.png` | Dashboard landing with only experiment runs — runs by type, evaluator spend and tokens, recent runs (1400×900) |
+| `experiment-run-list.png` | Experiments run list — pass rate, datapoints, errored rows and evaluator spend, then each run with its pass rate (1400×600) |
+| `experiment-report.png` | Experiment report — status line, headline findings, the filter rail, per-evaluator pass rates and averages, the row table with one errored row |
+
 ## Models — `models-*.png`
 
 Captured on 2026-11-24 against the live Orq catalogue, 1400×1250 viewport, light theme, headless Chromium, with `eq dashboard` on the branch's defaults: agentic price mix (7:2:1 cached), minimum score 10. `models-01` and `models-02` show the top of the page; `models-03` is scrolled to the table.
