@@ -13,7 +13,7 @@ The classifier and summary model read different inputs. The classifier reads its
 | Result | Source | Meaning |
 |---|---|---|
 | Population | Filters, semantic query, Finder export, or local snapshot | Traces selected for analysis. A semantic query removes traces that do not match. |
-| Labels | Fixed classifier questions | Yes/no (`noul`), choice, or score answers with confidence and probabilities. Labels do not filter traces. |
+| Labels | Fixed classifier questions | Yes/no (`noul`), choice, or score answers; what each kind saves is in [Choose the question kind](#choose-the-question-kind). Labels do not filter traces. |
 | Dimensions | Per-trace summaries | Two-level clusters, 3D UMAP coordinates, and a saved 2D review layout when enough traces can be projected. |
 | Signals | Trace structure and recorded activity | Deterministic measurements computed before labeling and summarizing. They are kept out of model prompts. |
 
@@ -280,7 +280,9 @@ A `score` question places each trace on an ordered scale. Its `criteria` is a li
 }
 ```
 
-**Start each level's text with its own number.** A score label is counted under the number its level text begins with, and under its 0-based index when the text begins with no number. The five levels above report as `1` through `5`. The same five levels written as `calm` through `furious`, with no leading digits, report as `0` through `4` instead — the same answers, filed one lower than the scale you wrote. Nothing warns about this, and the counts a run saves keep whichever numbering they were written with, so name the levels before the run rather than after it.
+**Start each level's text with its own number.** A score label is counted under the number its level text begins with, and under its 0-based index when the text begins with no number. The five levels above report as `1` through `5`. The same five levels written as `calm` through `furious`, with no leading digits, report as `0` through `4` instead — the same answers, filed one lower than the scale you wrote. The run never warns about this, and the counts it saves keep whichever numbering they were written with, so name the levels before the run rather than after it. The built-in `user_frustration` preset numbers its levels this way; `customer_satisfaction` does not.
+
+Two display surfaces currently read numbered levels wrongly, and both are open bugs rather than behaviour to work around. `eq insights` labels each count row with the next level up and leaves the top row unnamed (`insights/cli.py:252`), and on the dashboard's Insights Labels tab, clicking a value filters to no traces at all, for every numbered score label and every yes/no label (`dashboard/insights_views.py:592` keys those values differently from the counts the link carries). The saved run is correct in both cases, so a report you read from the JSON is unaffected.
 
 The stored value is continuous, not snapped to a level: the classifier returns a probability-weighted mean over the levels, so a trace just short of the top of a five-level scale saves `0.975`, not `1.0`. To read it back on the scale you wrote, multiply by `len(criteria) - 1` and add the number your first level starts with, or add nothing when it starts with none. On the five levels above, `0.975` becomes `0.975 × 4 + 1`, or `4.9` out of 5.
 
