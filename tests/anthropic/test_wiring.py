@@ -9,7 +9,7 @@ from typing import Any, NoReturn, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 from anthropic.types import Message, TextBlock, Usage
 from loguru import logger
@@ -242,8 +242,8 @@ def test_a_bad_structured_reply_is_a_parse_outcome_not_a_crash() -> None:
 
 
 def _server_error() -> anthropic.InternalServerError:
-    request = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
-    response = httpx.Response(500, request=request)
+    request = httpx2.Request('POST', 'https://api.anthropic.com/v1/messages')
+    response = httpx2.Response(500, request=request)
     return anthropic.InternalServerError('overloaded', response=response, body=None)
 
 
@@ -288,8 +288,8 @@ def test_generate_structured_keeps_its_default_retry_budget_and_honours_max_atte
 
 
 def _schema_rejection() -> anthropic.BadRequestError:
-    request = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
-    response = httpx.Response(400, request=request)
+    request = httpx2.Request('POST', 'https://api.anthropic.com/v1/messages')
+    response = httpx2.Response(400, request=request)
     body = {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': 'json_schema is not supported'}}
     return anthropic.BadRequestError('json_schema is not supported', response=response, body=body)
 
@@ -516,8 +516,8 @@ def test_cost_stays_none_not_zero_when_the_catalogue_lacks_the_model() -> None:
 
 
 def _bad_request(message: str) -> anthropic.BadRequestError:
-    request = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
-    response = httpx.Response(400, request=request)
+    request = httpx2.Request('POST', 'https://api.anthropic.com/v1/messages')
+    response = httpx2.Response(400, request=request)
     body = {'type': 'error', 'error': {'type': 'invalid_request_error', 'message': message}}
     return anthropic.BadRequestError(message, response=response, body=body)
 

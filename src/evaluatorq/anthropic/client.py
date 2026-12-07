@@ -14,13 +14,25 @@ from evaluatorq.common.llm_client import LLMConfigurationError
 
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 _PLATFORMS_WITHOUT_FALLBACKS = ('Bedrock', 'Vertex', 'Foundry')
+_SAMPLING_KEYS = ('temperature', 'top_p')
+"""Sampling parameters the Anthropic SDK dropped from ``messages.create`` in 2.0."""
 
 
 @dataclass
 class _RefusalLog:
-    """Whether the refusal warning was logged. One instance is shared by every clone `with_options` makes."""
+    """Which once-per-client warnings were logged. One instance is shared by every clone `with_options` makes."""
 
     logged: bool = False
+    sampling_logged: bool = False
+
+
+def _accepts_keyword(fn: Any, name: str) -> bool:
+    """True when ``fn`` takes ``name`` as a keyword, or any keyword; ``True`` when its signature cannot be read."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return True
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
 class _Sender:
@@ -40,9 +52,13 @@ class _Sender:
                     f'Server-side fallbacks are available on the Claude API only, not on {platform} '
                     '(Amazon Bedrock, Google Vertex AI and Microsoft Foundry). Remove extra_kwargs={"fallbacks": ...} from the LLMCallConfig.'
                 )
-            message = await self._client.beta.messages.create(**request, betas=[FALLBACK_BETA])
+            create = self._client.beta.messages.create
+            request = self._without_unsupported_sampling(create, request)
+            message = await create(**request, betas=[FALLBACK_BETA])
         else:
-            message = await self._client.messages.create(**request)
+            create = self._client.messages.create
+            request = self._without_unsupported_sampling(create, request)
+            message = await create(**request)
         if message.stop_reason == 'refusal' and not self._refusal_log.logged:
             self._refusal_log.logged = True
             logger.warning(
@@ -51,6 +67,23 @@ class _Sender:
                 "on the role's LLMCallConfig (Claude API only)."
             )
         return message
+
+    def _without_unsupported_sampling(self, create: Any, request: dict[str, Any]) -> dict[str, Any]:
+        """Return ``request`` without the sampling keys ``create`` does not accept, warning once per client.
+
+        Anthropic SDK 2.x removed ``temperature`` and ``top_p`` from ``messages.create``, so passing them raises ``TypeError``. Older SDKs still take them and get them unchanged.
+        """
+        dropped = [key for key in _SAMPLING_KEYS if key in request and not _accepts_keyword(create, key)]
+        if not dropped:
+            return request
+        if not self._refusal_log.sampling_logged:
+            self._refusal_log.sampling_logged = True
+            logger.warning(
+                'The installed Anthropic SDK does not accept {} on messages.create; '
+                'the Anthropic adapter leaves the setting out and the model uses its own sampling defaults.',
+                ' or '.join(dropped),
+            )
+        return {key: value for key, value in request.items() if key not in dropped}
 
 
 class _ChatCompletions:
