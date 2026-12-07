@@ -205,7 +205,7 @@ eq insights --from-finder trace-finder-42.json --label sentiment --dimension int
 
 ## Add a fixed label
 
-Save one label object or a list of label objects as JSON, then pass its path with repeatable `--label`. A choice label must provide its answer names and descriptions in `criteria`.
+Save one label object or a list of label objects as JSON, then pass its path with repeatable `--label`. A choice label must provide its answer names and descriptions in `criteria`. The example below is a `choice` label; for a yes/no question use `kind` `noul`, and for a rating on an ordered scale use `score`, both under [Choose the question kind](#choose-the-question-kind).
 
 ```json
 {
@@ -222,6 +222,154 @@ Save one label object or a list of label objects as JSON, then pass its path wit
 
 ```bash
 eq insights --query "customers asking about refunds" --label ./resolution-label.json --dimension intent
+```
+
+## Choose the question kind
+
+A label's `kind` picks one of three question types — `noul` for yes/no, `choice` for one name out of a set, `score` for a position on an ordered scale. It is required, and it decides the answer shape the classifier may return, what `criteria` has to look like, and what value the saved run stores.
+
+Reach for this section when a label needs to be anything other than the choice example above, or when a saved report counts a score label under numbers you did not expect. It describes labels you write yourself, as a `--label` file or a `LabelSpec`; the built-in presets already have their kinds set, and the dashboard's own question form has its own constraints, described under [Start a run in the dashboard](#start-a-run-in-the-dashboard).
+
+| `kind` | `criteria` | Value saved per trace | Counted under |
+|---|---|---|---|
+| `noul` | Optional. When given, a dict with exactly the keys `true` and `false`. | `true` or `false`, with the classifier's probability kept under `probabilities` | `yes` and `no` |
+| `choice` | Required: a non-empty `{name: description}` dict. | The chosen name | each name you listed |
+| `score` | Required: an ordered list of 2 to 10 level descriptions, lowest first. | The level's position on the scale as `0.0` to `1.0` | the number each level's text starts with, or its 0-based index when the text starts with no number |
+
+The kinds and their `criteria` shapes are the classify endpoint's, described per answer field under [Three question kinds](classify-endpoint.md#three-question-kinds). The last two columns above are what an Insights run does with the answer it gets back.
+
+A `criteria` shape that does not match its `kind` fails before any model call. Each trace's answer is saved under `traces[].labels.<name>` in the run JSON, as the `value` above plus a `confidence` the classifier reports only sometimes — a yes/no answer usually carries none, so expect `null` there.
+
+A label the classifier could not answer saves `value: null` with the reason under `error`, and the run counts it as failed rather than as an answer. A `no` count never quietly absorbs a failure, so the counts for a question can add up to fewer traces than the run analyzed.
+
+### A yes/no question
+
+A `noul` question asks the classifier for a probability, and `noul_threshold` is what turns that probability into the boolean the run stores. A trace is saved as `true` when its probability of `true` is at least the threshold. The default is `0.5`, so `0.7` below records only confident yeses, and anything between `0.5` and `0.7` is filed as `false`.
+
+```json
+{
+  "name": "resolved",
+  "kind": "noul",
+  "instructions": "The assistant resolved the customer's request in this conversation.",
+  "noul_threshold": 0.7
+}
+```
+
+Pass that file to a run with `--label ./resolved.json`, or give the same fields to a `LabelSpec`, as [Add a fixed label](#add-a-fixed-label) shows.
+
+The threshold is applied by the run, not sent to the model. The probability itself is not thrown away: each trace keeps it under `probabilities` as `{"true": p, "false": 1 - p}`, so you can re-cut a saved run at a different threshold without classifying anything again.
+
+`noul_threshold` behaves differently here than it does on the raw classify endpoint, where [`run_classify` never reads it](classify-endpoint.md#what-this-path-does-not-honour) and returns the probability alone. An Insights label does read it, and the boolean it produces is the value the report counts.
+
+### A score question
+
+A `score` question places each trace on an ordered scale. Its `criteria` is a list, lowest level first, and the list length is the scale: between 2 and 10 levels.
+
+```json
+{
+  "name": "frustration",
+  "kind": "score",
+  "instructions": "Rate how frustrated the customer sounds.",
+  "criteria": [
+    "1 calm: the customer is neutral or positive.",
+    "2 mild: slight impatience.",
+    "3 annoyed: clear irritation.",
+    "4 angry: strong frustration or complaints.",
+    "5 furious: hostile or threatening to leave."
+  ]
+}
+```
+
+**Start each level's text with its own number.** A score label is counted under the number its level text begins with, and under its 0-based index when the text begins with no number. The five levels above report as `1` through `5`. The same five levels written as `calm` through `furious`, with no leading digits, report as `0` through `4` instead — the same answers, filed one lower than the scale you wrote. Nothing warns about this, and the counts a run saves keep whichever numbering they were written with, so name the levels before the run rather than after it.
+
+The stored value is continuous, not snapped to a level: the classifier returns a probability-weighted mean over the levels, so a trace just short of the top of a five-level scale saves `0.975`, not `1.0`. To read it back on the scale you wrote, multiply by `len(criteria) - 1` and add the number your first level starts with. On the five levels above, `0.975` becomes `0.975 × 4 + 1`, or `4.9` out of 5.
+
+Counts round each value to its nearest level, which is why a trace saved as `0.975` is counted under `5`. Average and sort on the per-trace value, which keeps the precision the counts throw away.
+
+### Check a label file before you spend
+
+`--label` reads one label object, or a non-empty list of them, and validates each as a `LabelSpec`. Do the same yourself to find out whether a file is accepted. It needs no API key and makes no network call.
+
+Both steps below matter, because they catch different mistakes: a misspelled `kind` fails at `LabelSpec` itself, while a `criteria` shape that disagrees with a valid `kind` is caught only by the question the label builds. A check that stops at `LabelSpec` passes a file the run will reject.
+
+**A misspelled optional key is ignored rather than refused.** `LabelSpec` takes exactly `name`, `kind`, `instructions`, `criteria` and `noul_threshold`, and anything else in the file is dropped in silence — so `noul_treshold: 0.9` validates, and the run then uses the default `0.5` and files borderline traces the opposite way from the one you intended. Nothing in the run will mention it. The last check below is what catches it, and it is the reason to compare the file's keys against `LabelSpec.model_fields` rather than trusting validation alone.
+
+`check_label_file` raises on the first problem it finds, so an unhandled call exits non-zero and fails a CI step. Unnumbered score levels are the one thing it warns about instead of rejecting, because they are valid — they just count from `0`.
+
+```python
+import json
+import pathlib
+import tempfile
+
+from evaluatorq.insights import LabelSpec
+
+
+def check_label_file(path: pathlib.Path) -> list[LabelSpec]:
+    """Validate a --label file the way a run does, and reject keys LabelSpec would ignore."""
+    payload = json.loads(path.read_text())
+    rows = payload if isinstance(payload, list) else [payload]
+    if not rows:
+        raise ValueError(f"{path} must hold one label object or a non-empty list")
+    specs = []
+    for row in rows:
+        unknown = sorted(set(row) - set(LabelSpec.model_fields))
+        if unknown:
+            raise ValueError(f"{path}: {row.get('name', '?')} has unknown key(s) {unknown}")
+        spec = LabelSpec.model_validate(row)
+        spec.to_question("the trace state goes here")
+        if spec.kind == "score" and isinstance(spec.criteria, list):
+            unnumbered = [level for level in spec.criteria if not level[:1].isdigit()]
+            if unnumbered:
+                # Valid, but it counts 0-based. Warn rather than raise.
+                print(f"warning: {spec.name} has {len(unnumbered)} level(s) with no leading number")
+        specs.append(spec)
+    return specs
+
+
+label = {
+    "name": "frustration",
+    "kind": "score",
+    "instructions": "Rate how frustrated the customer sounds.",
+    "criteria": [
+        "1 calm: the customer is neutral or positive.",
+        "2 mild: slight impatience.",
+        "3 annoyed: clear irritation.",
+        "4 angry: strong frustration or complaints.",
+        "5 furious: hostile or threatening to leave.",
+    ],
+}
+
+with tempfile.TemporaryDirectory() as tmp:
+    good = pathlib.Path(tmp, "frustration.json")
+    good.write_text(json.dumps(label))
+    for spec in check_label_file(good):
+        print(f"{spec.name}: kind={spec.kind} levels={len(spec.criteria or ())}")
+
+    # The same label with a dict where the score kind needs an ordered list.
+    bad = pathlib.Path(tmp, "broken.json")
+    bad.write_text(json.dumps({**label, "criteria": {"low": "calm", "high": "angry"}}))
+    print(f"LabelSpec alone accepts it: {LabelSpec.model_validate(json.loads(bad.read_text())).kind}")
+    try:
+        check_label_file(bad)
+    except ValueError as exc:  # pydantic's ValidationError, which subclasses ValueError
+        print("wrong criteria shape rejected:", "ordered list of 2 to 10" in str(exc))
+
+    # A misspelled optional key, which LabelSpec itself would accept and ignore.
+    typo = pathlib.Path(tmp, "typo.json")
+    typo.write_text(json.dumps({"name": "resolved", "kind": "noul", "instructions": "i", "noul_treshold": 0.9}))
+    print("LabelSpec alone keeps the default:", LabelSpec.model_validate(json.loads(typo.read_text())).noul_threshold)
+    try:
+        check_label_file(typo)
+    except ValueError as exc:
+        print("misspelled key rejected:", str(exc).replace(f"{tmp}/", ""))
+```
+
+```console
+frustration: kind=score levels=5
+LabelSpec alone accepts it: score
+wrong criteria shape rejected: True
+LabelSpec alone keeps the default: 0.5
+misspelled key rejected: typo.json: resolved has unknown key(s) ['noul_treshold']
 ```
 
 ## Shape the discovered-dimension clusters
