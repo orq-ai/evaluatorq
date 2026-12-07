@@ -3,9 +3,11 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from evaluatorq.common import run_store_dir
 from evaluatorq.common.run_store_dir import get_store_dir, write_unique_json
 
 
@@ -87,3 +89,23 @@ def test_a_name_clash_gets_a_numbered_file_and_keeps_the_first(tmp_path: Path) -
     assert (first.name, second.name) == ("run.json", "run_001.json")
     assert first.read_text(encoding="utf-8") == '{"n": 1}'
     assert second.read_text(encoding="utf-8") == '{"n": 2}'
+
+
+def test_an_interrupted_write_leaves_no_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_fdopen = os.fdopen
+
+    def fdopen_then_interrupt(fd: int, *args: Any, **kwargs: Any) -> Any:
+        fh = original_fdopen(fd, *args, **kwargs)
+
+        def interrupted(_data: str) -> int:
+            raise KeyboardInterrupt
+
+        fh.write = interrupted
+        return fh
+
+    monkeypatch.setattr(run_store_dir.os, "fdopen", fdopen_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        write_unique_json(tmp_path, base="run", payload="{}")
+    assert list(tmp_path.glob("*.json")) == []

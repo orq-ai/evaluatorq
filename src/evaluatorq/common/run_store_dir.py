@@ -71,9 +71,11 @@ def write_unique_json(runs_dir: Path, *, base: str, payload: str, private_direct
         The path written.
 
     Raises:
-        OSError: The directory or file could not be written, or *runs_dir* is a
-            symlink, not a directory, or owned by another user. A file that was
-            created before the write failed is removed rather than left empty.
+        OSError: The directory or file could not be written. With
+            *private_directory* true, also when *runs_dir* is a symlink, not a
+            directory, or owned by another user; a folder the user chose is taken
+            as given. A file that was created before the write failed or was
+            interrupted is removed rather than left partial.
         RuntimeError: No free name in 1000 attempts.
     """
     if private_directory:
@@ -95,7 +97,7 @@ def write_unique_json(runs_dir: Path, *, base: str, payload: str, private_direct
                 raise
             with handle:
                 _ = handle.write(payload)
-        except OSError:
+        except BaseException:
             target.unlink(missing_ok=True)
             raise
         return target

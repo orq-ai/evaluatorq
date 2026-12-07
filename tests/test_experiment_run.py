@@ -181,6 +181,23 @@ async def test_default_store_save_is_owner_only_and_output_dir_keeps_its_mode(st
     assert stat.S_IMODE(exported.stat().st_mode) == 0o600
 
 
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX permission bits')
+def test_the_store_is_private_before_the_run_starts(store: Path, tmp_path: Path) -> None:
+    from evaluatorq.evaluatorq import _resolve_experiment_save
+
+    previous = os.umask(0o022)
+    try:
+        runs_dir = _resolve_experiment_save(mode=SaveMode.FINAL, output_dir=None)
+        out = tmp_path / 'chosen'
+        chosen = _resolve_experiment_save(mode=SaveMode.FINAL, output_dir=out)
+    finally:
+        os.umask(previous)
+    assert runs_dir == store / 'experiment-runs'
+    assert stat.S_IMODE(runs_dir.stat().st_mode) == 0o700
+    assert chosen == out
+    assert stat.S_IMODE(out.stat().st_mode) == 0o755
+
+
 @pytest.mark.asyncio
 async def test_two_saves_in_the_same_second_do_not_overwrite(tmp_path: Path) -> None:
     await run(save=SaveMode.FINAL, output_dir=tmp_path)
