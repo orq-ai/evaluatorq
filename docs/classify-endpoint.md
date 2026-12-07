@@ -123,11 +123,11 @@ Three things in that snippet are not obvious and bite later if you change them:
 |---|---|
 | `response.answers` | One `ClassifyAnswer` per question. The keys are the provider's echo of yours; nothing checks parity, so index with `.get()` when it matters. `response` itself is `None` on any failure. |
 | `response.model` | Whatever the reply carried, passed through unchanged — nothing normalises it. The current Orq router echoes the qualified id you sent, such as `typesafe/jev-latest`, but that is an observation and not a contract. Do not split it or compare it to a qualified string, and do not read it as proof against a substitution. |
-| `token_usage` | Tokens and cost for the one call — but `None` on a `timeout`, `api_connection`, `api_status` or `unknown` failure, and a `calls=1, priced_calls=0` marker with `total_cost=None` when the reply carried no readable usage block. |
+| `token_usage` | Tokens and cost for the one call — but `None` on a `timeout`, `api_connection`, `api_status`, `content_filter` or `unknown` failure, and a `calls=1, priced_calls=0` marker with `total_cost=None` when the reply carried no readable usage block. |
 | `raw_content` | The validated response as JSON on success, and the raw wire payload on a `parse` failure, which is the case where you most need it. |
-| `error_kind` | `None` on success; otherwise one of `timeout`, `parse`, `api_connection`, `api_status`, `unknown`. |
+| `error_kind` | `None` on success; otherwise one of `timeout`, `parse`, `api_connection`, `api_status`, `content_filter`, `unknown`. `content_filter` is a reply the provider's content filter stopped on the structured fallback route; it is not retried. |
 | `error_message` | The provider's text, or the validation error. |
-| `error_exc` | The original exception, which is what the retry section below re-raises. `None` on a `parse` failure. |
+| `error_exc` | The original exception, which is what the retry section below re-raises. `None` on a `parse` failure. On a `content_filter` failure it is the `StructuredGenerationError` wrapper, and the `ContentFilteredError` is its `__cause__`. |
 
 `ClassifyAnswer` fills only the field matching its `type`, and `probabilities`, `confidence` and `legend` are present only when the provider reported them — a `noul` answer typically carries none of the three. A field evaluatorq does not know is kept rather than dropped.
 

@@ -189,7 +189,7 @@ class ModelCatalogueError(RuntimeError):
 _catalogues: dict[tuple[str, str], dict[str, ModelInfo]] = {}
 _failed_catalogues: set[tuple[str, str]] = set()
 # The same fetches unparsed, for readers that need card fields `ModelInfo` drops
-# (the benchmark scores the model garden ranks on, `enabled`, `metadata.region`).
+# (the benchmark scores the Pareto view ranks on, `enabled`, `metadata.region`).
 _raw_catalogues: dict[tuple[str, str], tuple[dict[str, object], ...]] = {}
 # OAuth card reads, kept for a minute: the session can switch workspace under the
 # same key, so they are not kept for the process, but a page that re-sorts the
@@ -678,6 +678,24 @@ def _mean(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else (a + b) / 2
 
 
+def _time_of_day_rates(flat: _Rates, raw_variants: object, *, now: float | None = None) -> tuple[_Rates, bool]:
+    """*flat* (USD per 1k) with priced date and time-of-day variants folded in, and whether a peak split was averaged.
+
+    The rule `_card_rates` documents: the currently effective dated set, at the simple mean of its
+    off-peak and peak rates when it has a peak variant. Variants that carry no prices leave *flat* as is.
+    """
+    variants = [v for v in map(_time_variant, raw_variants) if v] if isinstance(raw_variants, list) else []
+    now = time.time() if now is None else now
+    current = max((v.start for v in variants if v.start <= now), default=None)
+    if current is None or not any(rate is not None for v in variants for rate in v.rates.values()):
+        return dict(flat), False
+    off_peak = _cascade(flat, variants, now, peak=False)
+    if not any(v.peak and v.start == current for v in variants):
+        return off_peak, False
+    at_peak = _cascade(flat, variants, now, peak=True)
+    return {dim: _mean(off_peak[dim], at_peak[dim]) for dim in flat}, True
+
+
 def _card_rates(entry: dict[str, object], *, now: float | None = None) -> tuple[float | None, float | None, Pricing]:
     """A card's flat input and output rates (USD per 1k) and its `Pricing`, with time-of-day pricing folded in.
 
@@ -710,11 +728,7 @@ def _card_rates(entry: dict[str, object], *, now: float | None = None) -> tuple[
         if override is not None:
             logger.debug('{} carries variant prices; ignoring its time-of-day override', card_id)
         flat = {'input': inp, 'output': out, 'cache_read': pricing.cache_read, 'cache_write': pricing.cache_write}
-        off_peak = _cascade(flat, variants, now, peak=False)
-        rates = off_peak
-        if split:
-            at_peak = _cascade(flat, variants, now, peak=True)
-            rates = {dim: _mean(off_peak[dim], at_peak[dim]) for dim in flat}
+        rates, split = _time_of_day_rates(flat, raw_variants, now=now)
         pricing = replace(
             pricing, cache_read=rates['cache_read'], cache_write=rates['cache_write'], time_of_day_average=split
         )
@@ -809,11 +823,7 @@ def _parse_catalogue(payload: object, *, now: float | None = None) -> dict[str, 
 
 
 def _catalogue_source(client: AsyncOpenAI | None) -> tuple[str, str | None, Any, tuple[str, str]]:
-    """The host, API key, OAuth fetch and cache key one catalogue read would use.
-
-    Shared by the parsed table and the raw cards, so both read the same host
-    with the same credential and cache under the same key.
-    """
+    """The host, API key, OAuth fetch and cache key one catalogue read would use."""
     host = resolve_results_base_url(client) if client is not None else orq_base_url()
     oauth_method = inspect.getattr_static(type(client), 'get_model_catalogue', None) if client is not None else None
     oauth_fetch = (
@@ -935,14 +945,14 @@ def _cards(payload: object) -> tuple[dict[str, object], ...]:
 async def model_cards(client: AsyncOpenAI | None = None) -> tuple[dict[str, object], ...]:
     """The raw ``/v2/models`` cards, for readers that need fields `ModelInfo` drops.
 
-    The model garden (`common.model_frontier`) ranks on
-    ``metadata.autorouter.v2`` benchmark scores, per reasoning effort, and on
-    ``enabled``; neither belongs on `ModelInfo`, whose job is pricing and
+    The Pareto view's garden (`common.model_frontier.load_workspace_garden`)
+    reads ``metadata.autorouter.v2`` benchmark scores, per reasoning effort,
+    and ``enabled``; neither belongs on `ModelInfo`, whose job is pricing and
     routing one call. Same host, credential and process cache as the parsed
     table, so the two cannot describe different catalogues.
 
-    Always strict: a garden derived from an empty table would seat nothing and
-    report every preset as retired, so a missing key raises
+    Always strict: a garden derived from an empty table would show nothing,
+    so a missing key raises
     `MissingLLMCredentialsError` and a failed or malformed fetch raises
     `ModelCatalogueError`. OAuth reads are kept for a minute
     (`_OAUTH_CARDS_TTL_S`), not for the process.

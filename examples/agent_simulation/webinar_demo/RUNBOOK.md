@@ -59,7 +59,7 @@ uv run evaluatorq sim generate \
 **2. Inspect what was created** — the payoff slide. Open the JSONL: each row is a persona (patience/assertiveness/style/emotional-arc/background) crossed with a scenario (goal/context/criteria). This is the "coverage from nothing" moment.
 
 ```bash
-uv run evaluatorq sim validate-dataset boh_datapoints.jsonl   # sanity check
+uv run evaluatorq sim validate --input boh_datapoints.jsonl   # sanity check
 python3 -m json.tool < <(head -1 boh_datapoints.jsonl)         # pretty-print one row
 ```
 
@@ -131,7 +131,7 @@ uv run evaluatorq sim simulate \
 uv run evaluatorq sim generate --target agent:sterling \
   --num-personas 2 --num-scenarios 2 --datapoints more.jsonl
 cat more.jsonl >> boh_datapoints.jsonl
-uv run evaluatorq sim validate-dataset boh_datapoints.jsonl
+uv run evaluatorq sim validate --input boh_datapoints.jsonl
 ```
 
 **3c. Publish the set as an orq dataset — and re-run from it.** New `eq sim` commands close the round-trip (see Gaps §2/§3): upload a datapoints JSONL, then run straight from the dataset.

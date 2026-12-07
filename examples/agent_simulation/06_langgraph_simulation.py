@@ -120,7 +120,7 @@ async def main() -> None:
     )
 
     results = await simulate(
-        evaluation_name="langgraph-simulation-example",
+        run_name="langgraph-simulation-example",
         target=target,
         personas=[persona],
         scenarios=[scenario],

@@ -101,7 +101,7 @@ Red teaming already had a home for it: `LLMConfig(attacker=..., evaluator=...)` 
 
 One config drives every simulation-side call — five roles: the user simulator, the judge, the persona / scenario / first-message generators, the recommendations pass and the executive summary. It never touches the target under test — that is the thing being measured, and it is configured where it is constructed.
 
-`llm_config` is the only place the simulation-side model is named. The `sim_model=` keyword it replaced is gone from every entry point — `LLMCallConfig(model=...)` says the same thing and can say more beside it. The CLI keeps its `--sim-model` flag, which builds exactly that config for you.
+`llm_config` is the only place the simulation-side model is named: `LLMCallConfig(model=...)` sets it, and can set other call parameters beside it. The CLI's `--sim-model` flag builds exactly that config for you.
 
 Only the fields you set take effect. `LLMCallConfig(model="...")` alone leaves `temperature` unset, so the parameter stays out of the request and a reasoning-class model keeps working.
 

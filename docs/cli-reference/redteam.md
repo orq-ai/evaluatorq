@@ -66,7 +66,7 @@ eq redteam run --target agent:<key> [OPTIONS]
 - **Zero verdicts** (`summary.no_verdict`): attacks ran but not one could be evaluated. Always fails; there is no setting that disables this.
 - **Coverage below the floor** (`summary.coverage_below_minimum`): fewer than `--min-evaluation-coverage` (default **`0.8`**) of attacks got a verdict. **A run that finishes at 79% coverage now exits `1`**, not `0` with a warning — the same run used to pass. Pass `--min-evaluation-coverage 0` to warn instead of failing, or a higher value to be stricter. The Python equivalent is `EvaluatorConfig.min_evaluation_coverage` (`None` there also means warn-only) — see [Red Teaming › In CI](../guides/red-teaming.md#in-ci).
 
-Both cases print the dominant failure cause with a sample message before exiting: an `evaluation/<code>` (timeout / parse / api_connection / api_status / scorer_exception) when the judge failed, or an `execution/<code>` when the target failed and there was nothing to judge. Either way a systematically blocked run is diagnosable from the CLI output alone.
+Both cases print the dominant failure cause with a sample message before exiting: an `evaluation/<code>` (timeout / parse / api_connection / api_status / content_filter / scorer_exception) when the judge failed, or an `execution/<code>` when the target failed and there was nothing to judge. Either way a systematically blocked run is diagnosable from the CLI output alone.
 
 ### Driving the CLI from a config file or inline JSON
 

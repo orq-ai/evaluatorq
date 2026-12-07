@@ -151,6 +151,10 @@ plugins:
           - signals.md: Deterministic measurements and tags computed from agent trajectories.
           - insights.md: Label and discover patterns in a population of Orq traces.
           - guides/agent-simulation.md: Multi-turn, persona-driven conversation testing with an LLM judge.
+          - guides/simulation-scoring.md: How the judge audits criteria and how the built-in scorers turn a conversation into numbers.
+          - guides/simulation-replay.md: Keep simulation cases and rerun them, from a file, an Orq dataset or a saved run.
+          - guides/simulation-from-traces.md: Build simulation cases from recorded production traces.
+          - guides/simulation-advanced.md: Repetitions, fit checks, noisy first messages, memory stores and hooks.
           - guides/simulation-in-evaluatorq.md: Run a simulation as an evaluatorq job with wrap_simulation_agent(), and score the transcript with your own evaluators.
           - guides/agent-simulation-output.md: The SimulationResult and SimulationRun output models, where they are written, and how to read them.
           - guides/red-teaming.md: Adaptive OWASP-mapped adversarial security testing for agents.
@@ -303,6 +307,10 @@ nav:
       - Trace Insights: insights.md
       - Agent Simulation:
           - Overview: guides/agent-simulation.md
+          - Scoring: guides/simulation-scoring.md
+          - Reuse and Replay Cases: guides/simulation-replay.md
+          - Cases from Traces: guides/simulation-from-traces.md
+          - Advanced Generation: guides/simulation-advanced.md
           - In an evaluatorq Run: guides/simulation-in-evaluatorq.md
           - Output Reference: guides/agent-simulation-output.md
       - Red Teaming:

@@ -65,6 +65,7 @@ Object.assign(context, {
   hasErr: trace => trace.errors.length > 0,
   esc: value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char])),
   human: value => value,
+  dimName: value => value === 'failure' ? 'Issues' : value.charAt(0).toUpperCase() + value.slice(1),
   hexA: () => 'rgba(0,0,0,.5)',
   $: id => id === 'canvas' ? compareCanvas : null,
   fkey: () => '',

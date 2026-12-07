@@ -177,7 +177,7 @@ async def main() -> None:
     # 4. Run simulation
     # target= accepts any async function; use target="agent:<key>" for orq.ai agents.
     results = await simulate(
-        evaluation_name="tool-simulation-example",
+        run_name="tool-simulation-example",
         target=agent_with_tools,
         personas=[persona],
         scenarios=[scenario],
