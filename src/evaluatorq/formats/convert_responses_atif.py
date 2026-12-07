@@ -453,14 +453,12 @@ def _response_extra(response: Response, *, placeholder: bool) -> dict[str, Any]:
     derived = _outcome_fields(error_type, finish_reasons, failed=error_type is not None)
     if response.status is not None and response.status != derived['status']:
         extra['status'] = response.status
-    # exclude_none: openai>=3 adds optional fields (`misalignment`, `param`, `type`) that would otherwise land in the
-    # saved step as nulls and stop the error matching the derived one.
+    # exclude_none on the error only: openai>=3 adds optional fields (`misalignment`, `param`, `type`) that would
+    # otherwise land in the saved step as nulls and stop the error matching the derived one.
     error = response.error.model_dump(mode='json', exclude_none=True) if response.error is not None else None
     if error != derived['error']:
         extra['error'] = error
-    incomplete = (
-        response.incomplete_details.model_dump(mode='json', exclude_none=True) if response.incomplete_details else None
-    )
+    incomplete = response.incomplete_details.model_dump(mode='json') if response.incomplete_details else None
     if incomplete != derived['incomplete_details']:
         extra['incomplete_details'] = incomplete
     return {key: value for key, value in extra.items() if value is not None}
