@@ -511,3 +511,12 @@ def test_openai_cache_write_tokens_key_is_counted():
         })
     )
     assert (usage.input_tokens, usage.cache_creation_tokens) == (1000, 800)
+
+
+def test_cache_write_alias_zero_does_not_hide_the_real_count():
+    usage = _extract({
+        'input_tokens': 1000,
+        'output_tokens': 1,
+        'input_tokens_details': {'cached_tokens': 0, 'cache_creation_tokens': 0, 'cache_write_tokens': 800},
+    })
+    assert usage.cache_creation_tokens == 800
