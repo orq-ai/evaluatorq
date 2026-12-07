@@ -109,6 +109,36 @@ def test_anthropic_branch_uses_anthropics_own_default_retries_when_none_is_passe
     assert resolve_llm_client().client.max_retries == DEFAULT_MAX_RETRIES
 
 
+def test_anthropic_branch_turns_off_the_sdks_own_spans_so_a_call_is_one_llm_span(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SDK 2.x exports an `anthropic.messages.create` span with token usage; evaluatorq's `chat <model>` span already carries it."""
+    import inspect
+
+    from anthropic import AsyncAnthropic
+
+    if 'open_telemetry' not in inspect.signature(AsyncAnthropic.__init__).parameters:
+        pytest.skip('anthropic SDK 0.x has no spans of its own')
+    _only_env(monkeypatch, ANTHROPIC_API_KEY='sk-ant-test')
+    raw = resolve_llm_client().client._client
+    assert getattr(raw, 'open_telemetry')['traces']['enabled'] is False  # noqa: B009
+
+
+def test_anthropic_branch_leaves_the_sdks_spans_alone_when_the_user_configured_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import inspect
+
+    from anthropic import AsyncAnthropic
+
+    if 'open_telemetry' not in inspect.signature(AsyncAnthropic.__init__).parameters:
+        pytest.skip('anthropic SDK 0.x has no spans of its own')
+    _only_env(monkeypatch, ANTHROPIC_API_KEY='sk-ant-test')
+    monkeypatch.setenv('ANTHROPIC_OPEN_TELEMETRY', 'true')
+    raw = resolve_llm_client().client._client
+    assert getattr(raw, 'open_telemetry')['traces']['enabled'] is True  # noqa: B009
+
+
 def test_anthropic_base_url_reaches_the_built_client(monkeypatch: pytest.MonkeyPatch) -> None:
     _only_env(monkeypatch, ANTHROPIC_API_KEY='sk-ant-test')
     monkeypatch.setenv('ANTHROPIC_BASE_URL', 'https://proxy.example.test')

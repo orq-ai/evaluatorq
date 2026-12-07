@@ -3859,6 +3859,10 @@ _INSIGHTS_CSS = """
 .insights-run-form .irf-btn.start { border-color:var(--orange-700); background:var(--orange-700); color:#fff; }
 .insights-run-form .irf-btn:hover:not(:disabled) { filter:brightness(.93); }
 .insights-run-form .irf-btn:disabled { opacity:.55; cursor:wait; }
+.insights-run-form[aria-busy="true"] .irf-btn.start { display:inline-flex; align-items:center; gap:8px; opacity:1; }
+.insights-run-form[aria-busy="true"] .irf-btn.start::before { content:""; width:12px; height:12px; border:2px solid rgb(255 255 255 / .45); border-top-color:#fff; border-radius:50%; animation:irf-spin .8s linear infinite; }
+@keyframes irf-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .insights-run-form[aria-busy="true"] .irf-btn.start::before { animation:none; } }
 .insights-run-form [role="alert"] { max-width:100%; line-height:1.45; }
 .insights-run-form :is(input,select,textarea,button):focus-visible { outline:2px solid var(--teal-600); outline-offset:2px; }
 .insights-run-form[data-mount="dialog"] .irf-step { padding:14px; }

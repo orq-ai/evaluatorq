@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import itertools
 import json
@@ -34,6 +35,7 @@ from evaluatorq.dashboard.insights_estimate_views import (
 from evaluatorq.dashboard.insights_launch import (
     InsightsLaunchSpec,
     _read_approved_finder_export,
+    cancel_insights_run,
     get_finder_exports_dir,
     launch_insights,
     reconcile_stale_worker,
@@ -208,6 +210,22 @@ def _validation_message(exc: Exception) -> str:
     return str(exc)
 
 
+def _snapshot_trace_count(raw_path: str) -> int:
+    """How many traces a local file holds, read once per unchanged file (see `_count_snapshot_traces`)."""
+    try:
+        found = Path(raw_path).expanduser().stat()
+    except OSError as exc:
+        raise PopulationError(f'loading local trace snapshot {raw_path} failed: {exc}') from exc
+    return _count_snapshot_traces(raw_path, found.st_ino, found.st_size, found.st_mtime_ns)
+
+
+# ponytail: the estimate refreshes on every form change; an unchanged file is parsed once per process.
+@functools.lru_cache(maxsize=16)
+def _count_snapshot_traces(raw_path: str, inode: int, size: int, mtime_ns: int) -> int:
+    del inode, size, mtime_ns
+    return preview_snapshot(raw_path)['n_traces']
+
+
 async def _estimate(app: Any, spec: InsightsLaunchSpec) -> RunEstimate:
     """The traces, cost and time a run with *spec* would use, from the catalogue, prices and earlier runs."""
     finder_count: int | None = None
@@ -218,7 +236,7 @@ async def _estimate(app: Any, spec: InsightsLaunchSpec) -> RunEstimate:
         finder_count = None if raw is None else len(RunExport.model_validate_json(raw).matched_trace_ids)
     elif spec.source == 'snapshot':
         try:
-            snapshot_count = (await asyncio.to_thread(preview_snapshot, spec.snapshot_path))['n_traces']
+            snapshot_count = await asyncio.to_thread(_snapshot_trace_count, spec.snapshot_path)
         except PopulationError as exc:
             logger.warning('Could not count the traces in the local file for the estimate: {}', exc)
     else:
@@ -261,14 +279,16 @@ async def _estimate(app: Any, spec: InsightsLaunchSpec) -> RunEstimate:
 async def _model_rejection(auth: DashboardAuth, spec: InsightsLaunchSpec) -> str | None:
     """Why the catalogue says a chosen model cannot do its job, or `None` when it can or cannot be checked."""
     unchecked: list[str] = []
-    for field, wrong_for in (
-        ('classifier_model', lambda info: not info.supports_classify),
-        ('embedding_model', lambda info: info.model_type != 'embedding'),
-    ):
-        model = getattr(spec, field)
-        if not model:
-            continue
-        info = await catalogue_entry(auth, model)
+    checks = [
+        (field, wrong_for, getattr(spec, field))
+        for field, wrong_for in (
+            ('classifier_model', lambda info: not info.supports_classify),
+            ('embedding_model', lambda info: info.model_type != 'embedding'),
+        )
+        if getattr(spec, field)
+    ]
+    infos = await asyncio.gather(*(catalogue_entry(auth, model) for _, _, model in checks))
+    for (field, wrong_for, model), info in zip(checks, infos, strict=True):
         if info is None:
             unchecked.append(field)
         elif wrong_for(info):
@@ -985,7 +1005,11 @@ def register_insights_routes(app: Any) -> None:  # noqa: C901
         run_id = await asyncio.to_thread(
             launch_insights, spec, directory, auth_method=auth.method, auth_identity=identity
         )
-        return RedirectResponse(f'/insights/{quote(run_id, safe="")}', status_code=303)
+        url = f'/insights/{quote(run_id, safe="")}'
+        if 'application/json' in req.headers.get('accept', ''):
+            # The run form's script navigates itself; a redirect would make fetch load the run page a second time.
+            return JSONResponse({'url': url})
+        return RedirectResponse(url, status_code=303)
 
     @app.get('/insights/{run_id}')
     def insights_run(run_id: str) -> Response:
@@ -1000,6 +1024,17 @@ def register_insights_routes(app: Any) -> None:  # noqa: C901
         if run in ('running', 'error', 'cancelled', 'completed') and run_id in manifests:
             return _html(running_page(run_id, manifests[run_id].run_name, manifests[run_id]))
         return _html(unreadable_page(str(run)))
+
+    @app.post('/insights/{run_id}/cancel')
+    async def insights_cancel(req: Request, run_id: str) -> Response:
+        rejected = request_rejected(req, await req.form())
+        if rejected:
+            return _html(f'<p>{esc(rejected)}</p>', 403)
+        try:
+            await asyncio.to_thread(cancel_insights_run, get_insights_runs_dir(), run_id)
+        except ValueError:
+            return _html('<h1>Insights run not found</h1>', 404)
+        return RedirectResponse(f'/insights/{quote(run_id, safe="")}', status_code=303)
 
     @app.get('/insights/{run_id}/progress')
     def insights_run_progress(run_id: str) -> Response:

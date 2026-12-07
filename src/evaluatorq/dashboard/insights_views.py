@@ -16,6 +16,7 @@ from evaluatorq.common.reports.palette import COLORS, ORQ_SCALE_GOOD_BAD, ORQ_SC
 from evaluatorq.common.reports.vega import render_embed
 from evaluatorq.common.structured_output import sum_structured_usage
 from evaluatorq.dashboard.insights_trace_source import conversation_unavailable_reason
+from evaluatorq.dashboard.security import csrf_token
 from evaluatorq.dashboard.shell import page
 from evaluatorq.dashboard.trace_links import trace_link_button, trace_span_url
 from evaluatorq.dashboard.ui_components import component_assets, script_asset, stylesheet_asset
@@ -1374,6 +1375,11 @@ def run_progress_live(run_id: str, label: str, manifest: RunManifest) -> str:
             f'<section class="insights-empty-state"><h2>{esc(label)}</h2>'
             '<p>Progress updates live. Results open here when the run finishes.</p></section>'
         )
+    elif manifest.status == 'cancelled':
+        notice = (
+            f'<section class="insights-empty-state"><h2>{esc(label)} was cancelled</h2>'
+            '<p>No report was saved. Start a new run to try again.</p></section>'
+        )
     elif manifest.status == 'error':
         notice = (
             f'<section class="insights-error" role="alert"><h2>{esc(label)} failed</h2>'
@@ -1392,9 +1398,18 @@ def run_progress_live(run_id: str, label: str, manifest: RunManifest) -> str:
 
 
 def running_page(run_id: str, label: str, manifest: RunManifest) -> str:
+    # The cancel form sits in the page header, outside the polled element, so a progress swap never redraws it.
+    actions = ''
+    if manifest.status == 'running':
+        actions = (
+            f'<form method="post" action="/insights/{quote(run_id, safe="")}/cancel" '
+            'onsubmit="return confirm(\'Cancel this run? Work done so far is not saved.\')">'
+            f'<input type="hidden" name="csrf" value="{esc(csrf_token())}">'
+            '<button type="submit" class="btn-secondary">Cancel run</button></form>'
+        )
     live = run_progress_live(run_id, label, manifest)
     body = f'<div class="insights-layout"><div class="insights-main">{live}</div></div>'
-    return page('Insights', body, active_nav='insights', back_html=_back_to_runs())
+    return page('Insights', body, active_nav='insights', actions_html=actions, back_html=_back_to_runs())
 
 
 def unreadable_page(error: str) -> str:

@@ -117,18 +117,18 @@ def test_the_simulation_cli_calls_the_messages_api_with_the_env_key(monkeypatch:
     import json
 
     import anthropic
-    import httpx
+    import httpx2
 
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
-        return httpx.Response(200, json=_messages_reply(request))
+        return httpx2.Response(200, json=_messages_reply(request))
 
     real = anthropic.AsyncAnthropic
 
     def with_mock_transport(**kwargs: Any) -> anthropic.AsyncAnthropic:
-        return real(**kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        return real(**kwargs, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
 
     monkeypatch.setattr(anthropic, 'AsyncAnthropic', with_mock_transport)
     _set_claude_roles(monkeypatch)
@@ -157,25 +157,26 @@ def test_the_simulation_cli_calls_the_messages_api_with_the_env_key(monkeypatch:
     assert result.exit_code == 0, result.output
     assert seen, f'no HTTP request reached the Anthropic transport: {result.output}'
     assert {request.url.path for request in seen} == {'/v1/messages'}
-    assert {request.headers['x-api-key'] for request in seen} == {'sk-ant-test'}
+    # Anthropic SDK 2.x sends the API key as a bearer token, where 0.x used the x-api-key header.
+    assert {request.headers['authorization'] for request in seen} == {'Bearer sk-ant-test'}
     # The roles run on claude-sonnet-5-5, so a claude-opus-5-5 request is the target's.
     assert any(json.loads(request.content)['model'] == 'claude-opus-5-5' for request in seen), 'the target was never called'
 
 
 def _run_sim_with_mock_messages(monkeypatch: pytest.MonkeyPatch, *args: str) -> tuple[Any, list[Any]]:
     import anthropic
-    import httpx
+    import httpx2
 
-    seen: list[httpx.Request] = []
+    seen: list[httpx2.Request] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
-        return httpx.Response(200, json=_messages_reply(request))
+        return httpx2.Response(200, json=_messages_reply(request))
 
     real = anthropic.AsyncAnthropic
 
     def with_mock_transport(**kwargs: Any) -> anthropic.AsyncAnthropic:
-        return real(**kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        return real(**kwargs, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
 
     monkeypatch.setattr(anthropic, 'AsyncAnthropic', with_mock_transport)
     from evaluatorq.simulation import cli as sim_cli
