@@ -7,6 +7,7 @@ import asyncio
 import importlib
 import json
 import os
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -160,6 +161,24 @@ async def test_output_dir_overrides_the_store(store: Path, tmp_path: Path) -> No
     assert len(list(out.glob('capitals_*.json'))) == 1
     assert _manifests(out)[0]['status'] == 'completed'
     assert not store.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX permission bits')
+async def test_default_store_save_is_owner_only_and_output_dir_keeps_its_mode(store: Path, tmp_path: Path) -> None:
+    await run(save=SaveMode.FINAL)
+    runs_dir = store / 'experiment-runs'
+    (saved,) = runs_dir.glob('capitals_*.json')
+    assert stat.S_IMODE(runs_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+
+    out = tmp_path / 'elsewhere'
+    out.mkdir()
+    out.chmod(0o755)
+    await run(save=SaveMode.FINAL, output_dir=out)
+    (exported,) = out.glob('capitals_*.json')
+    assert stat.S_IMODE(out.stat().st_mode) == 0o755
+    assert stat.S_IMODE(exported.stat().st_mode) == 0o600
 
 
 @pytest.mark.asyncio

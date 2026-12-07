@@ -246,9 +246,13 @@ def save_experiment_run(run: ExperimentRun, *, output_dir: Path | str | None = N
     Raises:
         OSError: The folder or file could not be written.
     """
-    runs_dir = Path(output_dir) if output_dir is not None else get_experiment_runs_dir()
+    store_dir = get_experiment_runs_dir()
+    runs_dir = Path(output_dir) if output_dir is not None else store_dir
     base = f'{sanitise_run_name(run.run_name, default="experiment")}_{run.started_at.strftime("%Y%m%d-%H%M%S")}'
-    return write_unique_json(runs_dir, base=base, payload=run.to_json())
+    # The default store is made owner-only; a folder the caller chose keeps its permissions.
+    # `evaluatorq()` passes the resolved store path, so compare paths rather than test for None.
+    private = runs_dir.absolute() == store_dir.absolute()
+    return write_unique_json(runs_dir, base=base, payload=run.to_json(), private_directory=private)
 
 
 def load_experiment_run(path: Path | str) -> ExperimentRun:
