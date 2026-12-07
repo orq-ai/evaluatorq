@@ -359,7 +359,7 @@ def test_a_failed_fallback_classify_still_reports_the_usage_it_was_billed() -> N
     assert (outcome.token_usage.input_tokens, outcome.token_usage.output_tokens) == (120, 30)
 
 
-def test_run_classify_fallback_forwards_the_sampling_fields_the_caller_set() -> None:
+def test_run_classify_fallback_builds_the_sampling_fields_the_caller_set() -> None:
     fake = scripted([text('{"answer_0": "warm", "answer_1": 0.9, "answer_2": 1.5}')])
     cfg = LLMCallConfig(model='claude-sonnet-5-5', temperature=0.3, reasoning_effort='low')
     outcome = asyncio.run(

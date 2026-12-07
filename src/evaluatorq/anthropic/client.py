@@ -26,7 +26,7 @@ class _RefusalLog:
     sampling_logged: bool = False
 
 
-def _accepts_keyword(fn: Any, name: str) -> bool:
+def _accepts_keyword(fn: Any, *, name: str) -> bool:
     """True when ``fn`` takes ``name`` as a keyword, or any keyword; ``True`` when its signature cannot be read."""
     try:
         params = inspect.signature(fn).parameters
@@ -53,11 +53,11 @@ class _Sender:
                     '(Amazon Bedrock, Google Vertex AI and Microsoft Foundry). Remove extra_kwargs={"fallbacks": ...} from the LLMCallConfig.'
                 )
             create = self._client.beta.messages.create
-            request = self._without_unsupported_sampling(create, request)
+            request = self._without_unsupported_sampling(create, request=request)
             message = await create(**request, betas=[FALLBACK_BETA])
         else:
             create = self._client.messages.create
-            request = self._without_unsupported_sampling(create, request)
+            request = self._without_unsupported_sampling(create, request=request)
             message = await create(**request)
         if message.stop_reason == 'refusal' and not self._refusal_log.logged:
             self._refusal_log.logged = True
@@ -68,12 +68,12 @@ class _Sender:
             )
         return message
 
-    def _without_unsupported_sampling(self, create: Any, request: dict[str, Any]) -> dict[str, Any]:
+    def _without_unsupported_sampling(self, create: Any, *, request: dict[str, Any]) -> dict[str, Any]:
         """Return ``request`` without the sampling keys ``create`` does not accept, warning once per client.
 
         Anthropic SDK 2.x removed ``temperature`` and ``top_p`` from ``messages.create``, so passing them raises ``TypeError``. Older SDKs still take them and get them unchanged.
         """
-        dropped = [key for key in _SAMPLING_KEYS if key in request and not _accepts_keyword(create, key)]
+        dropped = [key for key in _SAMPLING_KEYS if key in request and not _accepts_keyword(create, name=key)]
         if not dropped:
             return request
         if not self._refusal_log.sampling_logged:

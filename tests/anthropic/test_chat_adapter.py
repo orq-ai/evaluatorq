@@ -344,7 +344,7 @@ def test_other_provider_prefix_raises_naming_the_role_variable_that_resolves_to_
         assert not_named not in str(caught.value)
 
 
-def test_sampling_and_max_tokens_defaults():
+def test_built_request_sampling_and_max_tokens_defaults():
     _, sent = call()
     assert 'temperature' not in sent
     assert 'top_p' not in sent

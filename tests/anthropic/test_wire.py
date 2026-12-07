@@ -196,6 +196,25 @@ def test_fallbacks_go_to_the_beta_endpoint_with_the_beta_header_and_the_body_fie
     assert wire.body['fallbacks'] == 'default'
 
 
+def test_fallbacks_call_also_drops_the_sampling_keys_the_sdk_no_longer_takes() -> None:
+    """The beta endpoint is a separate branch from messages.create; it must drop temperature and top_p too."""
+    wire = Wire()
+    _, client = _client(wire)
+    asyncio.run(
+        client.chat.completions.create(
+            model='claude-sonnet-5-5',
+            messages=[{'role': 'user', 'content': 'hi'}],
+            fallbacks='default',
+            temperature=0.2,
+            top_p=0.9,
+        )
+    )
+    assert FALLBACK_BETA in wire.sent.headers['anthropic-beta']
+    assert wire.body['fallbacks'] == 'default'
+    assert 'temperature' not in wire.body
+    assert 'top_p' not in wire.body
+
+
 def test_a_plain_call_does_not_use_the_beta_endpoint() -> None:
     wire = Wire()
     _, client = _client(wire)
