@@ -79,9 +79,12 @@ class _Sender:
         if not self._refusal_log.sampling_logged:
             self._refusal_log.sampling_logged = True
             logger.warning(
-                'The installed Anthropic SDK does not accept {} on messages.create; '
-                'the Anthropic adapter leaves the setting out and the model uses its own sampling defaults.',
-                ' or '.join(dropped),
+                'Anthropic deprecated {} and the installed SDK no longer accepts them on messages.create, so the '
+                'Anthropic adapter left {} out of the request to {}; the model uses its own sampling defaults. '
+                'Shown once per client.',
+                ' and '.join(dropped),
+                ', '.join(f'{key}={request[key]!r}' for key in dropped),
+                request.get('model', 'the model'),
             )
         return {key: value for key, value in request.items() if key not in dropped}
 

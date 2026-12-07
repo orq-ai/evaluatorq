@@ -115,8 +115,9 @@ def test_chat_create_sends_max_tokens_and_drops_the_sampling_keys_the_sdk_no_lon
         assert 'temperature' not in body
         assert 'top_p' not in body
     assert json.loads(wire.requests[0].content)['max_tokens'] == 123
-    warnings = [line for line in seen if 'does not accept temperature or top_p' in line]
+    warnings = [line for line in seen if 'deprecated temperature and top_p' in line]
     assert len(warnings) == 1, seen
+    assert 'temperature=0.2, top_p=0.9' in warnings[0] and 'claude-sonnet-5-5' in warnings[0]
 
 
 def test_chat_parse_sends_the_schema_as_output_config_format() -> None:

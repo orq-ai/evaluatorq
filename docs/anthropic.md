@@ -135,7 +135,7 @@ The adapter translates only what Anthropic's Messages API can express, and it ra
 
 A conversation whose first turn is an assistant turn gets a short user turn, `(The conversation starts here.)`, in front of it, because the Messages API needs the first message to be a user turn. The simulated user meets this from its second turn on: its request is the transcript with the roles swapped, so it opens with its own first line.
 
-Sampling settings are sent only when you set them: `temperature` and `top_p` are omitted otherwise, and the `anthropic` SDK 2.0 and later no longer accepts them, so on those versions they are left out with one warning per client. `max_tokens` defaults to 16000 when you pass none of `max_tokens`, `max_completion_tokens` or `max_output_tokens`. A `reasoning_effort` becomes Anthropic's `output_config.effort`.
+Sampling settings are sent only when you set them: `temperature` and `top_p` are omitted otherwise, and the `anthropic` SDK 2.0 and later no longer accepts them because Anthropic deprecated them, so on those versions they are left out and the model uses its own sampling defaults. A warning naming the model and the dropped values is logged once per client, so a run that sets `temperature=0` for a Claude model no longer runs at temperature 0. `max_tokens` defaults to 16000 when you pass none of `max_tokens`, `max_completion_tokens` or `max_output_tokens`. A `reasoning_effort` becomes Anthropic's `output_config.effort`.
 
 ## Refusals
 
