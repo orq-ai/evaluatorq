@@ -203,6 +203,8 @@ def convert_response_usage(message: Message) -> ResponseUsage:
         'total_tokens': prompt + completion,
         'input_tokens_details': {
             'cached_tokens': cache_read,
+            # openai>=3 requires `cache_write_tokens`; `cache_creation_tokens` is the key `Usage.extract` reads.
+            'cache_write_tokens': cache_write,
             'cache_creation_tokens': cache_write,
             **cache_write_split(message),
         },

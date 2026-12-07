@@ -46,7 +46,7 @@ def test_items_become_user_and_two_agent_steps() -> None:
 
 def test_usage_maps_to_metrics_and_extra() -> None:
     usage = {'input_tokens': 100, 'output_tokens': 20, 'total_tokens': 120,
-             'input_tokens_details': {'cached_tokens': 40}, 'output_tokens_details': {'reasoning_tokens': 7}}
+             'input_tokens_details': {'cached_tokens': 40, 'cache_write_tokens': 0}, 'output_tokens_details': {'reasoning_tokens': 7}}
     conv = ResponsesConversation(items=_ITEMS, responses=[_response('gpt-x', usage), _response('gpt-x', None)])
     steps = conv.to_atif().steps
     metrics = steps[1].metrics
@@ -81,14 +81,14 @@ def test_sdk_output_type_outside_legacy_allowlist_keeps_response_boundary_and_ro
         'input_tokens': 3,
         'output_tokens': 2,
         'total_tokens': 5,
-        'input_tokens_details': {'cached_tokens': 1},
+        'input_tokens_details': {'cached_tokens': 1, 'cache_write_tokens': 0},
         'output_tokens_details': {'reasoning_tokens': 0},
     }
     second_usage = {
         'input_tokens': 7,
         'output_tokens': 4,
         'total_tokens': 11,
-        'input_tokens_details': {'cached_tokens': 2},
+        'input_tokens_details': {'cached_tokens': 2, 'cache_write_tokens': 0},
         'output_tokens_details': {'reasoning_tokens': 1},
     }
     responses = [
@@ -426,7 +426,7 @@ def test_fixture_trajectory_converts_to_responses_and_back() -> None:
 
 def test_response_timing_status_and_final_metrics() -> None:
     usage = {'input_tokens': 10, 'output_tokens': 2, 'total_tokens': 12,
-             'input_tokens_details': {'cached_tokens': 4}, 'output_tokens_details': {'reasoning_tokens': 0}}
+             'input_tokens_details': {'cached_tokens': 4, 'cache_write_tokens': 0}, 'output_tokens_details': {'reasoning_tokens': 0}}
     failed = _response('gpt-x', usage).model_copy(update={'status': 'incomplete', 'id': 'resp_2'})
     conv = ResponsesConversation(items=_ITEMS, responses=[_response('gpt-x', usage), failed])
     traj = conv.to_atif()
@@ -533,7 +533,7 @@ def test_valid_status_error_and_incomplete_details_pass_through() -> None:
     assert responses is not None
     response = responses[0]
     assert response.status == 'failed'
-    assert response.error is not None and response.error.model_dump() == error
+    assert response.error is not None and response.error.model_dump(exclude_none=True) == error
     assert response.incomplete_details is not None and response.incomplete_details.model_dump() == incomplete
 
 
@@ -559,7 +559,7 @@ def test_step_outcome_becomes_response_status_and_reads_back(
     assert conversation.responses is not None
     response = conversation.responses[0]
     assert response.status == status
-    assert (response.error.model_dump() if response.error else None) == error
+    assert (response.error.model_dump(exclude_none=True) if response.error else None) == error
     assert (response.incomplete_details.model_dump() if response.incomplete_details else None) == incomplete
     assert response.metadata == metadata
     back = conversation.to_atif().steps[0].extra or {}
@@ -569,7 +569,7 @@ def test_step_outcome_becomes_response_status_and_reads_back(
 
 def test_failed_response_round_trips_without_duplicating_its_outcome() -> None:
     usage = {'input_tokens': 1, 'output_tokens': 1, 'total_tokens': 2,
-             'input_tokens_details': {'cached_tokens': 0}, 'output_tokens_details': {'reasoning_tokens': 0}}
+             'input_tokens_details': {'cached_tokens': 0, 'cache_write_tokens': 0}, 'output_tokens_details': {'reasoning_tokens': 0}}
     failed = _response('gpt-x', usage).model_copy(update={
         'id': 'resp_2', 'status': 'failed', 'error': ResponseError(code='rate_limit_exceeded', message='slow down')})
     traj = ResponsesConversation(items=_ITEMS, responses=[_response('gpt-x', usage), failed]).to_atif()
