@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import typer.core
@@ -182,9 +182,9 @@ def _explicit_context(param: str, value: str) -> typer.Context:
 
     option = click.Option([f'--{param.replace("_", "-")}'])
     command = click.Command('test', params=[option])
-    ctx = typer.Context(command)
-    command.parse_args(ctx, [option.opts[0], value])
-    return ctx
+    # make_context builds the Context of the click the command comes from. typer>=0.29 bundles its own click, so a
+    # typer.Context handed to a click.Command lacks state that click>=8.5 reads while parsing.
+    return cast('typer.Context', command.make_context('test', [option.opts[0], value]))
 
 
 @pytest.mark.parametrize('model', [SimulateCliConfig, GenerateAndSimulateCliConfig])
