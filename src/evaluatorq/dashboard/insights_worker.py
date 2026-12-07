@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import signal
 import stat
 import tempfile
 from pathlib import Path
@@ -452,6 +453,18 @@ def _finish_consumed_upload(runs_dir: Path, source: str, finder_export: str, sna
             logger.warning('Could not finish cleanup or retention of an Insights uploaded source.')
 
 
+def _install_cancel_handler() -> None:
+    """On SIGTERM (Cancel run), stop in-flight `orq` calls, which sit in their own sessions, then exit."""
+    from evaluatorq.common.cli_oauth import kill_live_orq_groups
+
+    def on_term(_signum: int, _frame: object) -> None:
+        kill_live_orq_groups()
+        # ponytail: skips cleanup here; the dashboard's cancel releases the lease and snapshot.
+        os._exit(128 + signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, on_term)
+
+
 def main() -> int:
     manifest_env = os.environ.get(_MANIFEST_ENV)
     heartbeat = start_worker_heartbeat(Path(manifest_env)) if manifest_env else None
@@ -524,4 +537,5 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    _install_cancel_handler()
     raise SystemExit(main())
