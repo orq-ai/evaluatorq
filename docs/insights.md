@@ -233,12 +233,12 @@ Reach for this section when a label needs to be anything other than the choice e
 | `kind` | `criteria` | Value saved per trace | Counted under |
 |---|---|---|---|
 | `noul` | Optional. When given, a dict with exactly the keys `true` and `false`. | `true` or `false`, with the classifier's probability kept under `probabilities` | `yes` and `no` |
-| `choice` | Required: a non-empty `{name: description}` dict. | The chosen name | each name you listed |
-| `score` | Required: an ordered list of 2 to 10 level descriptions, lowest first. | The level's position on the scale as `0.0` to `1.0` | the number each level's text starts with, or its 0-based index when the text starts with no number |
+| `choice` | Required: a non-empty `{name: description}` dict. | The chosen name, with the classifier's distribution over the names under `probabilities` when it reports one | each name you listed |
+| `score` | Required: an ordered list of 2 to 10 level descriptions, lowest first. | The level's position on the scale as `0.0` to `1.0`, with no `probabilities` | the number each level's text starts with, or its 0-based index when the text starts with no number |
 
 The kinds and their `criteria` shapes are the classify endpoint's, described per answer field under [Three question kinds](classify-endpoint.md#three-question-kinds). The last two columns above are what an Insights run does with the answer it gets back.
 
-A `criteria` shape that does not match its `kind` fails before any model call. Each trace's answer is saved under `traces[].labels.<name>` in the run JSON, as the `value` above plus a `confidence` the classifier reports only sometimes — a yes/no answer usually carries none, so expect `null` there.
+A `criteria` shape that does not match its `kind` fails before any model call. Each trace's answer is saved under `traces[].labels.<name>` in the run JSON, as the `value` above plus a `confidence` the classifier reports only sometimes — a yes/no answer [typically carries none](classify-endpoint.md#what-comes-back), so expect `null` there.
 
 A label the classifier could not answer saves `value: null` with the reason under `error`, and the run counts it as failed rather than as an answer. A `no` count never quietly absorbs a failure, so the counts for a question can add up to fewer traces than the run analyzed.
 
@@ -282,7 +282,7 @@ A `score` question places each trace on an ordered scale. Its `criteria` is a li
 
 **Start each level's text with its own number.** A score label is counted under the number its level text begins with, and under its 0-based index when the text begins with no number. The five levels above report as `1` through `5`. The same five levels written as `calm` through `furious`, with no leading digits, report as `0` through `4` instead — the same answers, filed one lower than the scale you wrote. Nothing warns about this, and the counts a run saves keep whichever numbering they were written with, so name the levels before the run rather than after it.
 
-The stored value is continuous, not snapped to a level: the classifier returns a probability-weighted mean over the levels, so a trace just short of the top of a five-level scale saves `0.975`, not `1.0`. To read it back on the scale you wrote, multiply by `len(criteria) - 1` and add the number your first level starts with. On the five levels above, `0.975` becomes `0.975 × 4 + 1`, or `4.9` out of 5.
+The stored value is continuous, not snapped to a level: the classifier returns a probability-weighted mean over the levels, so a trace just short of the top of a five-level scale saves `0.975`, not `1.0`. To read it back on the scale you wrote, multiply by `len(criteria) - 1` and add the number your first level starts with, or add nothing when it starts with none. On the five levels above, `0.975` becomes `0.975 × 4 + 1`, or `4.9` out of 5.
 
 Counts round each value to its nearest level, which is why a trace saved as `0.975` is counted under `5`. Average and sort on the per-trace value, which keeps the precision the counts throw away.
 
