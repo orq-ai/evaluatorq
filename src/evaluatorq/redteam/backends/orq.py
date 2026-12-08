@@ -16,6 +16,7 @@ from typing import Any
 from loguru import logger
 
 from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL, env_raw
+from evaluatorq.common.orq_client import agent_workspace_id
 from evaluatorq.redteam.contracts import TargetKind
 from evaluatorq.redteam.exceptions import CredentialError
 
@@ -562,15 +563,17 @@ class ORQAgentTarget(AgentTarget):
             None,
         )
 
+        # Same Unset() caveat as `version` above: only a non-empty string counts as present.
+        workspace_id = getattr(agent_data, 'workspace_id', None)
+        if not isinstance(workspace_id, str) or not workspace_id:
+            workspace_id = await asyncio.to_thread(agent_workspace_id, self.orq_client, self.agent_key)
         system_prompt: Any = getattr(agent_data, 'system_prompt', None)
         instructions: Any = getattr(agent_data, 'instructions', None)
         skills: Any = getattr(agent_data, 'skills', None)
         self._cached_context = AgentContext(
             key=self.agent_key,
             id=getattr(agent_data, 'id', None),
-            # Dropped from the agent-retrieve model in orq-ai-sdk 4.12.x — None here is
-            # expected upstream drift, not a local bug.
-            workspace_id=getattr(agent_data, 'workspace_id', None),
+            workspace_id=workspace_id,
             target_kind='agent',
             display_name=getattr(agent_data, 'display_name', None),
             description=getattr(agent_data, 'description', None),

@@ -1560,6 +1560,9 @@ _SIM_REPORT_CSS = """
 .report-aligned table tbody td:not(:first-child) {
     text-align: right; font-variant-numeric: tabular-nums;
 }
+.report-aligned .rt-models table thead th,
+.report-aligned .rt-models table tbody td { text-align: left; vertical-align: top; }
+.report-aligned .rt-models code { white-space: nowrap; }
 
 /* ---- Turn quality tab (spec §Turn) ---- */
 /* Line chart legend (report_kit.line_chart) */
@@ -1627,7 +1630,7 @@ _SIM_REPORT_CSS = """
     letter-spacing: 0.04em; color: var(--text-faint);
 }
 .report-aligned .rk-meta-value {
-    font-size: 13.5px; color: var(--text-body); margin-top: 4px;
+    font-size: 13.5px; color: var(--text-body); margin-top: 4px; overflow-wrap: anywhere;
 }
 /* Personas panel — grid so name · tone · trait bars align under column headers */
 .sim-report .sim-config-persona-head,

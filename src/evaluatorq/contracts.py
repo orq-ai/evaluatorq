@@ -1829,7 +1829,7 @@ class ManifestStatus(StrEnum):
 # populate — a typo here can't silently read back as 0.
 RUN_SUMMARY_TOTAL_KEY = 'total_results'
 
-RUN_SUMMARY_VERSION = 1
+RUN_SUMMARY_VERSION = 2
 """Format version of ``RunManifest.summary``, stamped by ``ManifestWriter.complete()``.
 
 **Bump this whenever a surface's ``manifest_summary()`` changes shape** (a key
@@ -1857,6 +1857,8 @@ class RunSummary(TypedDict, total=False):
     vulnerability_rate: float | None
     resistance_rate: float | None
     tested_agents: list[str]
+    attack_model: str | None
+    judge_models: list[str]
     # Sim extras
     mode: str
     target_kind: str
