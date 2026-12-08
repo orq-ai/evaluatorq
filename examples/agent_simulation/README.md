@@ -96,7 +96,7 @@ Examples 06-09 show the four supported frameworks. Each adapter handles that fra
 | Pydantic AI | `PydanticAITarget` | Threads typed `message_history` internally; tool calls extracted from message parts; usage has no total (derived) |
 | CrewAI | `CrewAITarget` | Sync `kickoff` run off-thread; transcript flattened to one `{conversation}` input; final crew output is "the response" |
 
-**Demo recordings** — each runs its example end to end (user simulator → agent → judge). Embedded players live in the [Agent Simulation guide](../../docs/guides/agent-simulation.md#external-framework-demos); the raw files:
+**Demo recordings** — each runs its example end to end (user simulator → agent → judge). Embedded players live in the [Agent Simulation guide](../../docs/guides/agent-simulation.md#framework-demos); the raw files:
 
 | Framework | Recording |
 |-----------|-----------|

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -25,6 +26,12 @@ from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL
 
 # The Orq router route classify models are served on, shared with the executor that posts to it.
 DECISIONS_PATH = '/decisions'
+
+# Decision-model (`/decisions`) calls answer in seconds; every classify caller uses this ceiling.
+DECISIONS_TIMEOUT_S = 30.0
+# A hung `orq` child otherwise blocks a run forever while its worker stays alive and keeps
+# heartbeating, so the stale-run check never fires.
+CLI_CALL_TIMEOUT_S = 300.0
 
 # Environment credentials and profile selection override the CLI OAuth session.
 # Every OAuth call removes them so the CLI has one unambiguous auth source.
@@ -61,6 +68,29 @@ class OrqCLIError(RuntimeError):
         self.failure_kind = failure_kind or _infer_failure_kind(message)
 
 
+# Process groups of in-flight `orq` calls. Each call runs in its own session, so a signal to
+# the caller's group misses them; `kill_live_orq_groups` lets a cancelled worker stop them.
+_LIVE_ORQ_GROUPS: set[int] = set()
+
+
+def kill_live_orq_groups() -> None:
+    """SIGKILL every in-flight `orq` process group. Safe to call from a signal handler."""
+    if not hasattr(os, 'killpg'):
+        return
+    for pgid in tuple(_LIVE_ORQ_GROUPS):
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
+async def _kill_process_group(process: asyncio.subprocess.Process) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, 'killpg'):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:  # Windows has no process groups here; kill the direct child.
+            process.kill()
+    await asyncio.shield(process.wait())
+
+
 class _CLI:
     def __init__(self, *, server_url: str | None, workspace: str | None, project: str | None) -> None:
         binary = shutil.which('orq')
@@ -80,6 +110,8 @@ class _CLI:
         payload: dict[str, Any] | None = None,
         *,
         capture: tuple[str, str] | None = None,
+        ignore_output: bool = False,
+        timeout_s: float = CLI_CALL_TIMEOUT_S,
     ) -> Any:
         # An explicit empty profile bypasses a globally selected API-key
         # profile and makes the CLI choose its saved OAuth session for the
@@ -103,19 +135,39 @@ class _CLI:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                # Own process group: the `orq` shim is node, which spawns the native binary, and
+                # killing only node on a timeout leaves that binary orphaned.
+                start_new_session=True,
             )
-            body = (
-                json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
-            )
-            stdout, stderr = await process.communicate(body)
         except OSError as exc:
             raise OrqCLIError(f'Could not start the orq CLI: {exc}') from exc
+        _LIVE_ORQ_GROUPS.add(process.pid)
+        body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
+        answered = False
+        try:
+            stdout, stderr = await asyncio.wait_for(process.communicate(body), timeout=timeout_s)
+            answered = True
+        except asyncio.TimeoutError as exc:
+            raise OrqCLIError(
+                f'The orq CLI did not answer within {timeout_s:.0f} s.', failure_kind='unavailable'
+            ) from exc
+        except OSError as exc:
+            raise OrqCLIError(f'Could not run the orq CLI: {exc}') from exc
+        finally:
+            # Also on an outer cancel (a caller's own timeout): a cancelled `communicate` leaves the child running.
+            # Kill even when `orq` itself exited: a descendant holding its pipes open is what kept us waiting.
+            if not answered:
+                await _kill_process_group(process)
+            _LIVE_ORQ_GROUPS.discard(process.pid)
         if process.returncode:
             detail = _safe_error(stderr.decode(errors='replace'))
             raise OrqCLIError(
                 detail or f'orq CLI exited with status {process.returncode}',
                 failure_kind='authentication' if _is_authentication_error(detail) else 'unavailable',
             )
+        # A 204 write (such as `models enable`) has no body to parse; the exit code is the answer.
+        if ignore_output:
+            return None
         try:
             result = _attribute_value(json.loads(stdout))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -304,7 +356,7 @@ class _LLMClient:
         # The CLI owns authentication. Caller headers may contain credentials,
         # and forwarding them in argv would expose them through process inspection.
         del options
-        result = await self._cli.call(args, _json_value(body))
+        result = await self._cli.call(args, _json_value(body), timeout_s=DECISIONS_TIMEOUT_S)
         if isinstance(result, dict) and 'body' in result and 'status' in result:
             return result['body']
         return result
@@ -413,6 +465,43 @@ def oauth_subject(server_url: str) -> dict[str, str | None]:
     if not isinstance(user_id, str) or not user_id:
         raise OrqCLIError('The Orq CLI did not identify the signed-in user. Try again shortly.')
     return {key: data.get(key) for key in ('user_id', 'workspace', 'project')}
+
+
+# How the CLI words a refused request, which on the user list means the sign-in is not an admin.
+_FORBIDDEN = re.compile(r'(?i)\b403\b|forbidden|permission')
+# Orq's role IDs are fixed constants (orquesta-web `libs/models/permissions/src/enums/role.ts`).
+ADMIN_ROLE_ID = '01J3HZ9VGNP5867SAGRPS8JT4X'
+
+
+async def is_workspace_admin(server_url: str) -> bool:
+    """Whether the signed-in CLI user holds the Admin role in the active workspace.
+
+    The workspace user list only opens for admins, so a refused list reads as not an admin. A sign-in that cannot be
+    read, a CLI that fails otherwise, or a list in a shape this does not know raises `OrqCLIError`.
+    """
+    user_id = (await asyncio.to_thread(oauth_subject, server_url))['user_id']
+    try:
+        users = await _CLI(server_url=server_url, workspace=None, project=None).call(['users', 'list'])
+    except OrqCLIError as exc:
+        if not _FORBIDDEN.search(str(exc)):
+            raise
+        logger.info('The Orq workspace user list was refused, so this sign-in is not an admin: {}', exc)
+        return False
+    rows = users.get('users') if isinstance(users, dict) else None
+    if not isinstance(rows, list):
+        raise OrqCLIError('`orq users list` answered in a shape the admin check does not know.')
+    me = next((u for u in rows or () if isinstance(u, dict) and u.get('account_id') == user_id), None)
+    return me is not None and ADMIN_ROLE_ID in (me.get('roles') or ())
+
+
+async def set_workspace_model(server_url: str, model_id: str, *, enabled: bool) -> None:
+    """Enable or disable a model, by its catalogue UUID, for the active workspace; raises `OrqCLIError` on failure."""
+    cli = _CLI(server_url=server_url, workspace=None, project=None)
+    if enabled:
+        await cli.call(['models', 'enable'], {'model_id': model_id}, ignore_output=True)
+    else:
+        # The CLI asks before a disable; --force is the non-interactive yes.
+        await cli.call(['models', 'disable', model_id, '--force'], ignore_output=True)
 
 
 SessionStatus = Literal['valid', 'signed-out', 'unknown', 'unreadable']

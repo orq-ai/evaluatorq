@@ -22,6 +22,7 @@ from pydantic import (
     Field,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
+    PrivateAttr,
     field_serializer,
     field_validator,
     model_validator,
@@ -518,14 +519,6 @@ ReportVulnerabilityDomain: TypeAlias = Annotated[
 ReportFramework: TypeAlias = Annotated[Framework | RegisteredValue, _OpenSet(Framework, lenient=True)]
 
 
-class SaveMode(StrEnum):
-    """Controls what gets persisted to disk after a red team run."""
-
-    NONE = 'none'
-    FINAL = 'final'
-    DETAIL = 'detail'
-
-
 class AttackSource(StrEnum):
     """Origin of an attack datapoint."""
 
@@ -611,6 +604,7 @@ from evaluatorq.contracts import (  # noqa: F401
     OutputMessage,
     ReasoningOutputItem,
     ResponseTrace,
+    SaveMode,
     StrategyToolCall,
     TextOutputItem,
     ToolCallOutputItem,
@@ -1135,13 +1129,22 @@ class LLMConfig(BaseModel):
         default_factory=lambda: LLMCallConfig(model=role_model('smart', task='redteam.attacker'))
     )
     evaluator: EvaluatorConfig = Field(default_factory=EvaluatorConfig)
+    # Whether the caller named the attacker model. The validator below fills an unnamed one, after which
+    # `attacker.model_fields_set` reads as set either way.
+    _attacker_model_chosen: bool = PrivateAttr(default=False)
 
     @model_validator(mode='after')
     def _attacker_follows_smart_role(self) -> 'LLMConfig':
         """An attacker config that never named a model gets the smart role's, not the class default."""
+        self._attacker_model_chosen = 'attacker' in self.model_fields_set and 'model' in self.attacker.model_fields_set
         if 'model' not in self.attacker.model_fields_set:
             self.attacker = self.attacker.model_copy(update={'model': role_model('smart', task='redteam.attacker')})
         return self
+
+    @property
+    def attacker_model_chosen(self) -> bool:
+        """True when the caller named the attacker model, even if it equals the smart role's."""
+        return self._attacker_model_chosen
 
     # --- Retry configuration --------------------------------------------------
     # Retries after the initial call (0 disables) for pipeline-owned LLM calls and
@@ -1756,6 +1759,11 @@ class UnifiedEvaluationResult(BaseModel):
     evaluator_id: str | None = None
     evaluator_name: str | None = None
     token_usage: TokenUsage | None = None
+    model: str | None = Field(
+        default=None,
+        description='The judge behind token_usage on a single-judge evaluation. None when a panel ran (its '
+        'token_usage sums every vote, and jury.votes name the model of each), and on reports saved before RES-1964.',
+    )
     raw_output: dict[str, Any] | None = Field(
         default=None,
         description="Verbatim model output for inspection: {'raw_content': <str>} on "
@@ -1851,6 +1859,11 @@ class ExecutionDetails(BaseModel):
         description="Attacker's self-reported reason (multi-turn); signal only, never scored",
     )
     token_usage: TokenUsage | None = None
+    attack_model: str | None = Field(
+        default=None,
+        description="Attacker model behind token_usage minus token_usage_target; the target's model is "
+        'agent.model. None on static rows, which have no attacker, and for reports saved before RES-1964.',
+    )
     token_usage_target: TokenUsage | None = Field(
         default=None,
         description="The target agent's own share of token_usage: the calls to the agent under test, without the "
@@ -2261,6 +2274,81 @@ class FocusAreaRecommendation(BaseModel):
     patterns_observed: str = Field(description='Brief summary of patterns the LLM spotted in traces')
 
 
+ModelRole: TypeAlias = Literal['attacker', 'judge', 'replacement_judge']
+
+
+class ModelSetting(BaseModel):
+    """One model a red-team run called, with the role it played and the sampling it was called with."""
+
+    role: ModelRole
+    model: str
+    source: str = Field(
+        description='The setting that supplied the model: a flag, env var, settings file, LLMConfig field, '
+        "the built-in default, or 'replayed from <file>'",
+    )
+    used_for: list[str] = Field(default_factory=list, description='The pipeline steps that called this model')
+    api: Literal['chat_completions', 'responses'] | None = None
+    temperature: float | None = None
+    top_p: float | None = None
+    seed: int | None = None
+    reasoning_effort: str | None = None
+    max_tokens: int | None = None
+
+
+class DatasetIdentity(BaseModel):
+    """The static dataset a run loaded, so a later run can load the same rows."""
+
+    source: str = Field(description="The dataset as given: a file path, 'hf:org/repo[/file]', 'orq:<id>', or a label")
+    revision: str | None = Field(
+        default=None,
+        description='Pinned HuggingFace commit, or sha256 of a local file. None when the source has no '
+        'revision to record (an unpinned hf: repo, an orq: dataset, or rows passed in memory).',
+    )
+
+
+class RunSettings(BaseModel):
+    """How a red-team run was produced: every resolved model and run parameter, defaults included.
+
+    Recorded so a saved run explains itself and a replay can repeat it. None on reports saved
+    before this field existed.
+    """
+
+    evaluatorq_version: str = Field(description='The evaluatorq package that ran')
+    models: list[ModelSetting] = Field(default_factory=list)
+    max_turns: int | None = None
+    max_per_category: int | None = None
+    max_dynamic_datapoints: int | None = None
+    max_static_datapoints: int | None = None
+    generate_strategies: bool | None = None
+    generated_strategy_count: int | None = None
+    strategies: list[str] | None = None
+    attack_techniques: list[str] | None = None
+    delivery_methods: list[str] | None = None
+    max_backtracks: int | None = None
+    attacker_instructions: str | None = None
+    datapoint_parallelism: int | None = None
+    llm_parallelism: int | None = None
+    recommendations: bool | None = None
+    executive_summary: bool | None = None
+    min_successful_judges: int | None = None
+    judge_repetitions: int | None = None
+    strict_panel: bool | None = None
+    dataset: DatasetIdentity | None = None
+    replayed_from: str | None = Field(default=None, description='File name of the run this one replayed')
+    evaluator_versions: dict[str, str] = Field(
+        default_factory=dict,
+        description='Evaluator id to a sha256 prefix of its judge prompt, so a rubric change shows between runs',
+    )
+
+    def model_for(self, role: ModelRole) -> str | None:
+        """The first model recorded for *role*, or None."""
+        return next((m.model for m in self.models if m.role == role), None)
+
+    def models_for(self, role: ModelRole) -> list[str]:
+        """Every model recorded for *role*, in order."""
+        return [m.model for m in self.models if m.role == role]
+
+
 class RedTeamReport(BaseModel):
     """Top-level unified report wrapping all results.
 
@@ -2327,6 +2415,15 @@ class RedTeamReport(BaseModel):
         'Orq agent/deployment target was used (OpenAI-model / custom targets) and for older reports.',
     )
     experiment_url: str | None = None
+    workspace_key: str | None = Field(
+        default=None,
+        description='Orq workspace that received the uploaded results, as the upload response names it. '
+        'None when the upload was skipped or failed, and for older reports.',
+    )
+    run_settings: RunSettings | None = Field(
+        default=None,
+        description='Resolved models and run parameters. None for reports saved before RES-1964.',
+    )
     run_id: str | None = Field(
         default=None,
         description='Client-minted run-grouping id (uuid hex, not an Orq-side run/experiment id) '
@@ -2360,6 +2457,8 @@ class RedTeamReport(BaseModel):
             'vulnerability_rate': self.summary.vulnerability_rate,
             'resistance_rate': self.summary.resistance_rate,
             'tested_agents': list(self.tested_agents),
+            'attack_model': self.run_settings.model_for('attacker') if self.run_settings else None,
+            'judge_models': self.run_settings.models_for('judge') if self.run_settings else [],
         }
 
     @field_validator('pipeline', mode='before')

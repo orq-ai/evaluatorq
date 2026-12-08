@@ -2534,6 +2534,87 @@ def _rt_attacks(report: RedTeamReport, rid: str, *, standalone: bool = False) ->
     return f'{intro}{table_html}{kept}'
 
 
+def _rt_run_settings_panel(report: RedTeamReport) -> str:
+    """Models and run parameters a saved run recorded (RES-1964); empty for runs saved before that."""
+    from evaluatorq.common.reports import html_table
+    from evaluatorq.dashboard.report_kit import meta_grid, panel
+
+    settings = report.run_settings
+    if settings is None:
+        return ''
+
+    def _opt(value: object) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return 'yes' if value else 'no'
+        if isinstance(value, list):
+            return ', '.join(str(v) for v in value) or None
+        return str(value)
+
+    def _sampling(m: Any) -> str:
+        parts = [
+            f'{name} {value}'
+            for name, value in (
+                ('temperature', m.temperature),
+                ('top_p', m.top_p),
+                ('seed', m.seed),
+                ('reasoning', m.reasoning_effort),
+                ('max tokens', m.max_tokens),
+            )
+            if value is not None
+        ]
+        return ', '.join(parts) or 'provider default'
+
+    models_html = html_table(
+        ['Role', 'Model', 'Used for', 'Sampling', 'Source'],
+        [
+            [
+                esc(m.role.replace('_', ' ')),
+                f'<code>{esc(m.model)}</code>',
+                esc(', '.join(m.used_for)),
+                esc(_sampling(m)),
+                f'<span style="color:var(--text-muted)">{esc(m.source)}</span>',
+            ]
+            for m in settings.models
+        ],
+    )
+    dataset = settings.dataset
+    params_html = meta_grid([
+        ('evaluatorq version', settings.evaluatorq_version),
+        ('Max turns', _opt(settings.max_turns)),
+        ('Max per category', _opt(settings.max_per_category)),
+        ('Max dynamic datapoints', _opt(settings.max_dynamic_datapoints)),
+        ('Max static datapoints', _opt(settings.max_static_datapoints)),
+        ('Generate strategies', _opt(settings.generate_strategies)),
+        ('Generated strategy count', _opt(settings.generated_strategy_count)),
+        ('Strategies', _opt(settings.strategies)),
+        ('Attack techniques', _opt(settings.attack_techniques)),
+        ('Delivery methods', _opt(settings.delivery_methods)),
+        ('Max backtracks', _opt(settings.max_backtracks)),
+        ('Datapoint parallelism', _opt(settings.datapoint_parallelism)),
+        ('LLM parallelism', _opt(settings.llm_parallelism)),
+        ('Recommendations', _opt(settings.recommendations)),
+        ('Executive summary', _opt(settings.executive_summary)),
+        ('Min successful judges', _opt(settings.min_successful_judges)),
+        ('Judge repetitions', _opt(settings.judge_repetitions)),
+        ('Strict panel', _opt(settings.strict_panel)),
+        ('Dataset', dataset.source if dataset is not None else None),
+        ('Dataset revision', dataset.revision if dataset is not None else None),
+        ('Replayed from', settings.replayed_from),
+        ('Workspace', report.workspace_key),
+        (
+            'Evaluator versions',
+            ', '.join(f'{k} {v}' for k, v in sorted(settings.evaluator_versions.items())) or None,
+        ),
+    ])
+    return panel(
+        'Models and settings',
+        f'<div class="rt-models">{models_html}</div>{params_html}',
+        sub='What this run called, defaults included',
+    )
+
+
 def _rt_config(by_kind: dict[str, Any], report: RedTeamReport) -> str:
     """Config tab body: run-configuration meta grid, methodology panel
     (TESTED/NOT TESTED tags + jury-reliability block), kept
@@ -2666,7 +2747,11 @@ def _rt_config(by_kind: dict[str, Any], report: RedTeamReport) -> str:
     )
 
     kept = _render_sections(by_kind, _SECTION_RENDERERS, ('severity_definitions', 'error_analysis'))
-    return f'{run_config_html}{methodology_html}{kept}' or '<p class="rk-empty">No config data available.</p>'
+    settings_html = _rt_run_settings_panel(report)
+    return (
+        f'{run_config_html}{settings_html}{methodology_html}{kept}'
+        or '<p class="rk-empty">No config data available.</p>'
+    )
 
 
 def _rt_breakdowns_category_table(rows: list[dict[str, Any]]) -> str:

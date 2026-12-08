@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, cast
 
 from loguru import logger
 
-from evaluatorq.common.judge import ClassifyQuestion, run_judge
+from evaluatorq.common.judge import CLASSIFY_TIMEOUT_MS, ClassifyQuestion, run_judge
 from evaluatorq.common.llm_client import LLMConfigurationError, as_llm_client, resolve_llm_client
 from evaluatorq.contracts import LLMCallConfig
 from evaluatorq.signals.config import SignalsConfig, ToolRole, require_classifier_served
@@ -81,7 +81,7 @@ async def classify_tool_roles(
                 outcome = await run_judge(
                     client=active_client,
                     model=resolved_config.classifier.model,
-                    cfg=LLMCallConfig(model=resolved_config.classifier.model, timeout_ms=90_000),
+                    cfg=LLMCallConfig(model=resolved_config.classifier.model, timeout_ms=CLASSIFY_TIMEOUT_MS),
                     prompt_template='',
                     replacements={},
                     span_attributes={'orq.llm.purpose': 'judge'},

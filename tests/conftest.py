@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import os
+import re
 import socket
 import sys
 import threading
@@ -265,6 +266,32 @@ class _OfflineCatalogues(dict[typing.Any, typing.Any]):
         return super().get(key, {})
 
 
+class _OfflineEncoding:
+    """Stands in for the tiktoken encoding: one token per word or punctuation mark, with no download."""
+
+    def encode(self, text: str, *, disallowed_special=()) -> list[str]:
+        return re.findall(r"\w+|[^\w\s]", text)
+
+
+@pytest.fixture(autouse=True)
+def _offline_tokenizer(request, monkeypatch):
+    """Give the dashboard token counter a local encoding, so no test downloads the tiktoken vocabulary.
+
+    The first ``tiktoken.get_encoding`` call fetches a 3.6 MB file from OpenAI; on a fresh CI runner the network
+    guard above blocks it. The fake keeps counting on the exact path; the fallback test patches ``_encoding``
+    to ``None`` itself.
+    """
+    if request.node.get_closest_marker("integration"):
+        yield
+        return
+    from evaluatorq.dashboard import token_count
+
+    token_count._count.cache_clear()
+    monkeypatch.setattr(token_count, "_encoding", lambda: _OfflineEncoding())
+    yield
+    token_count._count.cache_clear()
+
+
 @pytest.fixture(autouse=True)
 def _offline_model_catalogue(request, monkeypatch):
     """Make the model catalogue a cache hit for every host, so no test fetches it.
@@ -276,9 +303,10 @@ def _offline_model_catalogue(request, monkeypatch):
     while leaving ``_load_catalogue`` itself real so its own tests can exercise
     it (they swap this cache back for a plain dict).
     """
-    from evaluatorq.common import model_catalogue
+    from evaluatorq.common import model_catalogue, model_frontier
 
     reset_catalogue_cache()
+    model_frontier.reset_public_cards()
     # `reset_catalogue_cache` deliberately spares `register_model` overrides —
     # they are caller intent, not cached state. That makes them process-lifetime
     # here, so a test that registers one silently repriced every later test in

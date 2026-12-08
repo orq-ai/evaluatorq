@@ -33,23 +33,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # Fork of alibaba/open-code-review, based on upstream main at
-      # 6e5cd8cf2578768b6c6d1fafa1d14f66801d5f2b (after v1.11.1); the fork diff
-      # is five commits, `git log 6e5cd8c..a07e088`. Upstream caps code_search
-      # by match count, never by size, so one match in a generated report — one in
-      # orq-ai/research is a 10.7 MB single line — filled the whole context window
-      # and the review stopped on "context compression exceeded its threshold". The fork
-      # bounds a single tool result and spills the rest to a handle the model can
-      # page through. The last three commits add the llm_protocol input and make
-      # it the only field that picks the protocol: the CLI has spoken the OpenAI
-      # Responses API for a while, but the action only exposed the two-way
-      # llm_use_anthropic toggle, so the protocol below was unreachable from a
-      # workflow. Both are to be upstreamed; drop the fork once they land.
+      # Gives the reviewer the orq MCP server's search_docs tool, so it can check
+      # orq.ai API usage against the docs. The action has no MCP input; it only
+      # runs `ocr config set` on other keys, which keeps this block. The server
+      # also exposes write tools (create/delete datasets, agents, ...), so the
+      # allowlist is the guard: the reviewer reads PR content that may carry
+      # injected instructions. ${ORQ_API_KEY} is expanded by OCR at connect time
+      # from the review step's env; the quoted heredoc keeps it literal here.
+      # A failed connect only logs a warning and the review runs without it.
+      - name: Configure orq docs MCP for the reviewer
+        run: |
+          mkdir -p ~/.opencodereview
+          cat > ~/.opencodereview/config.json <<'EOF'
+          {"mcp_servers": {"orq": {"type": "remote", "url": "https://my.orq.ai/v2/mcp", "headers": {"Authorization": "Bearer ${ORQ_API_KEY}"}, "tools": ["search_docs"]}}}
+          EOF
+
+      # Fork of alibaba/open-code-review. The fork's earlier changes (a size cap
+      # on tool results, the llm_protocol input) have landed upstream; what it
+      # still adds is in the action's summary script: a run that reviews only
+      # the commits since the last review keeps the earlier findings in the
+      # sticky summary instead of overwriting them (orq-ai/open-code-review#11).
+      # Without that, a follow-up push wiped findings routed to the summary.
       #
-      # The SHA below is also tagged v1.12.1+orq.3 in the fork, so it stays
-      # reachable if the feat/ branch is rebased away. Pin stays on the SHA: a
-      # tag can be moved, a SHA cannot.
-      - uses: orq-ai/open-code-review@76cc63a5aac08f3648b3ba89a675416c2f850f2e # v1.12.1+orq.3
+      # The SHA below is tagged v1.12.1+orq.4 in the fork. Pin stays on the SHA:
+      # a tag can be moved, a SHA cannot.
+      - uses: orq-ai/open-code-review@9880dbfa27fd8aad80cbcb74ef7051bea0f7eea5 # v1.12.1+orq.4
+        # Read by OCR when it connects to the MCP server configured above. The
+        # name is what the config expands; the value is this workflow's key.
+        env:
+          ORQ_API_KEY: ${{ secrets.ORQ_REVIEW_API_KEY }}
         with:
           # The Responses API, which is what the OpenAI model below is built
           # for: the CLI appends /responses to this URL, giving the same
@@ -75,6 +87,9 @@ jobs:
           incremental: 'true'
           # Route medium and low findings to the updated summary; keep high and critical inline.
           route_severity_below: 'medium'
+          # Style and documentation findings also go to the summary, whatever
+          # their severity, so inline comments are left for bugs and security.
+          route_categories: 'style,documentation'
           sticky_summary: 'true'
           # The next run reviews <last reviewed head>..<new head> rather than
           # <merge-base>..<new head>, so a re-push is not re-reviewed at all.
@@ -107,14 +122,21 @@ jobs:
           # endpoint. Keep the chain at three: that is the documented ceiling.
           # All three ids, and this body shape, were verified live against
           # /v3/router/responses on the orq-research workspace.
+          #
+          # `cache` is the gateway's exact-match response cache: a request whose
+          # model, input and parameters all match one sent in the last 3 days
+          # (the max TTL) returns the stored response without calling the model,
+          # so re-runs over an unchanged chunk cost nothing.
           llm_extra_body: >-
             {"reasoning": {"effort": "medium"},
              "fallbacks": [{"model": "deepseek/deepseek-flash"},
-                           {"model": "zai/glm-5.3-flash"}]}
-          # No ocr_version: the fork builds the CLI from its own checkout with
-          # `go build ./cmd/opencodereview` and never installs the npm package,
-          # so there is nothing left to pin and nothing floats to latest. Build
-          # step: https://github.com/orq-ai/open-code-review/blob/a07e0883477a3a627af7643bebd99004909c2b17/action.yml#L488-L496
+                           {"model": "zai/glm-5.3-flash"}],
+             "cache": {"type": "exact_match", "ttl": 259200}}
+          # The action installs the CLI from npm and defaults to latest, so the
+          # version is pinned here: a reviewer that changes under us without a
+          # diff is not one we can compare across PRs. 1.14.7 has the tool result
+          # size cap and the openai-responses protocol this config relies on.
+          ocr_version: '1.14.7'
           # Router is billed per token; over budget the action publishes partial results and exits 0.
           max_tokens_budget: '1000000'
           # The budget is only checked before a file group is dispatched; groups

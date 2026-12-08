@@ -496,3 +496,27 @@ def test_anthropic_adapter_without_a_breakdown_emits_no_tier_keys(face):
     converted = convert_usage(message) if face == 'chat' else convert_response_usage(message)
     usage = _extract(converted)
     assert (usage.cache_creation_tokens, usage.cache_creation_1h_tokens, usage.cache_creation_5m_tokens) == (50, 0, 0)
+
+
+def test_openai_cache_write_tokens_key_is_counted():
+    from openai.types.responses import ResponseUsage
+
+    usage = _extract(
+        ResponseUsage.model_validate({
+            'input_tokens': 1000,
+            'output_tokens': 10,
+            'total_tokens': 1010,
+            'input_tokens_details': {'cached_tokens': 0, 'cache_write_tokens': 800},
+            'output_tokens_details': {'reasoning_tokens': 0},
+        })
+    )
+    assert (usage.input_tokens, usage.cache_creation_tokens) == (1000, 800)
+
+
+def test_cache_write_alias_zero_does_not_hide_the_real_count():
+    usage = _extract({
+        'input_tokens': 1000,
+        'output_tokens': 1,
+        'input_tokens_details': {'cached_tokens': 0, 'cache_creation_tokens': 0, 'cache_write_tokens': 800},
+    })
+    assert usage.cache_creation_tokens == 800
