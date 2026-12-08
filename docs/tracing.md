@@ -164,6 +164,16 @@ Span attributes on `orq.job`:
 | `orq.row_index` | Zero-based row number |
 | `orq.job_name` | Job name (if set via `@job("name")`) |
 
+Events on `orq.job`: one `gen_ai.evaluation.result` event per evaluator, the [OpenTelemetry GenAI evaluation event](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/model/gen-ai/events.yaml). Evaluators run while the job span is still open, so the event sits on the span whose output was scored, as the conventions ask. One event is emitted per evaluator run through `evaluatorq()`, including evaluators that raise or return an error result, which then carry `error.type` instead of a score. The label is `pass` or `fail` when the evaluator returns `pass_`, otherwise its string score, so it stays low-cardinality only if the evaluator returns a fixed set of strings; dict scores get neither a value nor a label.
+
+| Event attribute | Value |
+|---|---|
+| `gen_ai.evaluation.name` | Name of the evaluator |
+| `gen_ai.evaluation.score.value` | Numeric or boolean score as a float; absent for a string score |
+| `gen_ai.evaluation.score.label` | A string score itself, cut to 64 characters with a logged warning, even when the evaluator also returns `pass_`; otherwise `pass` or `fail` from `pass_`, or from a boolean score when there is no `pass_`. Orq's own graders label results the same way |
+| `gen_ai.evaluation.explanation` | Explanation string, capped at 512 characters (if the evaluator provides one) |
+| `error.type` | Exception class name when the evaluator raised, or the error type of an error result (`evaluation_error` when none is named); the event then carries only this and the name |
+
 Span attributes on `orq.evaluation`:
 
 | Attribute | Value |
@@ -173,6 +183,10 @@ Span attributes on `orq.evaluation`:
 | `orq.score` | JSON-serialised score value |
 | `orq.explanation` | Explanation string (if the evaluator provides one) |
 | `orq.pass` | Boolean pass/fail result |
+| `orq.span_type` | `"span.evaluator"`, so Orq attaches the result as an evaluation |
+| `gen_ai.evaluation.name`, `.score.value`, `.score.label`, `.explanation` | The same values as the `gen_ai.evaluation.result` event on `orq.job`; Orq reads them from this span |
+| `gen_ai.evaluation.passed` | Boolean pass/fail result: `pass_`, or a boolean score when there is no `pass_`. Not part of the OpenTelemetry conventions, but Orq stores, alerts on and scores yes/no evaluators from `gen_ai.evaluation.passed` |
+| `orq.evaluator.key` / `orq.evaluator.type` / `orq.evaluator.output_type` / `orq.evaluator.score.label` | Evaluator identity and how Orq formats the score (`boolean`, `number` or `string`) |
 | `orq.evaluation.input` / `gen_ai.input` | JSON scorer input: the datapoint, the job output and the row (gated by `EVALUATORQ_CAPTURE_MESSAGE_CONTENT`) |
 | `orq.evaluation.output` / `gen_ai.output` | JSON verdict: `passed`, `value`, `type`, `reason`, or `error` when the scorer raised (gated by `EVALUATORQ_CAPTURE_MESSAGE_CONTENT`) |
 
@@ -287,7 +301,7 @@ Span attributes on `Evaluatorq - Agent Simulation` / `orq.simulation.generate`:
 
 | Attribute | Value | Present on |
 |---|---|---|
-| `orq.simulation.evaluation_name` | Evaluation name passed to `simulate()` / `generate_and_simulate()` | `Evaluatorq - Agent Simulation` |
+| `orq.simulation.evaluation_name` | The run name (`run_name`) passed to `simulate()` / `generate_and_simulate()` | `Evaluatorq - Agent Simulation` |
 | `orq.simulation.max_turns` | Configured max turns | `Evaluatorq - Agent Simulation` |
 | `orq.simulation.parallelism` | Configured parallelism | `Evaluatorq - Agent Simulation` |
 | `orq.simulation.mode` | `"generate_and_simulate"` or `"generate"` | `Evaluatorq - Agent Simulation` (generate_and_simulate only), `orq.simulation.generate` |
@@ -380,7 +394,7 @@ No token usage or cost here: those are recorded once, on the `chat` spans undern
 
 `judge.label_swapped` is only ever set (`True`/`False`) in comparative mode — in plain `run_jury()` deliberations it is absent, since each judge votes once.
 
-One judge attribute also lives a level *down*, on the `chat` / `responses` span that made the call: `judge.verdict_coerced`. It is set to `abstain_with_value` when the model returned `abstain=true` together with a non-null `value` — a self-contradictory verdict, kept as an abstention with the value dropped. It is absent on a well-formed verdict, so counting it per judge model in the trace store answers "can this model follow the verdict schema". The count per judge is `judge.repetitions_coerced` on `orq.judge` and `JuryVote.repetitions_coerced` in the result, and each `JuryRepetition` carries `verdict_coerced`. No report renders them yet, so query the spans or read the result's `jury` output.
+One judge attribute also lives a level *down*, on the `chat` / `responses` span that made the call: `judge.verdict_coerced`. It is set to `abstain_with_value` when the model returned `abstain=true` together with a non-null `value` — a self-contradictory verdict, kept as an abstention with the value dropped. It is absent on a well-formed verdict, so counting it per judge model in the trace store answers "can this model follow the verdict schema". The count per judge is `judge.repetitions_coerced` on `orq.judge` and `JuryVote.repetitions_coerced` in the result, and each `JuryRepetition` carries `verdict_coerced`. The red-team report counts the samples that had a coerced verdict, and the dashboard's attack panel shows the count on each judge; see [the jury in red teaming](llm-as-a-jury.md#in-red-teaming).
 
 Span attributes on `orq.jury`:
 

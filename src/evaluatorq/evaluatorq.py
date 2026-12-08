@@ -1,19 +1,29 @@
 import asyncio
+import contextlib
 import inspect
-from collections.abc import Awaitable, Sequence
+import stat
+import uuid
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from loguru import logger
 
 from .common.env_config import env_raw
+from .common.llm_client import LLMConfigurationError
 from .common.llm_limit import llm_concurrency_limit
 from .common.messages import coerce_content_text
 from .common.output_adapters import has_meaningful_output
 from .common.parallelism import resolve_datapoint_parallelism
+from .common.private_files import write_private_atomic
+from .common.run_store_dir import probe_writable_dir
+from .common.save_mode import resolve_save_mode
 from .common.trace_input import load_traces
+from .contracts import ManifestSurface, SaveMode
+from .experiment_run import ExperimentRun, get_experiment_runs_dir, save_experiment_run
 from .fetch_data import (
     fetch_dataset_batches,
     fetch_experiment_datapoints,
@@ -41,6 +51,7 @@ from .types import (
 if TYPE_CHECKING:
     from orq_ai_sdk import Orq
 
+    from .common.run_manifest import ManifestWriter
     from .tracing.context import TracingContext
 
 
@@ -503,18 +514,17 @@ class _EvaluationFinishInputs:
     start_time: datetime
     path: str | None
     base_url: str | None
-    experiment_url_out: list[str] | None
 
 
-async def _finish_evaluation(inputs: _EvaluationFinishInputs) -> None:
+async def _finish_evaluation(inputs: _EvaluationFinishInputs) -> str | None:
     """Display and upload a finished run's results, the last phase of ``evaluatorq``.
 
     Prints the table when asked, then uploads to Orq only when both an API key and
-    ``send_results`` are present. Callers that opted in by passing a sink list get
-    the created experiment's URL appended to ``inputs.experiment_url_out`` — that
-    list is the only value this writes back, since simulation persists the URL on
-    its ``SimulationRun`` report. A run with no sink, no key or no URL writes
-    nothing and is not an error.
+    ``send_results`` are present.
+
+    Returns:
+        The created Orq experiment's URL, or ``None`` when nothing was uploaded or
+        the upload returned no URL, which is not an error.
     """
     print_results = inputs.print_results
     orq_api_key = inputs.orq_api_key
@@ -526,7 +536,6 @@ async def _finish_evaluation(inputs: _EvaluationFinishInputs) -> None:
     start_time = inputs.start_time
     path = inputs.path
     base_url = inputs.base_url
-    experiment_url_out = inputs.experiment_url_out
 
     # Display results table
     if print_results:
@@ -545,10 +554,36 @@ async def _finish_evaluation(inputs: _EvaluationFinishInputs) -> None:
             path=path,
             base_url=base_url,
         )
-        # Hand the created experiment's URL back to callers that opted in with a
-        # sink list (e.g. simulation persists it on the SimulationRun report).
-        if experiment_url_out is not None and upload_response is not None and upload_response.experiment_url:
-            experiment_url_out.append(upload_response.experiment_url)
+        if upload_response is not None and upload_response.experiment_url:
+            return upload_response.experiment_url
+    return None
+
+
+def _log_errors_a_configuration_error_hides(errors: Sequence[BaseException | None], stopping: BaseException) -> None:
+    """Log each error from the run that will not be raised because ``stopping`` is; our own cancellations say nothing."""
+    for error in errors:
+        if error is None or error is stopping or isinstance(error, asyncio.CancelledError):
+            continue
+        logger.warning(
+            'Discarding error while a configuration error stops the run: {}: {}', type(error).__name__, error
+        )
+
+
+def _cancel_rest_on_configuration_error(
+    tasks: Sequence[asyncio.Task[Any]], errors: list[LLMConfigurationError]
+) -> Callable[[asyncio.Task[Any]], None]:
+    """A done-callback that, when a row ends on `LLMConfigurationError`, records it and cancels the rows still running."""
+
+    def on_done(done: asyncio.Task[Any]) -> None:
+        error = None if done.cancelled() else done.exception()
+        if not isinstance(error, LLMConfigurationError):
+            return
+        errors.append(error)
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+
+    return on_done
 
 
 async def _run_streaming_evaluation(inputs: _StreamingInputs) -> EvaluatorqResult:
@@ -564,7 +599,11 @@ async def _run_streaming_evaluation(inputs: _StreamingInputs) -> EvaluatorqResul
     Returns:
         Every row's results, flattened in datapoint order.
 
+    A row that raises `LLMConfigurationError` stops the run: it would fail the same way on every row, so the rows in
+    flight are cancelled, no further row starts, and that error is raised as itself.
+
     Raises:
+        LLMConfigurationError: The first one any row raised.
         BaseException: The single fetch or task error, re-raised as it arrived.
         _StreamingEvaluationError: Several failures, collected together.
     """
@@ -601,10 +640,16 @@ async def _run_streaming_evaluation(inputs: _StreamingInputs) -> EvaluatorqResul
     polling_task = asyncio.create_task(_poll_progress(progress, state))
     fetch_error: BaseException | None = None
     cancelled_for_fetch: set[asyncio.Task[Any]] = set()
+    # A configuration error is the same for every row. The first one stops the run: rows in flight are cancelled,
+    # no further row starts, and that error is raised as itself, not wrapped with the others.
+    configuration_errors: list[LLMConfigurationError] = []
+    stop_on_configuration_error = _cancel_rest_on_configuration_error(processing_tasks, configuration_errors)
 
     try:
         # Fetch and process batches
         async for batch in fetch_dataset_batches(orq_client, dataset_id, include_messages=include_messages):
+            if configuration_errors:
+                break
             state.total += len(batch.datapoints)
 
             # Start processing this batch immediately
@@ -622,6 +667,7 @@ async def _run_streaming_evaluation(inputs: _StreamingInputs) -> EvaluatorqResul
                         on_datapoint_complete,
                     )
                 )
+                task.add_done_callback(stop_on_configuration_error)
                 processing_tasks.append(task)
                 datapoint_index += 1
 
@@ -660,6 +706,12 @@ async def _run_streaming_evaluation(inputs: _StreamingInputs) -> EvaluatorqResul
                 error,
             )
         raise fetch_error
+    if configuration_errors:
+        # The run stops on the configuration error. Whatever else went wrong in the same run is not raised, so it is
+        # logged here; the cancellations are ours and say nothing.
+        stopping = configuration_errors[0]
+        _log_errors_a_configuration_error_hides([fetch_error, *task_errors], stopping)
+        raise stopping
 
     errors = ([fetch_error] if fetch_error is not None else []) + task_errors
     if errors:
@@ -755,6 +807,167 @@ async def _run_in_memory_evaluation(
     return results
 
 
+def _require_writable_dir(runs_dir: Path, *, private: bool) -> None:
+    """Prove *runs_dir* and its manifest folder are writable; ``start_manifest`` only logs a failed write.
+
+    With *private* (the default experiment store), *runs_dir* is set to 0o700 here, before the
+    run starts, so its manifests are not readable by other users even if the run fails before
+    the report is written.
+
+    Raises:
+        ValueError: A folder could not be created or written to, or the private store is a
+            symlink or owned by another user.
+    """
+    from .common.private_files import ensure_private_directory
+    from .common.run_manifest import MANIFESTS_DIR_NAME
+
+    folder = runs_dir
+    try:
+        if private:
+            ensure_private_directory(runs_dir)
+        for folder in (runs_dir, runs_dir / MANIFESTS_DIR_NAME):
+            probe_writable_dir(folder)
+    except OSError as exc:
+        raise ValueError(
+            f'Cannot save the experiment run: the folder {folder} is not writable ({exc}). '
+            'Pass a writable output_dir, or save=SaveMode.NONE to skip saving.'
+        ) from exc
+
+
+def _resolve_experiment_save(*, mode: SaveMode, output_dir: Path | str | None) -> Path | None:
+    """The folder to save the run in, or None to save nothing; checked before any work is spent.
+
+    With ``SaveMode.FINAL`` the folder is created and probed with a real write here, so a
+    folder that cannot be written fails the call before any datapoint runs or any API spend.
+
+    Raises:
+        ValueError: The save folder is not writable.
+    """
+    if mode == SaveMode.NONE and output_dir is not None:
+        logger.warning(
+            'output_dir={} is ignored because save is SaveMode.NONE; pass save=SaveMode.FINAL to write the run there.',
+            output_dir,
+        )
+    if mode != SaveMode.FINAL:
+        return None
+    runs_dir = Path(output_dir) if output_dir is not None else get_experiment_runs_dir()
+    _require_writable_dir(runs_dir, private=runs_dir.absolute() == get_experiment_runs_dir().absolute())
+    return runs_dir
+
+
+@contextlib.contextmanager
+def _finish_manifest_on_error(writer: 'ManifestWriter') -> Generator[None]:
+    """Mark the run's manifest cancelled or errored when the run raises, then re-raise."""
+    try:
+        yield
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        writer.cancel()
+        raise
+    except BaseException as exc:
+        writer.fail(f'{type(exc).__name__}: {exc}')
+        raise
+
+
+class _ExperimentSave:
+    """Everything ``evaluatorq(save=SaveMode.FINAL)`` writes: the run manifest and the run file.
+
+    `start` opens the manifest and marks it cancelled or errored if the run raises.
+    `write` saves the run as soon as its results exist, before they are printed or
+    uploaded, so a failing upload cannot lose results that were already paid for.
+    `record_experiment_url` then adds the upload's URL to the saved file.
+    """
+
+    def __init__(self, writer: 'ManifestWriter', *, runs_dir: Path) -> None:
+        self._writer = writer
+        self._runs_dir = runs_dir
+        self._saved: tuple[ExperimentRun, Path] | None = None
+
+    @classmethod
+    def start(cls, stack: AsyncExitStack, *, name: str, runs_dir: Path) -> '_ExperimentSave':
+        """Open the run's manifest in *runs_dir*; *stack* closes it as cancelled or errored when the run raises.
+
+        *runs_dir* was already probed by `_resolve_experiment_save`, so the manifest's first
+        write lands; `start_manifest` itself only logs a failed write.
+        """
+        from .common.run_manifest import start_manifest
+
+        writer = start_manifest(
+            run_id=uuid.uuid4().hex,
+            surface=ManifestSurface.EXPERIMENT,
+            run_name=name,
+            runs_dir=runs_dir,
+        )
+        _ = stack.enter_context(_finish_manifest_on_error(writer))
+        return cls(writer, runs_dir=runs_dir)
+
+    def write(
+        self,
+        *,
+        name: str,
+        description: str | None,
+        dataset_id: str | None,
+        started_at: datetime,
+        ended_at: datetime,
+        evaluator_names: list[str],
+        results: EvaluatorqResult,
+    ) -> None:
+        """Write the finished run and complete its manifest.
+
+        A failure to build or write the run file is logged at ERROR and marks the manifest errored.
+        It does not raise, because the run has already been paid for: its results are still
+        returned and uploaded.
+        """
+        from . import __version__
+
+        try:
+            run = ExperimentRun(
+                run_id=self._writer.manifest.run_id,
+                run_name=name,
+                description=description,
+                dataset_id=dataset_id,
+                started_at=started_at,
+                ended_at=ended_at,
+                # Wall-clock stamps: a clock step back during the run must not fail the save.
+                duration_seconds=max(0.0, (ended_at - started_at).total_seconds()),
+                evaluatorq_version=__version__,
+                evaluator_names=evaluator_names,
+                results=results,
+            )
+            path = save_experiment_run(run, output_dir=self._runs_dir)
+            summary = run.manifest_summary()
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            logger.error(
+                'Could not save experiment run {!r} to {}: {}. The run itself is unaffected: its results '
+                'are still returned and uploaded, but are not on disk.',
+                name,
+                self._runs_dir,
+                exc,
+            )
+            self._writer.fail(f'save failed: {type(exc).__name__}: {exc}')
+            return
+        logger.info('Saved experiment run to {}', path)
+        self._writer.complete(report_path=path.resolve(), summary=summary)
+        self._saved = (run, path)
+
+    def record_experiment_url(self, url: str | None) -> None:
+        """Rewrite the saved run with the uploaded experiment's *url*; a no-op when either is missing.
+
+        The rewrite is atomic and keeps the file's mode, so a run with a URL has the same
+        permissions as one without. A failed rewrite is logged and leaves the saved run
+        without the link.
+        """
+        if url is None or self._saved is None:
+            return
+        run, path = self._saved
+        run = run.model_copy(update={'experiment_url': url})
+        try:
+            write_private_atomic(path, run.to_json(), private_directory=False, mode=stat.S_IMODE(path.stat().st_mode))
+        except OSError as exc:
+            logger.warning('Could not add the Orq experiment URL to the saved run {}: {}', path, exc)
+            return
+        self._saved = (run, path)
+
+
 async def evaluatorq(
     name: str,
     params: EvaluatorParams | dict[str, Any] | None = None,
@@ -771,6 +984,8 @@ async def evaluatorq(
     inference: bool | None = None,
     single_trace: bool = False,
     on_datapoint_complete: DataPointComplete | None = None,
+    save: SaveMode = SaveMode.NONE,
+    output_dir: Path | str | None = None,
     _send_results: bool = True,
     _base_url: str | None = None,
     _orq_api_key: str | None = None,
@@ -832,13 +1047,25 @@ async def evaluatorq(
         on_datapoint_complete: Optional sync or async callback invoked exactly once after each
               DataPointResult reaches a terminal state. An exception it raises is logged at ERROR
               and the run continues.
+        save: ``SaveMode.FINAL`` writes the run, with every result and evaluator token usage, to
+              ``.evaluatorq/experiment-runs/<name>_<timestamp>.json`` and records it in a run
+              manifest, so ``eq dashboard`` lists it. Defaults to ``SaveMode.NONE``, which writes
+              nothing. ``True`` and ``False`` still work as ``SaveMode.FINAL`` and ``SaveMode.NONE``
+              but are deprecated and warn. Applies whether the run is configured by ``params`` or by keyword arguments.
+              ``SaveMode.DETAIL`` raises ``ValueError``. The save folder is created and checked
+              with a test write before the run starts, so a folder that cannot be written raises
+              ``ValueError`` before any datapoint runs. If the write still fails when the run ends,
+              it is logged at ERROR and the run's results are still returned and uploaded.
+        output_dir: Folder to save the run in instead of ``.evaluatorq/experiment-runs``. Ignored,
+              with a warning, unless ``save`` is ``SaveMode.FINAL``.
 
     Returns:
         List of DataPointResult objects
 
     Raises:
         ValidationError: If parameters fail validation.
-        ValueError: If neither params nor required kwargs are provided.
+        ValueError: If neither params nor required kwargs are provided, ``save`` is invalid, or
+            the save folder is not writable.
 
     Example:
         ```python
@@ -860,6 +1087,7 @@ async def evaluatorq(
         ```
     """
     datapoint_parallelism = resolve_datapoint_parallelism(datapoint_parallelism, parallelism, caller='evaluatorq')
+    runs_dir = _resolve_experiment_save(mode=resolve_save_mode(save=save, allow_detail=False), output_dir=output_dir)
     resolved = _normalise_params(
         _EvaluationInputs(
             params=params,
@@ -902,6 +1130,8 @@ async def evaluatorq(
         orq_api_key = _orq_api_key or env_raw('ORQ_API_KEY')
 
         start_time = datetime.now(timezone.utc)
+
+        saver = _ExperimentSave.start(span_stack, name=name, runs_dir=runs_dir) if runs_dir is not None else None
 
         dataset_id: str | None = None
 
@@ -951,7 +1181,17 @@ async def evaluatorq(
                 show_progress=print_results,
             )
 
-        await _finish_evaluation(
+        if saver is not None:
+            saver.write(
+                name=name,
+                description=description,
+                dataset_id=dataset_id,
+                started_at=start_time,
+                ended_at=datetime.now(timezone.utc),
+                evaluator_names=[evaluator['name'] for evaluator in evaluators_list],
+                results=results,
+            )
+        experiment_url = await _finish_evaluation(
             _EvaluationFinishInputs(
                 print_results=print_results,
                 orq_api_key=orq_api_key,
@@ -963,8 +1203,11 @@ async def evaluatorq(
                 start_time=start_time,
                 path=path,
                 base_url=_base_url,
-                experiment_url_out=_experiment_url_out,
             )
         )
+        if experiment_url is not None and _experiment_url_out is not None:
+            _experiment_url_out.append(experiment_url)
+        if saver is not None:
+            saver.record_experiment_url(experiment_url)
 
         return results

@@ -30,7 +30,8 @@ from evaluatorq.common.reports import truncate as _truncate
 # float-only variant — import the None-safe html_helpers one directly instead.
 from evaluatorq.common.reports.html_helpers import pct as _pct
 from evaluatorq.redteam.contracts import JuryHealth
-from evaluatorq.redteam.reports.sections import build_report_sections
+from evaluatorq.redteam.reports.converters import sample_count
+from evaluatorq.redteam.reports.sections import build_report_sections, target_cost_text
 
 if TYPE_CHECKING:
     from evaluatorq.contracts import ReportSection
@@ -152,6 +153,9 @@ def _render_summary_section(section: ReportSection) -> str:
     if health:
         h = JuryHealth.model_validate(health)
         detail_rows.append(['Jury Health', f'{h.issue_summary()} ({h.samples} multi-judge samples)'])
+    coerced = data.get('samples_with_coerced_verdict') or 0
+    if coerced:
+        detail_rows.append(['Coerced Verdicts', f'{sample_count(coerced)} (judge abstained and also sent a verdict)'])
     duration_seconds = data.get('duration_seconds')
     if duration_seconds is not None:
         mins, secs = divmod(int(duration_seconds), 60)
@@ -668,6 +672,8 @@ def _render_token_usage_section(section: ReportSection) -> str:
             # Flag a lower-bound total: some calls in this run reported no cost.
             coverage = _cost_coverage(overall.get('priced_calls', 0), overall.get('calls', 0))
             metric_rows.append(['Total Cost', f'{_fmt_cost(total_cost)}{coverage}'])
+        if target := data.get('target'):
+            metric_rows.append(['Target Agent Cost', target_cost_text(target)])
         lines.extend((
             _md_table(['Metric', 'Value'], metric_rows, right_align={1}),
             '',

@@ -112,7 +112,7 @@ async def main() -> None:
     )
 
     results = await simulate(
-        evaluation_name="pydantic-ai-simulation-example",
+        run_name="pydantic-ai-simulation-example",
         target=target,
         personas=[persona],
         scenarios=[scenario],

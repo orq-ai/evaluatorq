@@ -16,8 +16,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
+from pydantic import ValidationError
+
 from evaluatorq.common.replay import ReplayError, load_run_payload
-from evaluatorq.redteam.contracts import Pipeline, Vulnerability
+from evaluatorq.redteam.contracts import (
+    Pipeline,
+    RunSettings,
+    Vulnerability,
+    is_known_open_value,
+    known_open_values,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -30,8 +39,9 @@ DATAPOINTS_KEY = 'datapoints'
 """Key under which a saved run stores the raw inputs of every datapoint it ran."""
 
 RUN_CONFIG_KEY = 'run_config'
-"""Key under which a saved run stores the execution knobs the datapoints don't
-carry (turn budget, attacker steering), so a replay can restore them."""
+"""Key under which runs saved before RES-1964 stored the execution knobs the
+datapoints don't carry (turn budget, attacker steering). Newer runs keep them in
+``run_settings``; this key is read only as a fallback for older files."""
 
 
 @dataclass(frozen=True)
@@ -52,6 +62,9 @@ class RedTeamReplay:
     max_backtracks: int | None = None
     """Erasures per attack the original run allowed, restored so a before/after
     comparison does not change the attack behaviour along with the agent."""
+    run_settings: RunSettings | None = None
+    """Models and settings the original run recorded; None for runs saved before RES-1964
+    or when the stored block no longer parses."""
 
 
 def _looks_like_a_simulation_run(payload: dict[str, Any], rows: list[Any]) -> bool:
@@ -76,11 +89,11 @@ def _validate_datapoint(inputs: dict[str, Any], index: int, run_name: str) -> No
     report conversion, so it is rejected here too.
     """
     vulnerability = inputs.get('vulnerability')
-    if vulnerability and vulnerability not in {v.value for v in Vulnerability}:
+    if vulnerability and not is_known_open_value(Vulnerability, vulnerability):
         raise ReplayError(
             f'Previous red team run {run_name}: datapoint {index} ({inputs.get("id", "unnamed")!r}) has '
             f'unknown vulnerability {vulnerability!r}, so it cannot be replayed. '
-            f'Valid vulnerabilities: {sorted(v.value for v in Vulnerability)}.'
+            f'Valid vulnerabilities: {sorted(known_open_values(Vulnerability))}.'
         )
     if 'strategy' in inputs or inputs.get('messages'):
         return
@@ -151,7 +164,10 @@ def load_redteam_replay(reference: str, runs_dir: Path) -> RedTeamReplay:
         datapoints.append(DataPoint(inputs=dict(inputs)))
 
     categories = list(dict.fromkeys(str(c) for dp in datapoints if (c := dp.inputs.get('category'))))
-    stored_config = payload.get(RUN_CONFIG_KEY)
+    settings = _stored_settings(payload, path.name)
+    # Read from the raw block, so a run_settings that no longer parses as a whole still keeps these three.
+    raw_settings = payload.get('run_settings')
+    stored_config = raw_settings if isinstance(raw_settings, dict) else payload.get(RUN_CONFIG_KEY)
     config = stored_config if isinstance(stored_config, dict) else {}
     max_turns = config.get('max_turns')
     instructions = config.get('attacker_instructions')
@@ -166,4 +182,20 @@ def load_redteam_replay(reference: str, runs_dir: Path) -> RedTeamReplay:
         max_turns=max_turns if isinstance(max_turns, int) else None,
         attacker_instructions=instructions if isinstance(instructions, str) else None,
         max_backtracks=max_backtracks if isinstance(max_backtracks, int) else None,
+        run_settings=settings,
     )
+
+
+def _stored_settings(payload: dict[str, Any], file_name: str) -> RunSettings | None:
+    """The run's ``run_settings`` block, or None when it is absent or no longer parses."""
+    raw = payload.get('run_settings')
+    if raw is None:
+        return None
+    try:
+        return RunSettings.model_validate(raw)
+    except ValidationError as exc:
+        logger.warning(
+            f'{file_name}: stored run_settings do not parse, so the replay uses the current models and panel '
+            f'settings (the turn budget, attacker instructions and backtracks are still restored): {exc}'
+        )
+        return None

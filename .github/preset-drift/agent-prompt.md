@@ -39,16 +39,19 @@ Do not edit tests, workflows, or anything else. Do not run `git commit`, `git pu
 
 1. `uv run ruff check src && uv run ruff format --check src`
 2. `uv run pytest -m 'not integration' tests/unit/test_jury_presets.py tests/unit/test_router_pools.py tests/unit/test_preset_drift.py tests/common/test_model_frontier.py`
+3. `uv run pytest -m integration tests/integration/test_preset_freshness.py tests/unit/test_router_pools.py`, the live check. It reads the keyless public model catalog.
 
-You cannot run the live check yourself: your key reaches the model router but not the workspace catalogue. The workflow re-runs it after you finish and decides from the result. So reason from `drift-report.json` and the sources you verified, and say in the summary what you expect the live check to do.
+The workflow re-runs it after you finish and decides from that result, so say in the summary what your step 3 run showed.
 
 ## What to write when you are done
 
-Write `$DRIFT_SUMMARY` (a path in the environment) as Markdown with these sections, plain prose, no hard wrapping:
+The workflow opens the PR with a table generated from the code: every preset's seats before and after your edit, the cost change, a cost chart, and a checklist of the `needs_human` findings. Do not repeat seats, costs or that checklist. Your summary goes in a collapsed "Agent notes" section under it, for a reviewer checking your reasoning.
+
+Write `$DRIFT_SUMMARY` (a path in the environment) as Markdown with these sections, one short bullet per item, no hard wrapping:
 
 - `## Changed`: each edit and the finding it answers.
 - `## Verified on the web`: each claim with its source URL.
 - `## Not changed`: findings you left alone and why.
-- `## Needs human`: anything that requires a person's decision, with the options.
+- `## Needs human`: only what the checklist cannot say: a claim you could not verify (with the URL you tried), or a doubt about an option the arithmetic offered, such as a route that looks like a fine-tune or another host's relisting.
 
 End the file with exactly one line: `STATUS: fixed` if you believe your edits resolve every finding that was not `needs_human`, otherwise `STATUS: needs-human`. The workflow still re-runs the live check and downgrades the PR if it fails.

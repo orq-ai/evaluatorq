@@ -17,7 +17,7 @@ The classifier and summary model read different inputs. The classifier reads its
 | Dimensions | Per-trace summaries | Two-level clusters, 3D UMAP coordinates, and a saved 2D review layout when enough traces can be projected. |
 | Signals | Trace structure and recorded activity | Deterministic measurements computed before labeling and summarizing. They are kept out of model prompts. |
 
-The built-in dimensions are `intent` (`request`), `failure` (`assistant_errors`), and `sentiment` (`sentiment_explanation`). Requesting the `sentiment` dimension adds the sentiment label if you did not select it. Summaries use the detailed [conversation view](#the-conversation-view), including tool calls and the start and end of tool results.
+The built-in dimensions are `intent` (`request`), `failure` (`assistant_errors`), and `sentiment` (`sentiment_explanation`). The dashboard and CLI output show the `failure` dimension as **Issues**; `failure` stays the key you pass to `--dimension` and the one saved in reports. Requesting the `sentiment` dimension adds the sentiment label if you did not select it. Summaries use the detailed [conversation view](#the-conversation-view), including tool calls and the start and end of tool results.
 
 The `failure_taxonomy` label includes `No failure` for traces the classifier judges clean. A clean answer is a normal label value, not a failed classification. Reports saved with a taxonomy that did not offer this option keep their original answers and counts; the dashboard marks those counts as possibly including clean traces. The discovered `failure` dimension separately groups errors extracted by the summary step.
 
@@ -814,7 +814,7 @@ The review step lists stages, trace counts, cost, time, and each estimate's basi
 
 Selected coding questions add a baseline of one classify request per coding trace. The gate skips other traces, but long activity can split into extra chunks. The estimate marks that extra cost unknown and uses the whole label stage for timing.
 
-The exact cost and progress become visible as the run proceeds. The dashboard continues the run in the background if you restart the dashboard, and saved stage status remains on the run page. A raw array of session objects is not a snapshot; convert it to `Snapshot` JSON before uploading it.
+The exact cost and progress become visible as the run proceeds. The dashboard continues the run in the background if you restart the dashboard, and saved stage status remains on the run page. **Cancel run** on the run page stops the background run and marks it cancelled; no report is saved. A run whose background process has exited without finishing is marked failed within about 90 seconds. Each classifier (decision-model) call times out after 30 seconds. With CLI OAuth, any other call to the `orq` CLI times out after 5 minutes, and a timed-out call's `orq` process is stopped, so one stuck call no longer holds the run in **Running** forever. A raw array of session objects is not a snapshot; convert it to `Snapshot` JSON before uploading it.
 
 ### Local trace file format
 
@@ -909,7 +909,7 @@ The run header shows known provider cost. The report's `cost_by_stage` records u
 
 If only some calls have known prices, the header says “priced for N of M calls” and shows a lower bound. Failed, excluded, or unpriced calls may make the displayed amount lower than total spend.
 
-On the run overview, stage dots show each stage's status and a count shows how many are complete. The run page shows the current stage and completed stages out of the plan. Label and Summary stages also show completed traces out of the total, such as `running 27/100`; those counts update while the run is active and remain in the saved manifest.
+On the run overview, the Stages column counts the completed stages out of the plan, and hovering it lists every stage with its status. While a run is active, its current stage shows under its name. The run page shows the current stage and completed stages out of the plan. Label and Summary stages also show completed traces out of the total, such as `running 27/100`; those counts update while the run is active and remain in the saved manifest.
 
 For the finder’s **Analyze matches** handoff, see [Trace Finder](trace-finder.md).
 

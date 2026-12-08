@@ -42,7 +42,15 @@ Every entry point that takes an injected client accepts an Anthropic client dire
 
 ## Set a Claude model for every role
 
-An Anthropic client cannot serve evaluatorq's default models. The defaults are `openai/gpt-6-sol` for the `smart` role, `openai/gpt-6-luna` for `fast` and `typesafe/jev-latest` for `classifier`, and the adapter refuses any `provider/` prefix other than `anthropic/`. It raises `ModelClientMismatchError` before the request, with a message that names the role variable resolving to the bad model. It is a subclass of `LLMConfigurationError`, which is a `ValueError`. Judges, classify calls and the signal classifiers re-raise it instead of turning it into a judge error. The run does not stop yet, though: inside `red_team()` and `simulate()` each attack or row that hits it records it as that row's error and the batch carries on, so you see the same error on every row. Stopping the run on the first one is tracked as RES-1879.
+An Anthropic client cannot serve evaluatorq's default models. The defaults are `openai/gpt-6-sol` for the `smart` role, `openai/gpt-6-luna` for `fast` and `typesafe/jev-latest` for `classifier`, and the adapter refuses any `provider/` prefix other than `anthropic/`. It raises `ModelClientMismatchError` before the request, with a message that names the role variable resolving to the bad model. It is a subclass of `LLMConfigurationError`, which is a `ValueError`. Judges, classify calls and the signal classifiers re-raise it instead of turning it into a judge error.
+
+`red_team()`, `simulate()`, `generate()`, `insights()` and a jury declaration (`llm_jury()`, `llm_jury_pairwise()`) check the models they are about to call before the first call, so a run on the defaults stops once, before the target or any model is called:
+
+```pytb
+ModelClientMismatchError: The Anthropic client passed in cannot serve EVALUATORQ_SMART_MODEL (unset, built-in default) (redteam.attacker)=openai/gpt-6-sol, EVALUATORQ_SMART_MODEL (unset, built-in default) (redteam.evaluator)=openai/gpt-6-sol. Set those to Claude model ids (for example claude-sonnet-5-5), or pass a client that serves them.
+```
+
+The check covers the models the entry point itself resolves. A model it cannot see ahead of time, such as the one inside a simulator or judge agent you inject, fails at its first call with the message below. That also ends the run: a row, an attack, a judge or an Insights stage that hits a configuration error raises it instead of recording it and carrying on. `insights()` keeps its contract of returning a saved run, so there it ends with `status == 'error'` and one stage failure.
 
 ```pytb
 ModelClientMismatchError: An Anthropic client needs a Claude model id, got 'openai/gpt-6-sol'. Set the model explicitly, for example through the EVALUATORQ_SMART_MODEL role variable, to a name such as "claude-sonnet-5-5" or "anthropic/claude-sonnet-5-5".
@@ -127,7 +135,19 @@ The adapter translates only what Anthropic's Messages API can express, and it ra
 
 A conversation whose first turn is an assistant turn gets a short user turn, `(The conversation starts here.)`, in front of it, because the Messages API needs the first message to be a user turn. The simulated user meets this from its second turn on: its request is the transcript with the roles swapped, so it opens with its own first line.
 
-Sampling settings are sent only when you set them: `temperature` and `top_p` are omitted otherwise, and `max_tokens` defaults to 16000 when you pass none of `max_tokens`, `max_completion_tokens` or `max_output_tokens`. A `reasoning_effort` becomes Anthropic's `output_config.effort`.
+Sampling settings are sent only when you set them: `temperature` and `top_p` are omitted otherwise, and the `anthropic` SDK 2.0 and later no longer accepts them because Anthropic deprecated them, so on those versions they are left out and the model uses its own sampling defaults. A warning naming the model and the dropped values is logged once per client, so a run that sets `temperature=0` for a Claude model no longer runs at temperature 0. `max_tokens` defaults to 16000 when you pass none of `max_tokens`, `max_completion_tokens` or `max_output_tokens`. A `reasoning_effort` becomes Anthropic's `output_config.effort`. The span evaluatorq records for such a call still shows the `temperature` you requested, not the one sent, so read the warning in the log for what was dropped.
+
+On SDK 2.x, a client evaluatorq builds from `ANTHROPIC_API_KEY` has the SDK's own OpenTelemetry spans turned off, because evaluatorq's `chat <model>` span already carries the token usage. If any `ANTHROPIC_OPEN_TELEMETRY*` variable is set, evaluatorq leaves the SDK's spans as that variable configures them. A client you pass in keeps whatever you built it with, and the SDK's default is spans on.
+
+When evaluatorq is tracing (`ORQ_API_KEY` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set and `ORQ_DISABLE_TRACING` is not) and a client you pass in has the SDK's spans on, evaluatorq logs one warning for that client: traces then show a second LLM span under each `chat <model>` span, and anything that sums token usage across spans counts those tokens twice. Without evaluatorq tracing there is no `chat <model>` span to duplicate, so there is no warning. A client evaluatorq builds never warns, because its spans are on only when you set an `ANTHROPIC_OPEN_TELEMETRY*` variable yourself. Turn the SDK's spans off when you build the client:
+
+```python
+from anthropic import AsyncAnthropic
+
+client = AsyncAnthropic(open_telemetry=False)
+```
+
+Setting `ANTHROPIC_OPEN_TELEMETRY=false` before the client is created does the same for every client that is not given an `open_telemetry` option.
 
 ## Refusals
 

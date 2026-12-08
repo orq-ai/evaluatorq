@@ -23,6 +23,7 @@ from loguru import logger
 
 from evaluatorq import DataPoint, EvaluationResult, Job, job
 from evaluatorq.common.jury import append_jury_summary, attach_jury_raw_output
+from evaluatorq.common.llm_client import LLMConfigurationError
 from evaluatorq.common.messages import coerce_content_text, drop_unreplayable_tool_records
 from evaluatorq.common.target_call import call_target_with_retry, close_target
 from evaluatorq.common.thread_context import build_thread_id, conversation_thread
@@ -43,6 +44,7 @@ from evaluatorq.redteam.adaptive.strategy_planner import (
 from evaluatorq.redteam.backends.registry import create_async_llm_client, resolve_backend
 from evaluatorq.redteam.contracts import (
     PIPELINE_CONFIG,
+    AnyVulnerability,
     AttackOutput,
     AttackStrategy,
     AttackTechnique,
@@ -60,6 +62,7 @@ from evaluatorq.redteam.contracts import (
     Vulnerability,
     attacker_model_for,
     evaluator_model_for,
+    resolve_open_value,
 )
 from evaluatorq.redteam.traces import TRACE_SEED_MESSAGES_KEY, TRACE_START_FROM_KEY, TraceStart, parse_trace_seed
 from evaluatorq.redteam.tracing import annotate_current_span, set_jury_span_attrs, with_redteam_span
@@ -149,7 +152,7 @@ def expand_trace_seed_datapoints(seeds: list[DataPoint] | None, dynamic_datapoin
 
 async def generate_dynamic_datapoints_for_vulnerabilities(
     agent_context: AgentContext,
-    vulnerabilities: list[Vulnerability],
+    vulnerabilities: list[AnyVulnerability],
     max_per_category: int | None = None,
     max_turns: int = 5,
     *,
@@ -655,7 +658,11 @@ def create_dynamic_redteam_job(
                     },
                 )
             except Exception as e:
-                if isinstance(e, (TypeError, AttributeError, KeyError, IndexError, ImportError, NameError)):
+                # A configuration error is the same for every attack, so it ends the run like a programming error.
+                if isinstance(
+                    e,
+                    (LLMConfigurationError, TypeError, AttributeError, KeyError, IndexError, ImportError, NameError),
+                ):
                     raise
                 tb = traceback.format_exc(limit=8)
                 mapped_code, mapped_msg = resolved_backend.map_error(e)
@@ -818,10 +825,10 @@ def create_dynamic_evaluator(
         output_messages = [item for t in scorable_turns for item in t.target.output]
 
         # Prefer vulnerability-first path when a valid Vulnerability enum can be resolved
-        resolved_vuln: Vulnerability | None = None
+        resolved_vuln: AnyVulnerability | None = None
         if vulnerability:
             try:
-                resolved_vuln = Vulnerability(vulnerability)
+                resolved_vuln = resolve_open_value(Vulnerability, vulnerability)
             except ValueError:
                 resolved_vuln = resolve_category_safe(vulnerability)
 

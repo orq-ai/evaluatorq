@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from loguru import logger
 
-from evaluatorq.common.judge import ClassifyQuestion, ClassifyRequest, JudgeError, run_classify
+from evaluatorq.common.judge import CLASSIFY_TIMEOUT_MS, ClassifyQuestion, ClassifyRequest, JudgeError, run_classify
+from evaluatorq.common.llm_client import LLMConfigurationError
 from evaluatorq.common.retry import with_retry
 from evaluatorq.contracts import LLMCallConfig
 
@@ -148,7 +149,7 @@ async def merge_similar(
     parent = {cluster_id: cluster_id for cluster_id in names}
     pairs = _candidate_pairs(names, neighbours)
     semaphore = asyncio.Semaphore(parallelism)
-    cfg = LLMCallConfig(model=model, timeout_ms=90_000)
+    cfg = LLMCallConfig(model=model, timeout_ms=CLASSIFY_TIMEOUT_MS)
 
     async def _check_pair(a: int, b: int) -> bool:
         try:
@@ -189,6 +190,8 @@ async def merge_similar(
             if answer.noul >= threshold:
                 _union(parent, a, b)
             return True
+        except LLMConfigurationError:
+            raise
         except Exception as exc:  # noqa: BLE001 — isolate unexpected pair failure; cancellation still propagates.
             logger.warning('Insights merge classify failed for clusters {} vs {}: {}', a, b, exc)
             return False

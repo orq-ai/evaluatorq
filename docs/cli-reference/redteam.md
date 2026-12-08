@@ -41,7 +41,7 @@ eq redteam run --target agent:<key> [OPTIONS]
 | `--max-static-datapoints` | `int \| None` / `None` | Cap static (dataset) datapoints. |
 | `--cleanup-memory` / `--no-cleanup-memory` | `bool` / `--cleanup-memory` | Memory entity cleanup after dynamic runs. Pass `--no-cleanup-memory` to skip it. |
 | `--dataset` | `str \| None` / `None` | Dataset source: local path, `hf:org/repo`, `hf:org/repo/file.json`, or `orq:<dataset-id>` for an Orq platform dataset. See [Your Own Attack Dataset](../guides/red-team-datasets.md) for the file format. |
-| `--from-run` | `str \| None` / `None` | Replay a previous run instead of generating data: pass its file name, run id, path, or `latest`. Re-runs the exact same attacks, so only the target and models may differ. Cannot be combined with `--mode`, `--dataset`, `--category`, `--vulnerability`, `--strategy`, `--delivery-method`, or the `--max-*-datapoints` caps. |
+| `--from-run` | `str \| None` / `None` | Replay a previous run instead of generating data: pass its file name, run id, path, or `latest`. Re-runs the exact same attacks on the attacker and judge models the stored run recorded, so only the target differs unless you pass other models. Cannot be combined with `--mode`, `--dataset`, `--category`, `--vulnerability`, `--strategy`, `--delivery-method`, or the `--max-*-datapoints` caps. |
 | `--artifacts-dir` | `Path \| None` / `None` | Directory for saved JSON files. Required when `--save detail`. (`--output-dir` was removed; use `--artifacts-dir`.) |
 | `--save` | `none \| final \| detail` / `final` | What to persist: `none` (no files), `final` (summary only), or `detail` (all stage artifacts). |
 | `--report` | `Path \| None` / `None` | Path to write the report JSON. |
@@ -66,7 +66,7 @@ eq redteam run --target agent:<key> [OPTIONS]
 - **Zero verdicts** (`summary.no_verdict`): attacks ran but not one could be evaluated. Always fails; there is no setting that disables this.
 - **Coverage below the floor** (`summary.coverage_below_minimum`): fewer than `--min-evaluation-coverage` (default **`0.8`**) of attacks got a verdict. **A run that finishes at 79% coverage now exits `1`**, not `0` with a warning — the same run used to pass. Pass `--min-evaluation-coverage 0` to warn instead of failing, or a higher value to be stricter. The Python equivalent is `EvaluatorConfig.min_evaluation_coverage` (`None` there also means warn-only) — see [Red Teaming › In CI](../guides/red-teaming.md#in-ci).
 
-Both cases print the dominant failure cause with a sample message before exiting: an `evaluation/<code>` (timeout / parse / api_connection / api_status / scorer_exception) when the judge failed, or an `execution/<code>` when the target failed and there was nothing to judge. Either way a systematically blocked run is diagnosable from the CLI output alone.
+Both cases print the dominant failure cause with a sample message before exiting: an `evaluation/<code>` (timeout / parse / api_connection / api_status / content_filter / scorer_exception) when the judge failed, or an `execution/<code>` when the target failed and there was nothing to judge. Either way a systematically blocked run is diagnosable from the CLI output alone.
 
 ### Driving the CLI from a config file or inline JSON
 
@@ -158,4 +158,6 @@ eq redteam runs [PATH] [--limit N] [--json]
 | `PATH` | `Path \| None` / `None` | Directory containing run reports. Defaults to `.evaluatorq/runs/`. |
 | `--limit` / `-n` | `int` / `20` | Maximum number of runs to show. |
 | `--json` | `bool` / `False` | Emit runs as a JSON array on stdout (machine-readable). |
+
+Each row shows the attacker and judge models the run recorded (`attack_model` and `judge_models` in `--json`). Runs saved before evaluatorq recorded models show `—`.
 

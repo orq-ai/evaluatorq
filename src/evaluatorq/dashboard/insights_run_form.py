@@ -107,7 +107,7 @@ QUESTION_TITLES: MappingProxyType[str, str] = MappingProxyType({
 
 _DIMENSION_TEXT: MappingProxyType[DimensionName, tuple[str, str]] = MappingProxyType({
     'intent': ('Intent', 'what users asked'),
-    'failure': ('Failure', 'what went wrong'),
+    'failure': ('Issues', 'what went wrong'),
     'sentiment': ('Sentiment', 'how users felt'),
 })
 

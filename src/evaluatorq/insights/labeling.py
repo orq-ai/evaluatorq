@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from evaluatorq.common.judge import (
+    CLASSIFY_TIMEOUT_MS,
     ClassifyAnswer,
     ClassifyOutcome,
     ClassifyQuestion,
@@ -25,6 +26,7 @@ from evaluatorq.common.judge import (
     JudgeError,
     run_classify,
 )
+from evaluatorq.common.llm_client import LLMConfigurationError
 from evaluatorq.common.model_input import (
     cap_text,
     decision_state,
@@ -74,7 +76,7 @@ class LabelOutcome:
 
 def _default_cfg(model: str) -> LLMCallConfig:
     """Mirror `trace_finder.classifier.build_classifier_evaluator`'s default classify config."""
-    return LLMCallConfig(model=model, timeout_ms=90_000)
+    return LLMCallConfig(model=model, timeout_ms=CLASSIFY_TIMEOUT_MS)
 
 
 def _map_answer(question: ClassifyQuestion, answer: ClassifyAnswer) -> LabelAnswer:
@@ -526,6 +528,8 @@ async def label_traces(
                 coding_labels=coding_labels,
                 trace_input_chars=trace_input_chars,
             )
+        except LLMConfigurationError:
+            raise
         except Exception as exc:  # noqa: BLE001 - an unexpected trace shape must not fail the whole pass
             message = str(exc) or type(exc).__name__
             logger.warning('Insights label processing failed for trace {}: {}', trace.trace_id, message)

@@ -56,7 +56,7 @@ from pydantic import BaseModel, ValidationError
 from evaluatorq.common.extract_json import extract_json_from_response
 from evaluatorq.common.llm_call import execute_chat_completion, execute_chat_parse, execute_response
 from evaluatorq.common.llm_client import is_anthropic_client
-from evaluatorq.common.llm_errors import STATUS_ERRORS, error_text, status_code
+from evaluatorq.common.llm_errors import STATUS_ERRORS, ContentFilteredError, error_text, status_code
 from evaluatorq.common.model_catalogue import price_usage
 from evaluatorq.common.responses import first_responses_refusal, parse_responses_response, responses_stop_reason
 from evaluatorq.common.retry import MAX_RETRY_ATTEMPTS, with_retry, without_client_retries
@@ -147,6 +147,20 @@ def sum_structured_usage(usages: Sequence[TokenUsage | None]) -> TokenUsage | No
     for usage in known[1:]:
         total = total + usage
     return total
+
+
+def sum_usage_coverage(
+    usages: Sequence[TokenUsage | None], *, require_cost: bool = False
+) -> tuple[TokenUsage | None, int]:
+    """`sum_structured_usage` plus how many entries reported no usage at all.
+
+    The count is what makes a summed figure honest: a total over 3 of 5 items is
+    a lower bound, and a caller that only has the sum cannot say so. With
+    *require_cost*, an entry with usage but no ``total_cost`` counts as missing
+    too, for a caller that shows the sum as a cost.
+    """
+    missing = sum(1 for u in usages if u is None or (require_cost and u.total_cost is None))
+    return sum_structured_usage(usages), missing
 
 
 def log_structured_usage(usage: TokenUsage | None, *, phase: str) -> None:
@@ -645,7 +659,7 @@ async def _parse_rung(
     Returns ``(message, usage)``. ``message`` is ``None`` when the ladder should
     continue — a 400 whose body names the capability (``usage`` then ``None``:
     nothing was billed), or a response with no ``choices``. Raises on a refusal,
-    on truncation (with the billed usage harvested off the SDK's exception) and
+    on a content-filtered reply, on truncation (with the billed usage harvested off the SDK's exception) and
     on any other error.
     """
     label = call.label
@@ -666,6 +680,9 @@ async def _parse_rung(
             call.max_tokens,
             await _truncation_usage(exc, call, leg=leg),
         ) from exc
+    except ContentFilteredError as exc:
+        # Like a refusal: asking again on another rung would be filtered again.
+        raise StructuredGenerationError(f'{label}: {exc}') from exc
     usage = _rung_usage(raw_usage, response, label=label, leg=leg)
     if not response.choices:
         logger.warning('%s: %s', label, no_choices)

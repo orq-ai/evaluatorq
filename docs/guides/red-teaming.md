@@ -348,6 +348,8 @@ The two tabs above are the two most common targets. For the full set — includi
 
 Every vulnerability has a judge written for it. Categories with a **curated strategy count** ship hand-written attack strategies; the rest are marked *generated* — in dynamic and hybrid mode the strategy planner writes strategies for them per run, against the target's actual tools, memory and system prompt. Pass `generate_strategies=False` to run curated strategies only.
 
+When the attacker model's content filter blocks strategy generation for a vulnerability, or the model returns no usable objectives, the planner retries a filtered call up to `max_content_filter_retries` times and logs the attacker model by name. If a later batch is blocked after earlier ones succeeded, the strategies already generated are kept and the report warns how many of the requested were generated. If the vulnerability still has curated strategies, the run goes on with those and the report carries a warning that names the failure. If it has none, that vulnerability is skipped: the rest of the run goes on, and the report carries a warning that marks it NOT TESTED with the reason. Only when failed generation leaves no vulnerability with anything to run does the run raise `StrategyGenerationError`, before any attack is sent. Switch to an attacker model whose filter allows red-team prompts, or narrow the run to vulnerabilities with curated strategies. Any other generation failure, such as a rejected API key, an unknown model name or a connection error that survives the client's retries, stops the run straight away, since it is a setup problem rather than a block.
+
 <!-- coverage-table -->
 
 See [Vulnerabilities & Frameworks](vulnerabilities-and-frameworks.md) for how these category codes map onto the vulnerabilities behind them, and how a vulnerability mapped into more than one framework is labelled in reports.
@@ -381,7 +383,7 @@ The full report structure, where each file lands, and an annotated result are in
 
 A datapoint that fails before its strategy can create an attack is not counted as an attack result. Its structured `RunError` is stored in `report.errors`, and `report.summary.pre_execution_errors` records how many rows failed at that stage; the dashboard surfaces that count separately from executed attacks.
 
-When a judge fails to return a verdict, the reason is captured on `result.evaluation_error` (a `RunError` with a `code` like `timeout`, `parse`, `api_connection`, `api_status`, or `unknown`); the [output reference](red-teaming-output.md#reading-one-result) explains how it differs from `result.error`. Both roll up into `report.summary.errors_by_type`, where judge failures appear under `evaluation/<code>` keys (execution failures use the bare code) — so a systematically blocked judge shows up as one named cause (`evaluation/api_status: 40 attacks`) instead of vanishing into forty individual results.
+When a judge fails to return a verdict, the reason is captured on `result.evaluation_error` (a `RunError` with a `code` like `timeout`, `parse`, `api_connection`, `api_status`, `content_filter`, or `unknown`); the [output reference](red-teaming-output.md#reading-one-result) explains how it differs from `result.error`. Both roll up into `report.summary.errors_by_type`, where judge failures appear under `evaluation/<code>` keys (execution failures use the bare code) — so a systematically blocked judge shows up as one named cause (`evaluation/api_status: 40 attacks`) instead of vanishing into forty individual results.
 
 ## Replay a previous run
 
@@ -470,7 +472,7 @@ Compare the two numbers yourself — there is no built-in report diff. `eq redte
     Gating a build on it without inverting it fails exactly when the agent is
     safest.
 
-**The mode comes back with the cases.** The run above prints `static` without `mode=` ever being passed, because that is what the stored run was. Replay restores `max_turns` and `attacker_instructions` too, so a run made with a 10-turn budget is not replayed at the 5-turn default. Passing either one explicitly still wins, and that is the supported way to make a replay differ from its original.
+**The mode comes back with the cases.** The run above prints `static` without `mode=` ever being passed, because that is what the stored run was. Replay restores `max_turns` and `attacker_instructions` too, so a run made with a 10-turn budget is not replayed at the 5-turn default. It also restores the attacker model and the judge panel recorded in the run's [`run_settings`](red-teaming-output.md#runsettings-what-the-run-called-in-run_settings), with the panel's replacement judges, `min_successful_judges`, repetitions and `strict_panel` (also when the stored judges are the current defaults), and logs which settings it took. Choosing any of these yourself still wins, and that is the supported way to make a replay differ from its original: an `llm_config` that sets the attacker model or the judges, `--smart-model`, `EVALUATORQ_SMART_MODEL` or `smart_model` in the settings file all count, even when the choice equals the default. When your choice differs from the stored model the replay logs both, so the difference is visible. Sampling settings such as `temperature` and `seed` are recorded but not restored. Runs saved before models were recorded replay on the current defaults.
 
 ### Keep the attack set fixed
 
@@ -522,7 +524,7 @@ sys.exit(0 if rate >= floor else f"resistance {rate:.0%} below the {floor:.0%} g
 
 Set `REDTEAM_MIN_RESISTANCE` to the rate the previous run scored and the step becomes a regression gate rather than an absolute floor.
 
-The same replay works for simulations: `simulate(previous_run=...)` in Python, or `eq sim simulate --from-run` on the CLI — see the [`eq sim simulate` flag table](../cli-reference/simulation.md#eq-sim-simulate). Hand a simulation run to red-team replay and it tells you which command you wanted instead.
+The same replay works for simulations: `simulate(previous_run=...)` in Python, or `eq sim simulate --from-run` on the CLI — see the [`eq sim simulate` flag table](../cli-reference/simulation.md#flags-only-on-eq-sim-simulate). Hand a simulation run to red-team replay and it tells you which command you wanted instead.
 
 ## What a run costs
 

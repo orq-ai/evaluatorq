@@ -10,7 +10,7 @@ The same model is serialised in every case. What changes is the file name, a few
 
 | You ran | File | Extra keys beyond `RedTeamReport` |
 |---|---|---|
-| `red_team()` or `evaluatorq redteam run` with the default `save="final"` and no artifacts directory | `.evaluatorq/runs/<name>_<YYYYmmdd_HHMMSS>.json` | `run_name`, `saved_at`, and, so the run can be replayed, `datapoints`, `run_config` and `replay_version` |
+| `red_team()` or `evaluatorq redteam run` with the default `save="final"` and no artifacts directory | `.evaluatorq/runs/<name>_<YYYYmmdd_HHMMSS>.json` | `run_name`, `saved_at`, and, so the run can be replayed, `datapoints` and `replay_version` (the turn budget, attacker instructions and backtracks a replay restores are in `run_settings`; runs saved before it carry them in `run_config`) |
 | `save="final"` with `artifacts_dir=` / `--artifacts-dir` | `<dir>/03_summary_report.json`, plus the `.evaluatorq/runs/` copy above | `saved_at` |
 | `save="detail"` with an artifacts directory | `01_all_datapoints.json` (`01_datapoints.json` for `static`), `02_attack_results.json` and `03_summary_report.json` in that directory, plus the `.evaluatorq/runs/` copy | `01` and `02` wrap their payload as `{"saved_at": ..., "data": [...]}`; `02` holds the raw evaluatorq job rows (`data_point`, `job_results`, `evaluator_scores`), not `RedTeamResult`; read results from `03` |
 | `evaluatorq redteam run --report out.json` | `out.json` | none |
@@ -68,7 +68,66 @@ class RedTeamReport:
     orq_base_url: str | None
     uploaded_count: int | None
     rows_created: int | None
+    workspace_key: str | None
+    run_settings: RunSettings | None
 ```
+
+`workspace_key` is the orq workspace the results were uploaded to, taken from the upload response, and stays `null` when nothing was uploaded.
+
+### RunSettings: what the run called, in `run_settings`
+
+`run_settings` records every model and limit the run used, defaults included, so a saved run can be compared with another or replayed on the same models. Runs saved before evaluatorq recorded it have `run_settings: null`.
+
+```python
+class RunSettings:
+    evaluatorq_version: str
+    models: list[ModelSetting]
+    max_turns: int | None
+    max_per_category: int | None
+    max_dynamic_datapoints: int | None
+    max_static_datapoints: int | None
+    generate_strategies: bool | None
+    generated_strategy_count: int | None
+    strategies: list[str] | None
+    attack_techniques: list[str] | None
+    delivery_methods: list[str] | None
+    max_backtracks: int | None
+    attacker_instructions: str | None
+    datapoint_parallelism: int | None
+    llm_parallelism: int | None
+    recommendations: bool | None
+    executive_summary: bool | None
+    min_successful_judges: int | None
+    judge_repetitions: int | None
+    strict_panel: bool | None
+    dataset: DatasetIdentity | None
+    replayed_from: str | None
+    evaluator_versions: dict[str, str]
+
+class ModelSetting:
+    role: Literal['attacker', 'judge', 'replacement_judge']
+    model: str
+    source: str
+    used_for: list[str]
+    api: Literal['chat_completions', 'responses'] | None
+    temperature: float | None
+    top_p: float | None
+    seed: int | None
+    reasoning_effort: str | None
+    max_tokens: int | None
+
+class DatasetIdentity:
+    source: str
+    revision: str | None
+```
+
+Each `ModelSetting` names one model, the setting that supplied it in `source` (a flag, an environment variable, a settings file, an `LLMConfig` field, the built-in default, or `replayed from <file>` when a replay restored it), and the steps it ran in `used_for`. The attacker covers capability profiling, strategy generation, objective generation, the attacks themselves and, when `max_backtracks` is above 0, the backtrack decisions, minus any step the run skipped (a replay lists only the attacks, and a run with `generate_strategies=False` drops strategy generation); the first judge also writes the recommendations and the executive summary when the run produced them. A static run has no attacker entry. `temperature`, `top_p` and `seed` are `null` when the call left them to the provider.
+
+A setting for a step the run skipped is `null` rather than its default: a static run records no `max_turns`, `max_backtracks`, `attacker_instructions`, `attack_techniques` or `max_dynamic_datapoints`, a dynamic run records no `max_static_datapoints`, and a replay records no strategy generation or datapoint caps, since it re-runs the stored datapoints. `recommendations` and `executive_summary` say whether the run produced them, so a step that was asked for but failed reads `false`.
+
+`dataset` is the static dataset the run loaded, `null` for a dynamic run or a replay. `revision` is the pinned Hugging Face revision for the default dataset and the sha256 of the file for a local dataset; unpinned `hf:` and `orq:` sources record no revision. `evaluator_versions` maps each evaluator id to the first 12 characters of the sha256 of its judge prompt, so two runs scored with different prompts can be told apart. `replayed_from` is the file name of the run a replay re-ran.
+
+The models are also stamped per result: on a single-judge evaluation `evaluation.model` is the judge behind its token usage (a panel evaluation leaves it `null`, since each entry in `jury.votes` names its own model), and on dynamic attacks `execution.attack_model` is the attacker behind the result's attacker token usage. The top-level `token_usage_summary` repeats `summary.token_usage_total`.
 
 ### ReportSummary: the aggregate in `summary`
 
@@ -87,6 +146,7 @@ class ReportSummary:
     errors_by_type: dict[str, int]
     pre_execution_errors: int
     token_usage_total: TokenUsage | None
+    token_usage_target: TokenUsage | None
     token_usage_by_source: dict[str, TokenUsage]
     post_processing_token_usage: TokenUsage | None
     min_evaluation_coverage: float | None
@@ -142,6 +202,8 @@ A `null` verdict is not a pass. Code that tests `if not result.vulnerable` count
 
 `agent` identifies the tested target with its key, model name and display name; each value can be `null` when the target does not provide it. `agent_contexts` holds richer per-agent context, keyed by agent key.
 
+`execution` holds how the attack ran: turns, duration, and its token usage. `execution.token_usage` covers the attacker, the target and any seed-conversation replay together. `execution.token_usage_target` is the target agent's own replies to the attack, and `execution.token_usage_bootstrap` is the seed-conversation replay, counted apart from it. For a static attack the execution is the target's one reply, so the two usage fields are equal. `token_usage_target` is `null` when the target reported no usage and on reports saved before the field existed: unknown, not free.
+
 `evaluation.raw_output` holds the judge's verbatim reply. It is for debugging; parse the verdict from `passed` and `explanation`, not from there.
 
 `focus_area_recommendations` contains the generated remediation advice when recommendations are enabled. `applied_recommendations` contains recommendation strings already applied to an agent through `reports.apply`; it is empty when none have been applied.
@@ -155,6 +217,7 @@ A `null` verdict is not a pass. Code that tests `if not result.vulnerable` count
 - `min_evaluation_coverage` records the coverage floor the run was configured with, so a saved report says which policy it was judged against.
 - Each `by_*` field is a dict keyed by that dimension (vulnerability id, OWASP category, technique, and so on), each value carrying `total_attacks` and `resistance_rate`. All except `by_vulnerability` also carry `vulnerability_rate`.
 - `token_usage_total` includes `post_processing_token_usage`, the recommendation and executive-summary calls. `token_usage_by_source` covers the attack portion only.
+- `token_usage_target` is the target agent's own usage, summed over the results' `execution.token_usage_target`. It is a part of `token_usage_total`, not an addition to it, and answers what the agent under test cost apart from the attacker and judges. It is `null` when no result recorded target usage, including reports saved before the field existed. The dashboard shows it as "Target cost" next to the total in the report header, and the token usage section of the HTML and Markdown exports shows it as "Target Agent Cost".
 
 `errors` at the top level lists datapoints that failed before an attack ran, for example a template that could not be filled. They are not in `results` and not in `total_attacks`; `summary.pre_execution_errors` is their count, an integer.
 

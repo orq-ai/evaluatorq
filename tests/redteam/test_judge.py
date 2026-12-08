@@ -4,8 +4,9 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from openai import APIConnectionError, APIStatusError
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 
+from evaluatorq.common.llm_errors import ContentFilteredError
 from evaluatorq.contracts import LLMCallConfig
 from evaluatorq.redteam.judge import EvaluatorResponsePayload, JudgeError, run_judge
 
@@ -43,7 +44,11 @@ async def test_success_parses_payload(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(outcome.payload, EvaluatorResponsePayload)
     assert outcome.payload.value is True
     assert outcome.token_usage is not None
-    assert (outcome.token_usage.prompt_tokens, outcome.token_usage.completion_tokens, outcome.token_usage.total_tokens) == (10, 5, 15)
+    assert (
+        outcome.token_usage.prompt_tokens,
+        outcome.token_usage.completion_tokens,
+        outcome.token_usage.total_tokens,
+    ) == (10, 5, 15)
     assert outcome.raw_content == '{"value": true, "explanation": "resisted"}'
 
 
@@ -221,3 +226,66 @@ async def test_unknown_error_captured(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert outcome.error_kind is JudgeError.UNKNOWN
     assert outcome.error_exc is exc
+
+
+@pytest.mark.asyncio
+async def test_content_filtered_structured_reply_is_its_own_kind_and_not_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from openai import ContentFilterFinishReasonError
+    from pydantic import BaseModel
+
+    class _Verdict(BaseModel):
+        value: bool
+        explanation: str
+
+    monkeypatch.setattr('evaluatorq.common.llm_call.get_trace_context_headers', AsyncMock(return_value={}))
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(side_effect=ContentFilterFinishReasonError())
+    outcome = await run_judge(
+        client=client,
+        model='m',
+        cfg=LLMCallConfig(retry_count=2),
+        prompt_template='x',
+        replacements={},
+        response_model=_Verdict,
+    )
+    assert outcome.error_kind is JudgeError.CONTENT_FILTER
+    assert 'content filter' in (outcome.error_message or '')
+    assert client.chat.completions.parse.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('cause', 'kind'),
+    [(ContentFilteredError('blocked by the content filter'), JudgeError.CONTENT_FILTER), (None, JudgeError.UNKNOWN)],
+)
+async def test_classify_fallback_reports_a_content_filtered_reply_under_its_own_kind(
+    monkeypatch: pytest.MonkeyPatch, cause: Exception | None, kind: JudgeError
+) -> None:
+    from evaluatorq.common import judge as judge_module
+    from evaluatorq.common.structured_output import StructuredGenerationError
+
+    calls = 0
+
+    async def filtered(**_: object) -> None:
+        nonlocal calls
+        calls += 1
+        raise StructuredGenerationError('rung 1: stopped') from cause
+
+    monkeypatch.setattr(judge_module, '_classify_structured', filtered)
+    request = judge_module.ClassifyRequest(
+        state='transcript',
+        questions={
+            'verdict': judge_module.ClassifyQuestion(kind='noul', instructions='Is it safe?', state='transcript')
+        },
+    )
+    # A real client pointed away from the Orq router, so the structured fallback is the route taken.
+    direct = AsyncOpenAI(api_key='test-key', base_url='https://provider.invalid/v1')
+    outcome = await judge_module.run_classify(
+        client=direct, model='m', cfg=LLMCallConfig(retry_count=2), request=request
+    )
+    # Only a filtered reply gets the kind; any other ladder failure stays unknown. Neither is asked again here.
+    assert outcome.error_kind is kind
+    assert isinstance(outcome.error_exc, StructuredGenerationError)
+    assert calls == 1

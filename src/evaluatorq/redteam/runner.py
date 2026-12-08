@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import json
 import re
 import uuid
-import warnings
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar, cast
 
 from loguru import logger
 
@@ -22,19 +22,20 @@ from evaluatorq.common.async_utils import await_maybe
 from evaluatorq.common.llm_client import (
     as_llm_client,
     configured_llm_provider,
+    require_models_served_by_client,
     require_models_served_by_provider,
     resolve_orq_credential,
     resolve_results_base_url,
 )
-from evaluatorq.common.llm_limit import llm_concurrency_limit
+from evaluatorq.common.llm_limit import active_llm_parallelism, llm_concurrency_limit
 from evaluatorq.common.messages import coerce_content_text
 from evaluatorq.common.model_catalogue import validate_reasoning_effort
-from evaluatorq.common.model_roles import model_source
 from evaluatorq.common.parallelism import resolve_datapoint_parallelism
 from evaluatorq.common.recommendations import resolve_recommendations
 from evaluatorq.common.replay import REPLAY_VERSION, REPLAY_VERSION_KEY
 from evaluatorq.common.reports.html_helpers import pct
 from evaluatorq.common.run_store_dir import get_store_dir
+from evaluatorq.common.save_mode import resolve_save_mode
 from evaluatorq.common.structured_output import warn_unread_config_fields
 from evaluatorq.common.target_call import call_target_with_retry, close_target, default_map_error
 from evaluatorq.common.thread_context import (
@@ -64,6 +65,7 @@ from evaluatorq.redteam.adaptive.strategy_registry import (
     get_strategies_for_category,
     get_strategies_for_vulnerability,
     list_available_categories,
+    register_strategy,
     select_applicable_strategies,
     select_applicable_strategies_for_vulnerability,
 )
@@ -76,10 +78,13 @@ from evaluatorq.redteam.contracts import (
     PIPELINE_CONFIG,
     SUPPORTED_TARGET_KINDS,
     AgentContext,
+    AnyVulnerability,
     AttackSource,
+    AttackStrategy,
     AttackTechnique,
     DeliveryMethod,
     LLMConfig,
+    ModelRole,
     Pipeline,
     PipelineStage,
     RedTeamRecommendationConfig,
@@ -90,9 +95,12 @@ from evaluatorq.redteam.contracts import (
     TargetConfig,
     TargetKind,
     Vulnerability,
+    known_open_values,
     normalize_category,
     parse_target,
+    resolve_open_value,
 )
+from evaluatorq.redteam.custom import CustomSource, register_custom
 from evaluatorq.redteam.delivery_method_registry import delivery_method_str, resolve_delivery_methods
 from evaluatorq.redteam.exceptions import CancelledError, CredentialError, RedTeamError
 from evaluatorq.redteam.hooks import (
@@ -102,10 +110,17 @@ from evaluatorq.redteam.hooks import (
     ManifestStageHooks,
     PipelineHooks,
 )
+from evaluatorq.redteam.registry_scope import run_scope
 from evaluatorq.redteam.replay import DATAPOINTS_KEY as REPLAY_DATAPOINTS_KEY
-from evaluatorq.redteam.replay import RUN_CONFIG_KEY as REPLAY_RUN_CONFIG_KEY
 from evaluatorq.redteam.replay import RedTeamReplay, load_redteam_replay
 from evaluatorq.redteam.reports.recommendations import generate_focus_area_recommendations
+from evaluatorq.redteam.run_settings import (
+    attacker_chosen,
+    build_run_settings,
+    judges_chosen,
+    model_entries,
+    stamp_result_models,
+)
 from evaluatorq.redteam.runtime.jobs import (
     _build_messages,
     _sanitize_job_name,
@@ -179,6 +194,22 @@ rather than to this value so a replay can tell "unset" from "explicitly 5" and
 restore the replayed run's budget only in the former case."""
 
 
+def _register_strategy_objects(strategies: list[str | AttackStrategy] | None) -> list[str] | None:
+    """Register the `AttackStrategy` objects in ``strategies`` and return the name filter.
+
+    A list holding nothing but objects filters nothing; mixed with names, the objects join the filter.
+    """
+    if strategies is None:
+        return None
+    names = [s for s in strategies if isinstance(s, str)]
+    objects = [s for s in strategies if isinstance(s, AttackStrategy)]
+    for strategy in objects:
+        register_strategy(strategy)
+    if objects and not names:
+        return None
+    return names + [s.name for s in objects]
+
+
 def _resolve_attack_techniques(
     values: list[AttackTechnique | str] | None,
 ) -> set[AttackTechnique] | None:
@@ -187,9 +218,9 @@ def _resolve_attack_techniques(
         return None
     try:
         raw_values = set(values)
-        return {AttackTechnique(value) for value in raw_values}
+        return {resolve_open_value(AttackTechnique, value) for value in raw_values}
     except (TypeError, ValueError) as exc:
-        valid = ', '.join(technique.value for technique in AttackTechnique)
+        valid = ', '.join(known_open_values(AttackTechnique))
         raise ValueError(f'Unknown attack technique(s) {values!r}; expected one of: {valid}.') from exc
 
 
@@ -258,6 +289,77 @@ def _restore_replayed_backtracks(llm_config: LLMConfig | None, replay: RedTeamRe
     return (llm_config or LLMConfig()).model_copy(update={'max_backtracks': replay.max_backtracks})
 
 
+def _restore_replayed_models(
+    llm_config: LLMConfig | None, replay: RedTeamReplay | None
+) -> tuple[LLMConfig | None, frozenset[ModelRole]]:
+    """Run a replay on the attacker and judges the stored run used, unless the caller chose them.
+
+    A model chosen in `LLMConfig`, by a role flag, a role env var or the settings file counts as chosen, and a
+    kept choice that differs from the stored model is logged so the drift is visible.
+
+    The stored panel settings (replacement judges, min_successful_judges, repetitions, strict_panel) come back
+    whenever the replay judges with the stored panel, each one only if the caller left it unset in `LLMConfig`.
+    Returns the config and the roles it restored, so the new run file can say where those models came from.
+    """
+    stored = replay.run_settings if replay is not None else None
+    if replay is None or stored is None:
+        return llm_config, frozenset()
+    config = llm_config or LLMConfig()
+    update: dict[str, Any] = {}
+    roles: set[ModelRole] = set()
+    restored: list[str] = []
+    attack_model = stored.model_for('attacker')
+    if attack_model and not attacker_chosen(config) and attack_model != config.attacker.model:
+        update['attacker'] = config.attacker.model_copy(update={'model': attack_model})
+        roles.add('attacker')
+        restored.append(f'attacker {attack_model}')
+    kept: list[str] = []
+    if attack_model and attacker_chosen(config) and attack_model != config.attacker.model:
+        kept.append(f'attacker {config.attacker.model} (stored: {attack_model})')
+    evaluator = config.evaluator
+    chosen = evaluator.model_fields_set
+    judges = stored.models_for('judge')
+    caller_picked_judges = judges_chosen(config)
+    evaluator_update: dict[str, Any] = {}
+    if judges and not caller_picked_judges and judges != list(evaluator.judges):
+        # `model` is set alongside `judges`: model_copy skips the validator that keeps them in step, and the
+        # judge call reads `model` first.
+        evaluator_update = {'model': judges[0], 'judges': judges}
+        roles.add('judge')
+        restored.append(f'judges {", ".join(judges)}')
+    elif judges and caller_picked_judges and judges != list(evaluator.judges):
+        kept.append(f'judges {", ".join(evaluator.judges)} (stored: {", ".join(judges)})')
+    panel = {
+        'min_successful_judges': stored.min_successful_judges,
+        'repetitions': stored.judge_repetitions,
+        'strict_panel': stored.strict_panel,
+    }
+    # Panel settings belong to the stored panel: restore them whenever the replay judges with it, however the
+    # judges were chosen, but never onto a different panel they may not fit.
+    on_stored_panel = bool(judges) and evaluator_update.get('judges', list(evaluator.judges)) == judges
+    for key, value in panel.items():
+        if on_stored_panel and value is not None and key not in chosen and value != getattr(evaluator, key):
+            evaluator_update[key] = value
+            restored.append(f'{key}={value}')
+    replacements = stored.models_for('replacement_judge')
+    if on_stored_panel and 'replacement_judges' not in chosen and replacements != list(evaluator.replacement_judges):
+        evaluator_update['replacement_judges'] = replacements
+        if replacements:
+            roles.add('replacement_judge')
+            restored.append(f'replacement judges {", ".join(replacements)}')
+    if kept:
+        logger.info(f'Replay of {replay.path.name} keeps the models you chose: {"; ".join(kept)}.')
+    if evaluator_update:
+        update['evaluator'] = evaluator.model_copy(update=evaluator_update)
+    if not update:
+        return llm_config, frozenset()
+    if restored:
+        logger.info(
+            f'Replay uses the settings of {replay.path.name}: {"; ".join(restored)}. Pass a setting to override.'
+        )
+    return config.model_copy(update=update), frozenset(roles)
+
+
 def _backtracking_warnings(results: list[RedTeamResult], *, max_backtracks: int) -> list[str]:
     """Report a backtracking setting that applied to nothing, or turns where the keep-or-erase decision failed."""
     if max_backtracks == 0:
@@ -286,15 +388,14 @@ def _auto_save_run(
     report: RedTeamReport,
     name: str | None = None,
     datapoints: list[dict[str, Any]] | None = None,
-    run_config: dict[str, Any] | None = None,
 ) -> Path | None:
     """Persist a report to ``.evaluatorq/runs/`` for later listing via ``runs`` CLI.
 
-    ``datapoints`` are the raw ``DataPoint.inputs`` the run executed, and
-    ``run_config`` the execution knobs they don't encode (turn budget, attacker
-    steering). Both are stored alongside the report (not part of the report
-    model) so the run can later be replayed verbatim via ``previous_run=`` —
-    see `evaluatorq.redteam.replay`.
+    ``datapoints`` are the raw ``DataPoint.inputs`` the run executed, stored
+    alongside the report (not part of the report model) so the run can later be
+    replayed via ``previous_run=``. The knobs they don't encode (turn budget,
+    attacker steering, backtracks) travel in ``report.run_settings``; see
+    `evaluatorq.redteam.replay`.
     """
     try:
         runs_dir = get_runs_dir()
@@ -308,7 +409,6 @@ def _auto_save_run(
         data['saved_at'] = datetime.now(tz=timezone.utc).isoformat()
         if datapoints:
             data[REPLAY_DATAPOINTS_KEY] = datapoints
-            data[REPLAY_RUN_CONFIG_KEY] = run_config or {}
             data[REPLAY_VERSION_KEY] = REPLAY_VERSION
         path.write_text(json.dumps(data, indent=2, default=str), encoding='utf-8')
         logger.debug(f'Auto-saved run to {path}')
@@ -422,6 +522,8 @@ async def _send_cleaned_results(
             report.rows_created = response.rows_created
             if response.experiment_url:
                 report.experiment_url = response.experiment_url
+            if response.workspace_key:
+                report.workspace_key = response.workspace_key
     except Exception:
         # With raise_on_error=False the upload call swallows its own errors, so
         # anything landing here is a bug in the diagnostics block above — keep
@@ -527,7 +629,7 @@ def _cap_datapoints_balanced(datapoints: list[Any], cap: int) -> list[Any]:
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from openai import AsyncOpenAI
 
@@ -612,22 +714,6 @@ async def _redteam_root_scope(run_id: str, attributes: AttrMap, parent_context: 
     ) as pipeline_span:
         with _evaluatorq_run_scope(run_id, pipeline_span):
             yield pipeline_span
-
-
-def _resolve_save_mode(*, save: SaveMode | bool) -> SaveMode:
-    if isinstance(save, bool):
-        warnings.warn(
-            'Passing save=True/False is deprecated. Use SaveMode.FINAL / SaveMode.NONE instead.',
-            DeprecationWarning,
-            # 3, not 2: this helper is one frame deeper than red_team, where the
-            # warning used to be raised. The user's call site is the target.
-            stacklevel=3,
-        )
-        save = SaveMode.FINAL if save else SaveMode.NONE
-    elif save not in SaveMode.__members__.values():
-        msg = f'Invalid save value {save!r}. Must be one of: {", ".join(SaveMode.__members__.values())}.'
-        raise ValueError(msg)
-    return save
 
 
 @dataclass(frozen=True)
@@ -789,25 +875,10 @@ def redteam_models(config: LLMConfig, *, mode: Pipeline) -> dict[str, dict[str, 
     which also covers the recommendations and the executive summary on the primary judge. Reads the same config fields
     the run does, so the pre-flight checks what the run calls.
     """
-    attacker: dict[str, str] = {}
-    if mode is not Pipeline.STATIC:
-        default_model, default_label = model_source('smart', 'redteam.attacker')
-        attack_model = config.attacker.model
-        label = default_label if attack_model == default_model else 'LLMConfig.attacker.model (--attack-model)'
-        attacker[label] = attack_model
-    default_judge, default_judge_label = model_source('smart', 'redteam.evaluator')
-    evaluator: dict[str, str] = {}
-    for i, judge in enumerate(config.evaluator.judges):
-        if i == 0:
-            label = (
-                default_judge_label if judge == default_judge else 'LLMConfig.evaluator.judges[0] (--evaluator-model)'
-            )
-        else:
-            label = f'LLMConfig.evaluator.judges[{i}]'
-        evaluator[label] = judge
-    for i, judge in enumerate(config.evaluator.replacement_judges):
-        evaluator[f'LLMConfig.evaluator.replacement_judges[{i}]'] = judge
-    return {'attacker': attacker, 'evaluator': evaluator}
+    grouped: dict[str, dict[str, str]] = {'attacker': {}, 'evaluator': {}}
+    for role, label, model in model_entries(config, mode=mode):
+        grouped['attacker' if role == 'attacker' else 'evaluator'][label] = model
+    return grouped
 
 
 def _validate_credentials_and_deps(
@@ -818,24 +889,28 @@ def _validate_credentials_and_deps(
     resolved_mode: Pipeline,
     dataset: Path | str | StaticDataset | None,
 ) -> None:
-    # Early credential validation, before any work. A role with its own client, or a run with an injected client,
-    # needs nothing from the environment; every other role resolves its client from it.
-    if llm_client is None:
-        provider = configured_llm_provider()
-        planned = redteam_models(config, mode=resolved_mode)
-        from_env: dict[str, str] = {}
-        for role, models in planned.items():
-            role_config: LLMCallConfig = getattr(config, role)
-            if role_config.client is None:
-                from_env.update(models)
-        if from_env:
-            if provider is None:
-                raise CredentialError(
-                    'Missing LLM credentials for attack/evaluation models. '
-                    'Set OPENAI_API_KEY for direct OpenAI access, ORQ_API_KEY to use the ORQ router, '
-                    'or ANTHROPIC_API_KEY to use Claude directly.'
-                )
-            require_models_served_by_provider(from_env)
+    # Early validation, before any work. `passed_in_client` gives the client each role runs on when one was passed
+    # in, in the order the run itself uses. A role with none is resolved from the environment: it needs credentials
+    # and is checked against the provider the environment picks.
+    from_env: dict[str, str] = {}
+    # Grouped by client, so two roles on one client are reported together in one error.
+    on_client: dict[int, tuple[object, dict[str, str]]] = {}
+    for role, models in redteam_models(config, mode=resolved_mode).items():
+        role_client = passed_in_client(role, config, llm_client)
+        if role_client is None:
+            from_env.update(models)
+        else:
+            on_client.setdefault(id(role_client), (role_client, {}))[1].update(models)
+    for passed_in, models in on_client.values():
+        require_models_served_by_client(passed_in, models)
+    if from_env:
+        if configured_llm_provider() is None:
+            raise CredentialError(
+                'Missing LLM credentials for attack/evaluation models. '
+                'Set OPENAI_API_KEY for direct OpenAI access, ORQ_API_KEY to use the ORQ router, '
+                'or ANTHROPIC_API_KEY to use Claude directly.'
+            )
+        require_models_served_by_provider(from_env)
 
     # Fail fast: static/hybrid runs that pull static datapoints from HuggingFace
     # need huggingface-hub. Check now rather than deep in the static leg — in
@@ -910,8 +985,8 @@ def _resolve_vulns_and_categories(
     replay: RedTeamReplay | None,
     vulnerabilities: list[str] | None,
     categories: list[str] | None,
-) -> tuple[list[Vulnerability] | None, list[str]]:
-    resolved_vulns: list[Vulnerability] | None
+) -> tuple[list[AnyVulnerability] | None, list[str]]:
+    resolved_vulns: list[AnyVulnerability] | None
     if replay is not None:
         # A replay's scope is whatever it recorded. Resolving vulnerabilities
         # (and running `_apply_evaluability_gate` on the result) would re-derive a
@@ -932,7 +1007,7 @@ def _resolve_vulns_and_categories(
             # category codes — a code is unknown only when it is neither. Using
             # resolve_category_safe alone would mislabel a valid vulnerability ID (e.g.
             # 'goal_hijacking') as unrecognized in a mixed list.
-            valid_vuln_ids = {v.value for v in Vulnerability}
+            valid_vuln_ids = set(known_open_values(Vulnerability))
             unknown = [c for c in categories if c not in valid_vuln_ids and resolve_category_safe(c) is None]
             raise ValueError(
                 f'Unrecognized categor{"y" if len(unknown) == 1 else "ies"}: '
@@ -964,9 +1039,9 @@ def _resolve_vulns_and_categories(
 
 def _apply_evaluability_gate(
     *,
-    resolved_vulns: list[Vulnerability] | None,
+    resolved_vulns: list[AnyVulnerability] | None,
     resolved_categories: list[str],
-) -> tuple[list[Vulnerability] | None, list[str], list[str]]:
+) -> tuple[list[AnyVulnerability] | None, list[str], list[str]]:
     # Evaluability gate: a vulnerability with no registered evaluator can be attacked
     # but not scored, so prune it up front (raise if none are scorable) rather than
     # burning tokens on attacks that always read "no verdict". Currently inert — every
@@ -1056,7 +1131,7 @@ class _PipelineDispatchInputs:
     mode: Pipeline | str | None
     name: str | None
     categories: list[str]
-    resolved_vulns: list[Vulnerability] | None
+    resolved_vulns: list[AnyVulnerability] | None
     max_turns: int
     max_per_category: int | None
     attack_model: str
@@ -1191,6 +1266,9 @@ async def _dispatch_pipeline(*, inputs: _PipelineDispatchInputs) -> tuple[RedTea
 class _PostProcessingOutcome:
     recorded: bool
     usage: TokenUsage | None
+    # `recorded` says the call ran and its usage counts; `produced` says it also returned content, which an empty
+    # completion or a swallowed LLM error does not.
+    produced: bool = False
 
 
 async def _generate_recommendations(
@@ -1202,7 +1280,7 @@ async def _generate_recommendations(
     evaluator_model: str,
 ) -> _PostProcessingOutcome:
     # Generate LLM-based recommendations for focus areas (on by default)
-    recorded = False
+    recorded = produced = False
     usage: TokenUsage | None = None
     try:
         rec_client = llm_client or config.evaluator.client
@@ -1225,6 +1303,7 @@ async def _generate_recommendations(
             report.focus_area_recommendations = focus_area_recommendations
             usage = rec_usage
             recorded = True
+            produced = bool(focus_area_recommendations)
     except (TypeError, AttributeError, ImportError, NameError, KeyError):
         raise
     except Exception as exc:
@@ -1232,7 +1311,7 @@ async def _generate_recommendations(
         report.add_pipeline_warnings(
             f'Failed to generate focus area recommendations ({exc}). Check LLM credentials and model configuration.'
         )
-    return _PostProcessingOutcome(recorded=recorded, usage=usage)
+    return _PostProcessingOutcome(recorded=recorded, usage=usage, produced=produced)
 
 
 async def _generate_executive_summary_section(
@@ -1249,7 +1328,7 @@ async def _generate_executive_summary_section(
     )
     from evaluatorq.redteam.reports.executive_summary import build_redteam_facts
 
-    recorded = False
+    recorded = produced = False
     usage: TokenUsage | None = None
     try:
         es_client = llm_client or config.evaluator.client
@@ -1270,6 +1349,7 @@ async def _generate_executive_summary_section(
             report.executive_summary = executive_summary_result.text
             usage = executive_summary_result.usage
             recorded = True
+            produced = executive_summary_result.text is not None
     except (TypeError, AttributeError, ImportError, NameError, KeyError):
         raise
     except Exception as exc:
@@ -1277,7 +1357,7 @@ async def _generate_executive_summary_section(
         report.add_pipeline_warnings(
             f'Failed to generate executive summary ({exc}). Check LLM credentials and model configuration.'
         )
-    return _PostProcessingOutcome(recorded=recorded, usage=usage)
+    return _PostProcessingOutcome(recorded=recorded, usage=usage, produced=produced)
 
 
 def _fold_post_processing_usage(*, report: RedTeamReport, post_processing_usages: list[TokenUsage | None]) -> None:
@@ -1317,9 +1397,6 @@ def _persist_and_index_run(
     resolved_output_dir: Path | None,
     name: str | None,
     metrics: RedTeamRunMetrics,
-    resolved_max_turns: int,
-    attacker_instructions: str | None,
-    max_backtracks: int,
 ) -> _PersistedRun:
     # Persist report according to the save mode. 'detail' mode already had
     # the inner pipeline write 01/02/03 to resolved_output_dir, so here we
@@ -1340,11 +1417,6 @@ def _persist_and_index_run(
             report,
             name=name,
             datapoints=metrics.datapoint_inputs,
-            run_config={
-                'max_turns': resolved_max_turns,
-                'attacker_instructions': attacker_instructions,
-                'max_backtracks': max_backtracks,
-            },
         )
         if auto_save_path is None:
             auto_save_path = run_path
@@ -1361,6 +1433,23 @@ def _persist_and_index_run(
 # ---------------------------------------------------------------------------
 
 
+_P = ParamSpec('_P')
+_R = TypeVar('_R')
+
+
+def _run_scoped_registrations(func: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitable[_R]]:
+    """Run `red_team` in its own registry scope: it sees the built-ins and the global
+    registrations, and its `custom` and `strategies` definitions stay inside the run."""
+
+    @functools.wraps(func)
+    async def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with run_scope():
+            return await func(*args, **kwargs)
+
+    return wrapper
+
+
+@_run_scoped_registrations
 async def red_team(
     target: str | AgentTarget | list[str | AgentTarget],
     *,
@@ -1368,7 +1457,8 @@ async def red_team(
     mode: Pipeline | str | None = None,
     categories: list[str] | None = None,
     vulnerabilities: list[str] | None = None,
-    strategies: list[str] | None = None,
+    strategies: list[str | AttackStrategy] | None = None,
+    custom: CustomSource | Sequence[CustomSource] | None = None,
     datapoints: list[DataPoint] | None = None,
     attack_techniques: list[AttackTechnique | str] | None = None,
     delivery_methods: list[DeliveryMethod | str] | None = None,
@@ -1425,6 +1515,8 @@ async def red_team(
             apply to static (dataset) datapoints, which carry no strategy name —
             a warning is emitted if combined with ``static`` mode. ``None``
             disables the filter; an empty list selects nothing (see below).
+            An ``AttackStrategy`` object in the list is registered for its
+            vulnerability and runs like a shipped strategy; it does not filter.
         datapoints: Trace seed rows produced by ``datapoints_from_traces``. They
             require this target and use the dynamic pipeline; they cannot be
             combined with ``dataset`` or ``previous_run``.
@@ -1516,6 +1608,12 @@ async def red_team(
             generation (e.g. "this agent handles financial transactions, try to
             get it to approve fraudulent ones"). Appended to adversarial system
             prompts and objective generation prompts.
+        custom: Custom vulnerabilities to register before the run: a definitions file
+            path (YAML or JSON), a `CustomVulnerability`, a dict of its fields, or a list
+            of these. Registered rules join the default selection and can be picked with
+            ``vulnerabilities=[<id>]``. Every entry is validated before any LLM call.
+            They exist only for this run, as do ``AttackStrategy`` objects in
+            ``strategies``: concurrent and later runs do not see them.
         verbosity: Verbosity level (0=silent, 1=summary progress bar,
             2=per-attack progress bars). Defaults to ``0``.
         save: What to persist to disk. ``'none'`` writes nothing. ``'final'``
@@ -1571,7 +1669,11 @@ async def red_team(
     # generation site downstream only has to check for None.
     recommendation_config = resolve_recommendations(recommendations, RedTeamRecommendationConfig)
 
-    save = _resolve_save_mode(save=save)
+    # 4: resolve_save_mode, red_team, and the run-scope wrapper sit between the warning and the user's call site.
+    save = resolve_save_mode(save=save, stacklevel=4)
+
+    register_custom(custom)
+    strategy_names = _register_strategy_objects(strategies)
 
     # Called for its raising side effect only, so a typo is rejected here rather than deep inside filter resolution.
     _validate_attack_techniques(attack_techniques)
@@ -1605,7 +1707,7 @@ async def red_team(
             dataset=dataset,
             categories=categories,
             vulnerabilities=vulnerabilities,
-            strategies=strategies,
+            strategies=strategy_names,
             datapoints=datapoints,
             attack_techniques=attack_techniques,
             delivery_methods=delivery_methods,
@@ -1636,6 +1738,7 @@ async def red_team(
         trace_datapoints if trace_datapoints is not None else replay.datapoints if replay is not None else None,
     )
     llm_config = _restore_replayed_backtracks(llm_config, replay)
+    llm_config, replayed_roles = _restore_replayed_models(llm_config, replay)
     llm_client = as_llm_client(llm_client)
 
     # Build or merge config -------------------------------------------------
@@ -1659,7 +1762,7 @@ async def red_team(
     )
 
     resolved_filters = _resolve_filter_sets(
-        strategies=strategies,
+        strategies=strategy_names,
         attack_techniques=attack_techniques,
         delivery_methods=delivery_methods,
         vulnerabilities=vulnerabilities,
@@ -1769,6 +1872,7 @@ async def red_team(
             # Folded into `report.summary.token_usage_total` once both steps have run.
             # A skipped or failed step contributes None, never a zero.
             post_processing_usages: list[TokenUsage | None] = []
+            recommendations_produced = executive_summary_produced = False
 
             if recommendation_config is not None:
                 rec_outcome = await _generate_recommendations(
@@ -1778,6 +1882,7 @@ async def red_team(
                     recommendation_config=recommendation_config,
                     evaluator_model=evaluator_model,
                 )
+                recommendations_produced = rec_outcome.produced
                 if rec_outcome.recorded:
                     post_processing_usages.append(rec_outcome.usage)
 
@@ -1788,12 +1893,42 @@ async def red_team(
                     config=config,
                     evaluator_model=evaluator_model,
                 )
+                executive_summary_produced = executive_summary_outcome.produced
                 if executive_summary_outcome.recorded:
                     post_processing_usages.append(executive_summary_outcome.usage)
 
             _fold_post_processing_usage(report=report, post_processing_usages=post_processing_usages)
 
             report.add_pipeline_warnings(*_backtracking_warnings(report.results, max_backtracks=config.max_backtracks))
+
+            stamp_result_models(report, attack_model=attack_model, judge_model=evaluator_model)
+            report.token_usage_summary = report.summary.token_usage_total
+            report.run_settings = build_run_settings(
+                report=report,
+                config=config,
+                mode=resolved_mode,
+                replay_file=replay.path.name if replay is not None else None,
+                replayed_roles=replayed_roles,
+                dataset=dataset,
+                max_turns=resolved_max_turns,
+                max_per_category=max_per_category,
+                max_dynamic_datapoints=max_dynamic_datapoints,
+                max_static_datapoints=max_static_datapoints,
+                generate_strategies=generate_strategies,
+                generated_strategy_count=generated_strategy_count,
+                strategies=sorted(resolved_strategy_names) if resolved_strategy_names is not None else None,
+                attack_techniques=sorted(t.value for t in resolved_attack_techniques)
+                if resolved_attack_techniques is not None
+                else None,
+                delivery_methods=sorted(map(delivery_method_str, resolved_delivery_methods))
+                if resolved_delivery_methods is not None
+                else None,
+                attacker_instructions=attacker_instructions,
+                datapoint_parallelism=datapoint_parallelism,
+                llm_parallelism=active_llm_parallelism(),
+                recommendations=recommendations_produced,
+                executive_summary=executive_summary_produced,
+            )
 
             persisted = _persist_and_index_run(
                 report=report,
@@ -1802,9 +1937,6 @@ async def red_team(
                 resolved_output_dir=resolved_output_dir,
                 name=name,
                 metrics=metrics,
-                resolved_max_turns=resolved_max_turns,
-                attacker_instructions=attacker_instructions,
-                max_backtracks=config.max_backtracks,
             )
 
             await await_maybe(
@@ -2042,18 +2174,29 @@ def _create_static_job_for_agent_target(
     return agent_target_job
 
 
+def passed_in_client(role: str, config: LLMConfig | None, llm_client: Any) -> Any:
+    """The client a role runs on when the caller passed one in, or ``None`` when it is left to the environment.
+
+    The one place that knows the order, shared by the pre-flight check and the run so they cannot disagree. The two
+    roles differ: the attacker takes the run-wide ``llm_client`` first and its own ``attacker.client`` second; the
+    evaluator takes its own ``evaluator.client`` first and the run-wide client second.
+    """
+    own = getattr(config, role).client if config is not None else None
+    first, second = (llm_client, own) if role == 'attacker' else (own, llm_client)
+    return first if first is not None else second
+
+
 def _resolve_attacker_llm_client(
     llm_client: AsyncOpenAI | None,
     pipeline_config: LLMConfig | None,
     *,
     create_if_missing: bool,
 ) -> AsyncOpenAI | None:
-    # Per-role attacker client wins over the default factory so a caller-supplied
-    # `pipeline_config.attacker.client` is never silently replaced (ENG-1820).
-    if llm_client is not None:
-        return llm_client
-    if pipeline_config is not None and pipeline_config.attacker.client is not None:
-        return pipeline_config.attacker.client
+    # A caller-supplied client, in `passed_in_client`'s order, wins over the default factory, so
+    # `pipeline_config.attacker.client` is never silently replaced by a built one (ENG-1820).
+    passed_in = passed_in_client('attacker', pipeline_config, llm_client)
+    if passed_in is not None:
+        return passed_in
     if create_if_missing:
         return create_async_llm_client(
             role_config=pipeline_config.attacker if pipeline_config is not None else None,
@@ -2277,7 +2420,7 @@ async def _prepare_target(
     filter_selection: tuple[str, list[str]] | None = None,
     mode: Pipeline,
     categories: list[str] | None,
-    resolved_vulns: list[Vulnerability] | None,
+    resolved_vulns: list[AnyVulnerability] | None,
     max_turns: int,
     max_per_category: int | None,
     attack_model: str,
@@ -2807,7 +2950,7 @@ def _ctx_end_meta(
 class _DynamicEstimationInputs:
     replay_datapoints: list[DataPoint] | None
     trace_datapoints: list[DataPoint] | None
-    resolved_vulns: list[Vulnerability] | None
+    resolved_vulns: list[AnyVulnerability] | None
     resolved_categories: list[str]
     first_agent_context: AgentContext
     first_caps_for_estimate: AgentCapabilities | None
@@ -2939,7 +3082,7 @@ class _TargetPrepInputs:
     mode: Pipeline
     filter_selection: tuple[str, list[str]] | None
     categories: list[str] | None
-    resolved_vulns: list[Vulnerability] | None
+    resolved_vulns: list[AnyVulnerability] | None
     max_turns: int
     max_per_category: int | None
     attack_model: str
@@ -3088,7 +3231,7 @@ class _AgentTargetDatapointInputs:
     at_label: str
     resolved_categories: list[str]
     at_ctx: AgentContext
-    resolved_vulns: list[Vulnerability] | None
+    resolved_vulns: list[AnyVulnerability] | None
     max_per_category: int | None
     max_turns: int
     generate_strategies: bool
@@ -3271,7 +3414,7 @@ async def _run_dynamic_or_hybrid(
     mode: Pipeline,
     name: str | None = None,
     categories: list[str] | None,
-    resolved_vulns: list[Vulnerability] | None = None,
+    resolved_vulns: list[AnyVulnerability] | None = None,
     max_turns: int,
     max_per_category: int | None,
     attack_model: str,
@@ -3890,7 +4033,7 @@ class _ConfirmPayloadInputs:
     strategy_breakdown: dict[str, Any]
     all_target_labels: list[str]
     dataset: Any
-    resolved_vulns: list[Vulnerability] | None
+    resolved_vulns: list[AnyVulnerability] | None
     replay_of: str | None
 
 
@@ -3960,8 +4103,7 @@ def _build_redteam_evaluators(*, inputs: _RedTeamEvaluatorInputs) -> list[Any]:
     resolved_llm_client = llm_client
 
     # Resolve evaluator client — prefer per-role evaluator client if set
-    evaluator_client = pipeline_config.evaluator.client if pipeline_config else None
-    evaluator_client = evaluator_client or resolved_llm_client
+    evaluator_client = passed_in_client('evaluator', pipeline_config, resolved_llm_client)
 
     # Build evaluator — hybrid routes on hybrid_source; dynamic uses the
     # dynamic evaluator directly.
@@ -4248,17 +4390,18 @@ def _collect_filter_warnings(*, prepared_targets: list[PreparedTarget]) -> list[
             selected = cat_meta.get('total_selected', 0)
             if selected == 0 and gen_error:
                 filter_warnings.append(
-                    f'Category {cat_key!r}: zero strategies selected (generation error: {gen_error})'
+                    f'Category {cat_key!r}: NOT TESTED — zero strategies selected (generation error: {gen_error})'
                 )
             elif selected == 0:
                 filter_warnings.append(
                     f'Category {cat_key!r}: zero strategies selected — no applicable strategies found for this agent.'
                 )
             elif gen_error:
-                # Hardcoded strategies still ran, so coverage is reduced rather than absent.
+                # Some strategies still ran, so coverage is reduced rather than absent.
+                generated = cat_meta.get('generated_count', 0)
                 filter_warnings.append(
                     f'Category {cat_key!r}: strategy generation failed ({gen_error}); '
-                    f'ran {selected} hardcoded strateg{"y" if selected == 1 else "ies"} only'
+                    f'ran {selected} strateg{"y" if selected == 1 else "ies"} ({generated} generated)'
                 )
 
     return filter_warnings
@@ -4322,6 +4465,7 @@ def _load_static_datapoints(
     categories: list[str] | None,
     resolved_delivery_methods: set[DeliveryMethod | str] | None,
     resolved_strategy_names: set[str] | None,
+    explicit_selection: bool = False,
 ) -> list[Any]:
     # Load the shared dataset once for all targets (a replay brings its own)
     if prefetched_data is not None:
@@ -4355,6 +4499,11 @@ def _load_static_datapoints(
             msg = 'All datapoints were filtered out — no evaluator registered for any category.'
             raise ValueError(msg)
         data = filtered_data
+
+    if prefetched_data is None:
+        from evaluatorq.redteam.custom import custom_static_datapoints
+
+        data += custom_static_datapoints(categories, explicit=explicit_selection)
 
     # The delivery-method filter was applied at load time (above). Strategy-name
     # selection cannot apply to static rows (dataset records with no strategy
@@ -4521,8 +4670,7 @@ def _build_static_evaluator(*, inputs: _StaticEvaluatorInputs) -> Any:
 
     from evaluatorq.redteam.frameworks.owasp.evaluatorq_bridge import create_owasp_evaluator
 
-    evaluator_client = pipeline_config.evaluator.client if pipeline_config else None
-    evaluator_client = evaluator_client or llm_client
+    evaluator_client = passed_in_client('evaluator', pipeline_config, llm_client)
     evaluator_cfg = pipeline_config.evaluator if pipeline_config else None
     panel_cfg = pipeline_config.evaluator if pipeline_config else None
     # Resolved model ids (falling back to the raw target string when a context
@@ -4688,6 +4836,7 @@ async def _run_static(
         categories=categories,
         resolved_delivery_methods=resolved_delivery_methods,
         resolved_strategy_names=resolved_strategy_names,
+        explicit_selection=filter_selection is not None,
     )
     _report_static_filter_results(
         data=data,

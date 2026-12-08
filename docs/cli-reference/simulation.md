@@ -1,112 +1,119 @@
 # Simulation (`eq sim`)
 
-Agent simulation subcommand group. Always registered; the `simulation` extra (`evaluatorq[simulation]`) supplies the optional dependencies some of its commands need at runtime. `sim` is shorthand for convenience — the feature is **agent simulation**.
+`eq sim` runs simulated users against your agent and scores each conversation. A **persona** is who the simulated user is, a **scenario** is what they want, and a **datapoint** is one persona-scenario pair with its opening message. The guides call a datapoint a *case*.
 
-Three main verbs: `generate` (datapoints only), `simulate` (run against pre-built datapoints), `run` (generate then simulate in one shot).
+| Subcommand | Use it when |
+|---|---|
+| [`run`](#eq-sim-run-and-eq-sim-simulate) | You have an agent and want results now: it generates datapoints and simulates them in one command. |
+| [`generate`](#eq-sim-generate) | You want a fixed datapoint file to review, commit and re-run, without running a simulation. |
+| [`simulate`](#eq-sim-run-and-eq-sim-simulate) | You already have datapoints (a file, an Orq dataset or experiment, or a saved run) and want to run them. |
+| [`from-traces`](#eq-sim-from-traces) | You want datapoints that match your production traffic, built from Orq traces. |
+| [`validate`](#eq-sim-validate) | You want to check a datapoint file before you spend LLM calls on it. |
+| [`upload-dataset`](#eq-sim-upload-dataset) | You want a datapoint file stored as an Orq dataset. |
+| [`export`](#eq-sim-export) | You want a saved run as an HTML or Markdown report, or as an OpenResponses payload. |
+| [`runs`](#eq-sim-runs) | You want to list the runs saved under `.evaluatorq/sim-runs/`. |
+| [`schema`](#eq-sim-schema) | You are writing a `--config` file, or parsing `--json` output. |
 
-!!! note "The UI — `eq dashboard`"
-    The way to browse saved simulation runs is the multi-run FastHTML dashboard, `eq dashboard .evaluatorq/sim-runs` (scopes to simulation) or `eq dashboard` (both stores). Passing a single JSON report file is an optional direct deep-link.
+This page lists every flag. To learn the workflow, start with the [agent simulation guide](../guides/agent-simulation.md).
+
+The `simulation` extra (`evaluatorq[simulation]`) supplies the optional dependencies some of these commands need at runtime.
 
 --8<-- "docs/_snippets/openai-direct-model.md"
 
-## `eq sim run`
+## `eq sim run` and `eq sim simulate`
 
-Generate personas and scenarios, then run simulations.
+`eq sim run` generates personas and scenarios, then runs the simulations. `eq sim simulate` runs simulations from datapoints you already have.
 
 ```bash
-eq sim run --agent-description "..." --openai-model gpt-5.6-luna
 eq sim run --target agent:<key>
+eq sim run --agent-description "..." --openai-model gpt-6-luna
+eq sim simulate --input dp.jsonl --target agent:<key>
 ```
 
-Targets — provide **exactly one**:
+Both take exactly one target:
 
 | Flag | Description |
 |---|---|
 | `--target` | `agent:<key>` or `deployment:<key>`. Bare values default to `agent:<key>`. |
-| `--memory-entity` | Memory `entity_id` sent with every `agent:<key>` (or bare `<key>`) target call, for agents with a memory store attached. Omit to mint a fresh id per conversation (parallel conversations never share memory); pass one to reuse a specific (e.g. seeded) entity, shared across the run. |
 | `--vercel-url` | Vercel AI SDK HTTP endpoint URL. |
-| `--openai-model` | OpenAI-compatible model name. Provider resolved from env: `ORQ_API_KEY` → Orq AI Router; `OPENAI_API_KEY` → OpenAI-compatible; `ANTHROPIC_API_KEY` → Anthropic. |
+| `--openai-model` | OpenAI-compatible model name. Provider resolved from env: `ORQ_API_KEY` → Orq AI Router; else `OPENAI_API_KEY` (with `OPENAI_BASE_URL`) → OpenAI-compatible endpoint; else `ANTHROPIC_API_KEY` → Anthropic. |
+
+### Common flags
+
+These flags work the same on both commands. A flag that is unset unless passed is not sent to the SDK, which then applies the default shown.
 
 | Flag | Type / Default | Description |
 |---|---|---|
-| `--agent-description` | `str \| None` / `None` | Free-text description of the agent. May be omitted when `--target` is an Orq agent (fetched automatically). |
-| `--name` / `-n` | `str \| None` / unset | Run name. Unset unless passed: the SDK then saves the run as `sim` and names an uploaded experiment `simulation-<timestamp>-<id>`. |
-| `--sim-model` | `str \| None` / unset | Model for the user-simulator, the judge, persona/scenario/first-message generation, the recommendations pass and the executive summary. Unset, the simulated user, recommendations, executive summary and persona/scenario/first-message generation run on the `fast` role (`openai/gpt-6-luna` by default) and the judge runs on the `smart` role (`openai/gpt-6-sol` by default); a value here applies to all of them. Sets `llm_config.model`. |
-| `--max-turns` | `int` / `10` | Maximum conversation turns. Unset unless passed; the SDK default is `10`. |
-| `--repetitions` | `int` / `1` | Separate conversations to run for each case. Each is a fresh conversation with the same persona, scenario and opening message. Repeats the conversation, not the judge call. |
-| `--datapoint-parallelism` | `int` / `10` | Concurrent simulations. Unset unless passed; the SDK default is `10`. `--parallelism` is a deprecated alias. |
-| `--llm-parallelism` | `int` / `10` | Ceiling on in-flight LLM requests for the whole run. `-1` disables it. |
-| `--num-personas` | `int` / `5` | Number of personas to generate. |
-| `--num-scenarios` | `int` / `5` | Number of scenarios to generate. |
-| `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, e.g. `"angry retiree"` (repeatable). Each seed becomes one persona the LLM fleshes out — overrides `--num-personas`. Omit to auto-generate. |
-| `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, e.g. `"disputes a refund denial"` (repeatable). Each seed becomes one scenario — overrides `--num-scenarios`. Omit to auto-generate. |
-| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona AND scenario, e.g. `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
-| `--target-reasoning-effort` | `str \| None` / `None` | Reasoning effort pinned on the target agent under test (`agent:<key>` targets only). Distinct from the user-simulator's and judge's own reasoning effort, which comes from `EVALUATORQ_REASONING_EFFORT` — see [Tuning](../tuning.md). |
-| `--evaluator` | `str` (repeatable) / API defaults | Evaluator name(s). Repeatable. |
-| `--save` / `--no-save` | `bool` / `True` | Write the run to `.evaluatorq/sim-runs/`, with a run manifest. The SDK saves it after the recommendations and executive summary are attached. `--no-save` skips it. |
-| `--recommendations` / `--no-recommendations` | `bool` / `True` | Generate LLM remediation suggestions for failures, tied to their concrete cause. On by default; `--no-recommendations` skips the extra LLM call. Uses `--sim-model`. |
-| `--datapoints` / `-d` | `Path \| None` / `None` | Write generated datapoints to JSONL for reproducible re-runs. |
-| `--results` / `-r` | `Path \| None` / `None` | Path to write results JSONL, one `SimulationResult` per line. |
-| `--report` | `Path \| None` / `None` | Path to write full SimulationRun report JSON. The [output reference](../guides/agent-simulation-output.md) describes this file and the `--results` rows. |
-| `--report-md` | `Path \| None` / `None` | Directory for an auto-named Markdown report. |
-| `--report-html` | `Path \| None` / `None` | Directory for an auto-named HTML report. |
-| `--executive-summary` / `--no-executive-summary` | `bool` / `True` | Generate an LLM narrative executive summary in the report. The SDK generates it before it saves the run. |
-| `--yes` / `-y` | `bool` / `False` | Skip interactive confirmation prompt. |
-| `--verbose` / `-v` | count / `0` | Increase verbosity. `-v` info; `-vv` debug. |
+| `--memory-entity` | `str \| None` / `None` | Memory `entity_id` sent with every `agent:<key>` (or bare `<key>`) target call, for agents with a memory store attached. Omit to mint a fresh id per conversation, so parallel conversations never share memory; pass one to reuse a specific (for example seeded) entity, shared across the run. |
+| `--name` / `-n` | `str \| None` / unset | Run name. Unset, the SDK saves the run as `sim` and names an uploaded experiment `simulation-<timestamp>-<id>`. |
+| `--sim-model` | `str \| None` / unset | Model for every simulation-side LLM call: the simulated user, the judge, the recommendations pass and the executive summary, plus generation on `eq sim run`. Unset, the judge runs on the `smart` role (`openai/gpt-6-sol` by default) and the rest on the `fast` role (`openai/gpt-6-luna` by default). Sets `llm_config.model`. |
+| `--max-turns` | `int ≥ 1` / `10` | Maximum conversation turns. |
+| `--repetitions` | `int ≥ 1` / `1` | Separate conversations to run for each case. Each is a fresh conversation with the same persona, scenario and opening message. Repeats the conversation, not the judge call. |
+| `--datapoint-parallelism` | `int ≥ 1` / `10` | Concurrent simulations. |
+| `--llm-parallelism` | `int` / `10` | Ceiling on in-flight LLM requests for the whole run. `-1` disables it; size it against your provider's concurrency limit. |
+| `--target-reasoning-effort` | `str \| None` / `None` | Reasoning effort pinned on the target agent under test (`agent:<key>` targets only). The simulated user's and judge's own reasoning effort comes from `EVALUATORQ_REASONING_EFFORT`; see [Tuning](../tuning.md). |
+| `--evaluator` | `str` (repeatable) / API defaults | Evaluator name. Repeatable. |
+| `--save` / `--no-save` | `bool` / `True` | Write the run, with a run manifest, to `.evaluatorq/sim-runs/` after the recommendations and executive summary are attached. `--no-save` skips it. |
+| `--recommendations` / `--no-recommendations` | `bool` / `True` | Generate LLM remediation suggestions for failures with a concrete cause (broken rules or criteria, poor quality metrics). `--no-recommendations` skips the extra LLM call. Uses `--sim-model`. |
+| `--executive-summary` / `--no-executive-summary` | `bool` / `True` | Generate an LLM narrative executive summary at the top of the report. Needs LLM credentials. |
+| `--results` / `-r` | `Path \| None` / `None` | Write results JSONL, one `SimulationResult` per line. |
+| `--report` | `Path \| None` / `None` | Write the full `SimulationRun` report JSON. Pass a file to write it there, or a directory for an auto-named `sim-report-*.json` inside it. The save under `.evaluatorq/sim-runs/` still happens unless `--no-save`. The [output reference](../guides/agent-simulation-output.md) describes this file and the `--results` rows. |
+| `--report-md` | `Path \| None` / `None` | Write a Markdown report. Pass a file, or a directory for an auto-named `sim-report-*.md` inside it. |
+| `--report-html` | `Path \| None` / `None` | Write an HTML report. Pass a file, or a directory for an auto-named `sim-report-*.html` inside it. |
+| `--config` | `JSON \| PATH \| -` / `None` | JSON object (shell-quote it), file path, or `-` to read JSON from stdin. See [Driving the CLI from a config file or inline JSON](#driving-the-cli-from-a-config-file-or-inline-json). |
+| `--llm-config` | JSON / `None` | `LLMCallConfig` for every simulation-side LLM call, as a JSON object such as `'{"model": "openai/gpt-6-luna", "temperature": 0.2}'`. Merged field by field into `"llm_config"` from `--config`. `--sim-model` wins over its `"model"` when passed. |
+| `--json` | `bool` / `False` | Print the final `SimulationRun` as JSON on stdout. Progress and messages go to stderr. |
+| `--yes` / `-y` | `bool` / `False` | Skip the interactive confirmation prompt. |
+| `--verbose` / `-v` | count / `0` | Increase verbosity: `-v` info logs, `-vv` debug logs. |
 | `--quiet` / `-q` | `bool` / `False` | Suppress non-error output. |
-| `--config` | `JSON \| PATH \| -` / `None` | JSON object (shell-quote it), file path, or `-` to read JSON from stdin. See [Driving the CLI from a config file or inline JSON](#driving-the-cli-from-a-config-file-or-inline-json); `eq sim schema --command run` prints the accepted shape. |
-| `--llm-config` | JSON / `None` | `LLMCallConfig` for every simulation-side LLM call as a JSON object. Merged field by field into `"llm_config"` from `--config`. `--sim-model` wins over its `"model"` when passed. |
-| `--json` | `bool` / `False` | Print the final `SimulationRun` as JSON on stdout. Progress and messages go to stderr; exit codes are unchanged. |
 
----
-
-## `eq sim simulate`
-
-Run simulations from a pre-built datapoints JSONL file.
-
-```bash
-eq sim simulate --input dp.jsonl --target agent:<key>
-```
-
-Targets — same three flags as `eq sim run`. Provide exactly one input source: `--input` (`-i`), `--dataset-id`, `--experiment-id` (optionally narrowed by `--experiment-run-id`), `--from-run`, or inline `datapoints` (or `personas` with `scenarios`) in `--config`.
-
-`--target-reasoning-effort` works here exactly as on `eq sim run` (see the flag table above), and `"target_reasoning_effort"` in `--config` sets the same value.
+### Flags only on `eq sim run`
 
 | Flag | Type / Default | Description |
 |---|---|---|
-| `--input` / `-i` | `Path \| None` | Path to datapoints JSONL file. Mutually exclusive with the other input sources. |
-| `--dataset-id` | `str \| None` | Fetch datapoints from an Orq dataset instead of a local file. Requires `ORQ_API_KEY`. |
-| `--experiment-id` | `str \| None` | Fetch datapoints from an Orq experiment's rows instead of a local file. Requires `ORQ_API_KEY`. |
-| `--experiment-run-id` | `str \| None` | Specific run of `--experiment-id` to load. Latest run if omitted. |
-| `--from-run` | `str \| None` | Replay a previous run from `.evaluatorq/sim-runs/`: pass its file name, run id, path, or `"latest"`. Re-runs the exact same personas, scenarios, and first messages; only the target/evaluators may differ. |
-| `--memory-entity` | `str \| None` / `None` | Memory `entity_id` sent with every `agent:<key>` (or bare `<key>`) target call, for agents with a memory store attached. Omit to mint a fresh id per conversation; pass one to reuse a specific (e.g. seeded) entity, shared across the run. |
-| `--name` / `-n` | `str \| None` / unset | Run name. Unset unless passed: the SDK then saves the run as `sim` and names an uploaded experiment `simulation-<timestamp>-<id>`. |
-| `--sim-model` | `str \| None` / unset | Model for the user-simulator, the judge, the recommendations pass and the executive summary. Unset, the simulated user, recommendations and executive summary run on the `fast` role (`openai/gpt-6-luna` by default) and the judge runs on the `smart` role (`openai/gpt-6-sol` by default); a value here applies to all of them. Sets `llm_config.model`. |
-| `--max-turns` | `int` / `10` | Maximum conversation turns. Unset unless passed; the SDK uses the replayed run's cap with `--from-run`, else `10`. |
-| `--repetitions` | `int` / `1` | Separate conversations to run for each case. Each is a fresh conversation with the same persona, scenario and opening message. Repeats the conversation, not the judge call. Unset unless passed; the SDK uses the replayed run's count with `--from-run`, else `1`. |
-| `--datapoint-parallelism` | `int` / `10` | Concurrent simulations. Unset unless passed; the SDK default is `10`. `--parallelism` is a deprecated alias. |
-| `--llm-parallelism` | `int` / `10` | Ceiling on in-flight LLM requests for the whole run. `-1` disables it. |
-| `--evaluator` | `str` (repeatable) / API defaults | Evaluator name(s). Repeatable. |
-| `--save` / `--no-save` | `bool` / `True` | Write the run to `.evaluatorq/sim-runs/`, with a run manifest. The SDK saves it after the recommendations and executive summary are attached. `--no-save` skips it. |
-| `--recommendations` / `--no-recommendations` | `bool` / `True` | Generate LLM remediation suggestions for failures, tied to their concrete cause. On by default; `--no-recommendations` skips the extra LLM call. Uses `--sim-model`. |
-| `--results` / `-r` | `Path \| None` / `None` | Path to write results JSONL. |
-| `--report` | `Path \| None` / `None` | Path to write full SimulationRun report JSON. The [output reference](../guides/agent-simulation-output.md) describes this file and the `--results` rows. |
-| `--report-md` | `Path \| None` / `None` | Directory for an auto-named Markdown report. |
-| `--report-html` | `Path \| None` / `None` | Directory for an auto-named HTML report. |
-| `--executive-summary` / `--no-executive-summary` | `bool` / `True` | Generate an LLM narrative executive summary in the report. The SDK generates it before it saves the run. |
-| `--yes` / `-y` | `bool` / `False` | Skip interactive confirmation prompt. |
-| `--verbose` / `-v` | count / `0` | Increase verbosity. |
-| `--quiet` / `-q` | `bool` / `False` | Suppress non-error output. |
-| `--config` | `JSON \| PATH \| -` / `None` | JSON object (shell-quote it), file path, or `-` to read JSON from stdin. See [Driving the CLI from a config file or inline JSON](#driving-the-cli-from-a-config-file-or-inline-json); `eq sim schema` prints the accepted shape. |
-| `--llm-config` | JSON / `None` | `LLMCallConfig` for every simulation-side LLM call as a JSON object. Merged field by field into `"llm_config"` from `--config`. `--sim-model` wins over its `"model"` when passed. |
-| `--json` | `bool` / `False` | Print the final `SimulationRun` as JSON on stdout. Progress and messages go to stderr; exit codes are unchanged. |
+| `--agent-description` | `str \| None` / `None` | Free-text description of the agent under test. May be omitted when `--target` is an Orq agent; the description is fetched from the agent. |
+| `--num-personas` | `int ≥ 1` / `5` | Number of personas to generate. |
+| `--num-scenarios` | `int ≥ 1` / `5` | Number of scenarios to generate. |
+| `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, for example `"angry retiree"`. Each seed becomes one persona the LLM fleshes out, and seeds override `--num-personas`. Omit to auto-generate. |
+| `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, for example `"disputes a refund denial"`. Each seed becomes one scenario, and seeds override `--num-scenarios`. Omit to auto-generate. |
+| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
+| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. The count is rounded down. |
+| `--datapoints` / `-d` | `Path \| None` / `None` | Also write the generated datapoints to this JSONL path, for re-runs through `eq sim simulate --input`. |
+
+### Flags only on `eq sim simulate`
+
+Provide exactly one input source: one of the flags below, or inline `datapoints` (or `personas` with `scenarios`) in `--config`.
+
+| Flag | Type / Default | Description |
+|---|---|---|
+| `--input` / `-i` | `Path \| None` | Path to a datapoints JSONL file. |
+| `--dataset-id` | `str \| None` | Fetch datapoints from an Orq dataset. Requires `ORQ_API_KEY`. |
+| `--experiment-id` | `str \| None` | Fetch datapoints from an Orq experiment's rows. Requires `ORQ_API_KEY`. |
+| `--experiment-run-id` | `str \| None` | Specific run of `--experiment-id` to load. Latest run when omitted. |
+| `--from-run` | `str \| None` | Replay a saved run from `.evaluatorq/sim-runs/`: pass its file name, run id, path, or `"latest"`. Re-runs the same personas, scenarios and first messages, so only the target and evaluators differ. Unless you pass them, `--max-turns` and `--repetitions` take the replayed run's values. |
+
+On `eq sim simulate`, `--sim-model` covers no generation step, because nothing is generated.
+
+### Exit codes
+
+`eq sim run` and `eq sim simulate` share these codes. With `--json` they are the same; only the output streams change.
+
+| Code | Meaning |
+|---|---|
+| `0` | The run finished and every conversation completed. Conversations the judge scored as failed still exit `0`: a scorer verdict is reported, not raised. |
+| `1` | A runtime error. This covers missing LLM or Orq credentials, a model the chosen provider cannot serve, a target that cannot be reached or resolved, a declined confirmation prompt, and any conversation that ended in an error or timeout or produced no result. |
+| `2` | A usage error, reported before any LLM call: no arguments (help is printed), a value out of range such as `--max-turns 0`, an unknown key or malformed JSON in `--config`, not exactly one input source on `eq sim simulate`, `--experiment-run-id` without `--experiment-id`, or `--dataset-id` / `--experiment-id` without `ORQ_API_KEY`. |
+| `130` | Interrupted with Ctrl-C. |
+
+`"raise_on_execution_failure": false` in `--config` turns an errored or timed-out conversation into a warning and error metadata on its row, so that run exits `0`.
+
+A failing scenario does not fail the command. To gate CI on scores, read the `--json` output or the `--results` rows; the [output reference](../guides/agent-simulation-output.md) describes both.
 
 ### Driving the CLI from a config file or inline JSON
 
-`--config` on `eq sim simulate` and `eq sim run` takes the keyword arguments of the Python `simulate()` and `generate_and_simulate()` functions as one JSON object, under their public names (`run_name`, `experiment_description`, `raise_on_execution_failure`). That reaches every data-shaped parameter, including the ones without a flag: inline `personas` and `scenarios` or `datapoints`, `scoring`, `target_agent_timeout_ms`, `max_tool_result_chars`, `per_simulation_timeout_s`, `upload_results`, the full `llm_config`, and on `sim run` `edge_case_percentage`. Pass a JSON file path, a shell-quoted inline JSON object, or `-` to read JSON from stdin. YAML is not accepted. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
-For sensitive values, prefer a config file or stdin instead of placing them in shell history or process arguments.
+`--config` on `eq sim simulate` and `eq sim run` takes the keyword arguments of the Python `simulate()` and `generate_and_simulate()` functions as one JSON object, under their public names (`run_name`, `experiment_description`, `raise_on_execution_failure`). That reaches every data-shaped parameter, including the ones without a flag: inline `personas` and `scenarios` or `datapoints`, `scoring`, `target_agent_timeout_ms`, `max_tool_result_chars`, `per_simulation_timeout_s`, `upload_results`, and the full `llm_config`. Pass a JSON file path, a shell-quoted inline JSON object, or `-` to read JSON from stdin. YAML is not accepted. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
 
-The Python aliases are accepted too: `evaluation_name` → `run_name`, `evaluation_description` → `experiment_description`, `orq_results_path` → `orq_folder_path`, `exit_on_failure` → `raise_on_execution_failure`, `report` → `report_path`, and `parallelism` → `datapoint_parallelism`. Conflicts are rejected using the same rules as the Python API; `datapoint_parallelism` wins over `parallelism`. An explicit `--name`, `--report` or `--datapoint-parallelism` replaces the corresponding config alias. Use `eq sim schema --command simulate` or `eq sim schema --command run` for the complete accepted shape.
+For sensitive values, prefer a config file or stdin instead of placing them in shell history or process arguments. Use `eq sim schema --command simulate` or `eq sim schema --command run` for the complete accepted shape.
 
 Inline `datapoints`, or `personas` with `scenarios`, count as the input source of `eq sim simulate`, so the file below needs no `--input`:
 
@@ -132,7 +139,7 @@ Inline `datapoints`, or `personas` with `scenarios`, count as the input source o
     }
   ],
   "max_turns": 6,
-  "llm_config": {"model": "openai/gpt-5.6-luna", "temperature": 0.2},
+  "llm_config": {"model": "openai/gpt-6-luna", "temperature": 0.2},
   "target_reasoning_effort": "low",
   "per_simulation_timeout_s": 300
 }
@@ -151,7 +158,7 @@ eq sim simulate --input dp.jsonl --config '{"target":"agent:my-agent","max_turns
   "num_personas": 4,
   "edge_case_percentage": 0.25,
   "generation_instructions": "customers replying in German",
-  "llm_config": {"model": "openai/gpt-5.6-luna"}
+  "llm_config": {"model": "openai/gpt-6-luna"}
 }
 ```
 
@@ -209,7 +216,7 @@ The first command prints the new dataset ID. Use that ID, not the display name, 
 
 ## `eq sim generate`
 
-Generate simulation datapoints only — no simulation is run.
+Generate simulation datapoints only; no simulation is run and no target is contacted.
 
 ```bash
 eq sim generate --datapoints dp.jsonl --agent-description "..."
@@ -221,13 +228,14 @@ eq sim generate --datapoints dp.jsonl --agent-description "..."
 | `--agent-description` | `str \| None` / `None` | Free-text description of the agent. |
 | `--target` | `str \| None` / `None` | Agent target used to fetch the description when `--agent-description` is omitted. Accepts `agent:<key>`. |
 | `--sim-model` | `str \| None` / `None` | Model for persona/scenario/first-message generation. Unset resolves the `fast` role (`openai/gpt-6-luna` by default). |
-| `--num-personas` | `int` / `5` | Number of personas to generate. |
-| `--num-scenarios` | `int` / `5` | Number of scenarios to generate. |
-| `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, e.g. `"angry retiree"` (repeatable). Each seed becomes one persona the LLM fleshes out — overrides `--num-personas`. Omit to auto-generate. |
-| `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, e.g. `"disputes refund denial"` (repeatable). Each seed becomes one scenario — overrides `--num-scenarios`. Omit to auto-generate. |
-| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona AND scenario, e.g. `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
+| `--num-personas` | `int ≥ 1` / `5` | Number of personas to generate. |
+| `--num-scenarios` | `int ≥ 1` / `5` | Number of scenarios to generate. |
+| `--persona-seed` | `str` (repeatable) / `None` | Archetype seed for a persona, for example `"angry retiree"`. Each seed becomes one persona the LLM fleshes out, and seeds override `--num-personas`. Omit to auto-generate. |
+| `--scenario-seed` | `str` (repeatable) / `None` | Situation seed for a scenario, for example `"disputes a refund denial"`. Each seed becomes one scenario, and seeds override `--num-scenarios`. Omit to auto-generate. |
+| `--generation-instructions` | `str` / `''` | Free-text steer applied to every generated persona and scenario, for example `"enterprise B2B buyers, replying in German"`. Stacks on top of any seeds and `--edge-case-percentage`. Empty leaves the built-in prompts unchanged. |
+| `--edge-case-percentage` | `float \| None` / `None` | Share, from 0 to 1, of the generated personas and scenarios that are edge cases. `None` keeps each generator's default: 0.2 for personas, 0.3 for scenarios. Seeded personas and scenarios are never padded with edge cases. The count is rounded down. |
 | `--dataset-format` | `bool` / `False` | Write Orq dataset-row envelopes instead of raw simulation datapoints. |
-| `--verbose` / `-v` | count / `0` | Increase verbosity. |
+| `--verbose` / `-v` | count / `0` | Increase verbosity: `-v` info logs, `-vv` debug logs. |
 | `--quiet` / `-q` | `bool` / `False` | Suppress non-error output. |
 
 ---
@@ -241,51 +249,32 @@ eq sim from-traces --output dp.jsonl --limit 50 --lookback-hours 24
 eq sim from-traces --output dp.jsonl --extend 20 --agent-description "..."
 ```
 
-Fetches recent traces from the Orq traces API (requires `ORQ_API_KEY`) and builds one datapoint per trace conversation: the persona and scenario are inferred from the conversation, and the opening message is written from them rather than replayed. Pass `--extend N` to additionally generate `N` new datapoints matching the traffic distribution of the fetched traces (extra LLM calls). Feed the output file to `eq sim simulate --input` to run it. Why the opening is generated, and what redaction covers, are the guide's: [Why the opening message is generated, not replayed](../guides/agent-simulation.md#why-the-opening-message-is-generated-not-replayed) and [What lands in the generated dataset](../guides/agent-simulation.md#what-lands-in-the-generated-dataset).
+Fetches recent traces from the Orq traces API (requires `ORQ_API_KEY`) and builds one datapoint per trace conversation: the persona and scenario are inferred from the conversation, and the opening message is written from them rather than replayed. Pass `--extend N` to also generate `N` new datapoints matching the traffic distribution of the fetched traces (extra LLM calls). Feed the output file to `eq sim simulate --input` to run it. What each step does, what redaction covers and what it costs are in the [from-traces guide](../guides/simulation-from-traces.md).
 
 | Flag | Type / Default | Description |
 |---|---|---|
 | `--output` / `-o` | `Path` (required) | Path to write generated datapoints JSONL. |
-| `--limit` | `int` / `20` | Maximum number of traces to fetch. |
-| `--lookback-hours` | `float \| None` | Only fetch traces from the last N hours — a week is `168`. Default: no time filter. |
+| `--limit` | `int` / `20` | Maximum number of traces to fetch. This is the spend control: every fetched trace costs LLM calls. |
+| `--lookback-hours` | `float \| None` | Only fetch traces from the last N hours; a week is `168`. Default: no time filter. |
 | `--search` | `str` / `""` | Free-text search applied to the trace list. Empty means no search. |
-| `--extend` | `int` / `0` | Also generate N distribution-matched datapoints on top of the direct per-trace ones (extra LLM calls). `0` disables extension. |
-| `--agent-description` | `str \| None` | Agent description used for `--extend` generation. Optional; if omitted, a generic placeholder is used and the traffic profile alone steers generation. Read only with `--extend`. |
+| `--extend` | `int` / `0` | Also generate N distribution-matched datapoints on top of the per-trace ones (extra LLM calls). `0` disables extension. |
+| `--agent-description` | `str \| None` | Agent description used for `--extend` generation. If omitted, a generic placeholder is used and the traffic profile alone steers generation. Ignored without `--extend`, and nothing is logged when it is. |
 | `--sim-model` | `str \| None` / `None` | Model for every LLM call the command makes: summarize, persona/scenario inference, first-message generation and `--extend` generation. Unset resolves the `fast` role (`openai/gpt-6-luna` by default). |
-| `--generate-first-message` / `--replay-first-message` | `bool` / `True` | Write each conversation's opening message from the inferred persona and scenario. `--replay-first-message` reuses the real user's recorded opening instead, verbatim — it never passes through the summarize step, so `--redact-pii` does not rewrite it. Sets `TraceAnalysisConfig.generate_first_message`. |
-| `--redact-pii` / `--no-redact-pii` | `bool` / `True` | Instruct the summarize prompt — the only step that reads a raw transcript — to replace identifying values such as names, emails and order numbers with placeholders like `[CUSTOMER_NAME]`. The persona/scenario inference and traffic-profile prompts see only summaries and are told to carry the placeholders through rather than invent concrete values; first-message and `--extend` generation get no such instruction. An instruction to a model, not a guarantee. `--no-redact-pii` turns it off. Sets `TraceAnalysisConfig.redact_pii`. |
-| `--max-summaries` | `int` / `50` | How many of the trace summaries the `--extend` traffic-profile call carries — the first N in fetch order, not a sample, with the rest dropped from the profile and a warning naming the counts. Read only with `--extend`, and it does not lower spend: every fetched trace is summarized before extension is considered. Sets `TraceAnalysisConfig.max_reduce_summaries`. |
+| `--generate-first-message` / `--replay-first-message` | `bool` / `True` | Write each conversation's opening message from the inferred persona and scenario. `--replay-first-message` reuses the real user's recorded opening verbatim; it never passes through the summarize step, so `--redact-pii` does not rewrite it. Sets `TraceAnalysisConfig.generate_first_message`. |
+| `--redact-pii` / `--no-redact-pii` | `bool` / `True` | Instruct the summarize prompt, the only step that reads a raw transcript, to replace identifying values such as names, emails and order numbers with placeholders like `[CUSTOMER_NAME]`. An instruction to a model, not a guarantee. `--no-redact-pii` turns it off. Sets `TraceAnalysisConfig.redact_pii`. |
+| `--max-summaries` | `int` / `50` | How many trace summaries the `--extend` traffic-profile call carries: the first N in fetch order, with the rest dropped and a warning naming the counts. Ignored without `--extend`, and it does not lower spend, because every fetched trace is summarized first. Sets `TraceAnalysisConfig.max_reduce_summaries`. |
 | `--llm-parallelism` | `int` / `10` | Ceiling on in-flight LLM requests while building datapoints. `-1` disables it. |
 | `--verbose` / `-v` | count / `0` | Increase verbosity. |
-| `--quiet` / `-q` | `bool` / `False` | Suppress non-error output. |
+| `--quiet` / `-q` | `bool` / `False` | Suppress non-error output. The final `Built ...` line still prints. |
 
-`--agent-description` and `--max-summaries` are accepted and then ignored on a run without `--extend`, and nothing is logged when they are. `--max-summaries` also only bites when more conversations were fetched than its value, so with both defaults (`--limit 20`, `--max-summaries 50`) it never does.
+| Exit code | Meaning |
+|---|---|
+| `0` | At least one datapoint was built. Dropped traces are logged as warnings, with one aggregate line such as `3 of 20 trace conversation(s) produced no datapoint`. |
+| `1` | A runtime error: a missing `ORQ_API_KEY`, no usable traces in the window, no datapoint built at all, or any failed `--extend` stage (the traffic-profile call failing, persona or scenario generation returning nothing, or every first-message call failing). An `--extend` failure also discards the per-trace datapoints and writes no file. |
+| `2` | A usage error, such as `--limit 0`. |
+| `130` | Interrupted with Ctrl-C. |
 
-**Redaction has a gap the flag cannot close.** The recorded opening is copied from the trace itself, not from the summary, so the redaction instruction never touches it. `--replay-first-message` writes that recorded text into every datapoint, and on the default a first-message generation that fails falls back to the same recorded opening with a warning rather than dropping the datapoint. Either way the output file can carry a real user's words into a file you commit.
-
-**Which datapoint fields can hold real text.** Each JSONL row is a `SimulationDatapoint`: `id` (`trace-<trace_id>` for a per-trace row, `dp_<hex>` for an `--extend` row), `persona` (its `name` and free-text `background`), `scenario` (`name`, `goal`, and optional `context`, `criteria` and `ground_truth`), `user_system_prompt` (built from the persona and scenario), and `first_message`. The model writes the persona and scenario from the summary, so redaction covers them. `first_message` is the one field that holds recorded text, and only under `--replay-first-message` or after the fallback above.
-
-**Cost scales with traces.** Each fetched trace costs one summarize call and one persona/scenario inference call, plus one first-message call on the default. `--extend N` adds one traffic-profile call, persona and scenario generation, and one first-message call per persona-by-scenario combination, which is normally at least `N` calls because the persona-by-scenario grid is rounded up to cover `N` and the surplus is discarded, and fewer can result if persona or scenario generation returns fewer than requested. `--limit` is therefore the spend control, and `--max-summaries` is not. `--lookback-hours 168` with `--limit 100` is a week capped at 100 traces. Which traces fill the limit is decided by the traces API: the command sends no sort, so "the first N in fetch order" means the order the API returned them in.
-
-**Exit codes and the output file.** The command exits `0` when at least one datapoint was built, even if some traces were dropped (a failed `--extend` stage is the exception, see below): dropped traces are logged as warnings, with one aggregate line such as `3 of 20 trace conversation(s) produced no datapoint`. It exits `1` on a runtime error, which covers a missing `ORQ_API_KEY`, no usable traces in the window, a run that built no datapoint at all (every trace dropped), and any failed `--extend` stage: the traffic-profile call failing, persona or scenario generation returning nothing, or every first-message call failing. Per-trace and extension work share one run, so an `--extend` failure also discards the per-trace datapoints already built and no file is written. It exits `2` on a usage error such as `--limit 0`, and `130` on Ctrl-C. The file is written once, at the end, so none of these leaves a partial file; an existing file at `--output` is overwritten in place (not through a temporary file) and missing parent directories are created. The command ends with a stderr line `Built N datapoint(s) from M trace(s) -> <output>`; the suffix `+ K distribution-matched datapoint(s) (--extend)` is added before the arrow only when `--extend` added rows, so the line then reads `Built N datapoint(s) from M trace(s) + K distribution-matched datapoint(s) (--extend) -> <output>`. `M` counts only conversations that survived the fetch: traces dropped there (no usable conversation, or a span fetch failure) are not in `M` and show up only in a fetch-time warning such as `2 of 20 fetched trace(s) had no usable conversation and were dropped`. Compare `N` with `M` if a CI step must fail on a run that dropped many traces, since the exit code will not. `--quiet` raises the log level to ERROR, so it hides those warnings, but the final `Built ...` line still prints.
-
-Three of the flags set a field on `TraceAnalysisConfig`, which `datapoints_from_traces()` and `extend_from_traces()` take as `config=`. One of the three is spelled differently there:
-
-```python
-from evaluatorq.simulation import TraceAnalysisConfig
-
-# The Python equivalent of --replay-first-message --no-redact-pii --max-summaries 200.
-config = TraceAnalysisConfig(generate_first_message=False, redact_pii=False, max_reduce_summaries=200)
-print(config.generate_first_message, config.redact_pii, config.max_reduce_summaries)
-
-# The field is max_reduce_summaries; the flag's own spelling is not a field.
-try:
-    TraceAnalysisConfig(max_summaries=200)
-except Exception as exc:
-    print(type(exc).__name__)
-```
-
-`TraceAnalysisConfig` forbids unknown fields, so a misspelled one raises instead of being dropped in silence. Its remaining fields have no CLI flag; the guide tabulates them under [What happens between a trace and a datapoint](../guides/agent-simulation.md#what-happens-between-a-trace-and-a-datapoint).
+The file is written once, at the end, so no exit code leaves a partial file. An existing file at `--output` is overwritten in place, and missing parent directories are created. The command ends with a stderr line `Built N datapoint(s) from M trace(s) -> <output>`, with `+ K distribution-matched datapoint(s) (--extend)` before the arrow when `--extend` added rows. `M` counts only conversations that survived the fetch; traces dropped there appear only in a fetch-time warning such as `2 of 20 fetched trace(s) had no usable conversation and were dropped`. The exit code does not fail a run that dropped many traces, so compare `N` with `M` if a CI step must.
 
 ---
 
@@ -304,7 +293,7 @@ Markdown/HTML exports include remediation suggestions if the input run JSON alre
 
 | Flag | Type / Default | Description |
 |---|---|---|
-| `--input` / `-i` | `Path` (required) | Path to a results JSONL file or a SimulationRun report JSON (`--report` / `--report-output`). |
+| `--input` / `-i` | `Path` (required) | Path to a results JSONL file (`--results`) or a `SimulationRun` report JSON (`--report`). |
 | `--output` / `-o` | `Path` (required) | Path to write the exported file. |
 | `--format` | `str` / `openresponses` | Export format: `openresponses` (payload JSON), `md` (Markdown report), `html` (HTML report). |
 | `--recommendations` | `bool` / `False` | For `md`/`html`: generate LLM remediation suggestions at export time if none are stored. Extra LLM cost; uses `--sim-model`. |
@@ -315,31 +304,15 @@ Markdown/HTML exports include remediation suggestions if the input run JSON alre
 
 ## `eq sim validate`
 
-Validate a simulation datapoints JSONL file.
+Validate a simulation datapoints JSONL file before running it. It makes no LLM calls.
 
 ```bash
 eq sim validate --input dp.jsonl
-eq sim validate dp.jsonl
 ```
 
-| Flag / Argument | Type / Default | Description |
+| Flag | Type / Default | Description |
 |---|---|---|
-| `PATH` | `Path \| None` | Path to datapoints JSONL file (legacy positional form). |
-| `--input` / `-i` | `Path \| None` | Path to datapoints JSONL file to validate. (`validate-dataset` is retained as a compatibility alias.) |
-
----
-
-## `eq sim validate-dataset` (compatibility alias)
-
-Deprecated alias for `eq sim validate --input PATH`. Retained for compatibility.
-
-```bash
-eq sim validate-dataset dp.jsonl
-```
-
-| Argument | Type / Default | Description |
-|---|---|---|
-| `PATH` | `Path` (required) | Path to datapoints JSONL file to validate. |
+| `--input` / `-i` | `Path \| None` | Path to the datapoints JSONL file to validate. |
 
 ---
 
@@ -358,3 +331,9 @@ eq sim runs [DIRECTORY] [--limit N]
 | `--full` / `-f` | `bool` / `False` | Render at full content width; do not truncate columns. |
 | `--json` | `bool` / `False` | Emit runs as a JSON array on stdout. |
 
+---
+
+## See also
+
+- [Dashboard](../dashboard.md): browse saved runs with `eq dashboard .evaluatorq/sim-runs` (simulation runs only) or `eq dashboard` (simulation and red-team runs). Passing a single report JSON file opens that run directly.
+- [Agent simulation guide](../guides/agent-simulation.md): the workflow these commands implement.

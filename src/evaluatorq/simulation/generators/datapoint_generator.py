@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from evaluatorq.common.llm_limit import active_llm_parallelism
 from evaluatorq.contracts import LLMCallConfig  # noqa: TC001
+from evaluatorq.simulation._config import check_edge_case_percentage
 from evaluatorq.simulation.generators.first_message_generator import (
     FirstMessageGenerator,
     is_recoverable_first_message_failure,
@@ -89,6 +90,7 @@ class DatapointGenerator:
         Returns the cartesian product of the personas and scenarios actually
         generated; their counts may differ from the requested counts.
         """
+        check_edge_case_percentage(edge_case_percentage)
         logger.info('Generating %d personas and %d scenarios...', num_personas, num_scenarios)
 
         # Build tasks for parallel generation

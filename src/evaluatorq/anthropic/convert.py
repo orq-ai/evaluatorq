@@ -534,6 +534,8 @@ def convert_usage(message: Message) -> CompletionUsage:
         'total_tokens': prompt + completion,
         'prompt_tokens_details': {
             'cached_tokens': cache_read,
+            # openai>=3 names cache writes `cache_write_tokens`; `cache_creation_tokens` is kept for the saved-usage shape.
+            'cache_write_tokens': cache_write,
             'cache_creation_tokens': cache_write,
             **cache_write_split(message),
         },

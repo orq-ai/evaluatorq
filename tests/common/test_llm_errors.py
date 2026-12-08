@@ -4,6 +4,7 @@ import importlib
 import importlib.util
 
 import httpx
+import httpx2
 import openai
 import pytest
 
@@ -24,6 +25,8 @@ from tests.common.llm_error_factories import STATUS_FACTORIES, openai_status
 anthropic = pytest.importorskip('anthropic')
 
 _REQUEST = httpx.Request('POST', 'https://example.test/v1')
+# The Anthropic SDK is built on httpx2 and rejects an httpx request or response.
+_ANTHROPIC_REQUEST = httpx2.Request('POST', 'https://example.test/v1')
 
 
 @pytest.mark.parametrize('make', STATUS_FACTORIES)
@@ -48,7 +51,7 @@ def test_non_400_status_is_not_bad_request(make):
     'exc',
     [
         openai.APIConnectionError(request=_REQUEST),
-        anthropic.APIConnectionError(request=_REQUEST),
+        anthropic.APIConnectionError(request=_ANTHROPIC_REQUEST),
     ],
 )
 def test_connection_error_is_api_error_but_not_status(exc):
@@ -60,7 +63,7 @@ def test_connection_error_is_api_error_but_not_status(exc):
 
 @pytest.mark.parametrize(
     'exc',
-    [openai.APITimeoutError(_REQUEST), anthropic.APITimeoutError(_REQUEST)],
+    [openai.APITimeoutError(_REQUEST), anthropic.APITimeoutError(_ANTHROPIC_REQUEST)],
 )
 def test_timeout_is_connection_error(exc):
     assert isinstance(exc, TIMEOUT_ERRORS)
@@ -82,7 +85,7 @@ def test_status_code_returns_http_status(make):
 def test_status_code_none_for_non_status_errors():
     assert status_code(ValueError('x')) is None
     assert status_code(openai.APIConnectionError(request=_REQUEST)) is None
-    assert status_code(anthropic.APIConnectionError(request=_REQUEST)) is None
+    assert status_code(anthropic.APIConnectionError(request=_ANTHROPIC_REQUEST)) is None
 
 
 def test_tuples_contain_only_openai_when_anthropic_not_installed(monkeypatch):
@@ -116,9 +119,10 @@ _INNER = {'type': 'invalid_request_error', 'code': 'content_filter', 'message': 
 
 def test_error_body_returns_the_inner_object_for_both_sdk_body_shapes():
     """OpenAI stores the inner error object; Anthropic stores the whole envelope around it."""
-    response = httpx.Response(400, request=_REQUEST)
-    openai_exc = openai.BadRequestError('boom', response=response, body=dict(_INNER))
-    anthropic_exc = anthropic.BadRequestError('boom', response=response, body={'type': 'error', 'error': dict(_INNER)})
+    openai_exc = openai.BadRequestError('boom', response=httpx.Response(400, request=_REQUEST), body=dict(_INNER))
+    anthropic_exc = anthropic.BadRequestError(
+        'boom', response=httpx2.Response(400, request=_ANTHROPIC_REQUEST), body={'type': 'error', 'error': dict(_INNER)}
+    )
 
     assert error_body(openai_exc) == _INNER
     assert error_body(anthropic_exc) == _INNER
