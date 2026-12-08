@@ -563,9 +563,10 @@ class ORQAgentTarget(AgentTarget):
             None,
         )
 
-        workspace_id = getattr(agent_data, 'workspace_id', None) or await asyncio.to_thread(
-            agent_workspace_id, self.orq_client, self.agent_key
-        )
+        # Same Unset() caveat as `version` above: only a non-empty string counts as present.
+        workspace_id = getattr(agent_data, 'workspace_id', None)
+        if not isinstance(workspace_id, str) or not workspace_id:
+            workspace_id = await asyncio.to_thread(agent_workspace_id, self.orq_client, self.agent_key)
         system_prompt: Any = getattr(agent_data, 'system_prompt', None)
         instructions: Any = getattr(agent_data, 'instructions', None)
         skills: Any = getattr(agent_data, 'skills', None)

@@ -10,6 +10,7 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from evaluatorq.common.model_roles import model_source, role_source
 from evaluatorq.redteam.contracts import (
     AttackSource,
     DatasetIdentity,
@@ -25,6 +26,49 @@ if TYPE_CHECKING:
     from evaluatorq.redteam.contracts import AnyVulnerability, LLMConfig, RedTeamReport, RedTeamResult
 
 _DYNAMIC_SOURCES = (AttackSource.TEMPLATE_DYNAMIC, AttackSource.GENERATED_DYNAMIC)
+
+
+def attacker_chosen(config: LLMConfig) -> bool:
+    """True when the caller picked the attack model: in `LLMConfig`, by flag, env var or the settings file."""
+    return config.attacker_model_chosen or role_source('smart', task='redteam.attacker') != 'default'
+
+
+def judges_chosen(config: LLMConfig) -> bool:
+    """True when the caller picked the judges: in `LLMConfig`, by flag, env var or the settings file."""
+    picked_in_config = bool({'model', 'judges'} & config.evaluator.model_fields_set)
+    return picked_in_config or role_source('smart', task='redteam.evaluator') != 'default'
+
+
+def model_entries(config: LLMConfig, *, mode: Pipeline) -> list[tuple[ModelRole, str, str]]:
+    """Every model a red-team run calls as ``(role, source label, model)``, in config order.
+
+    The label names the setting that supplied the model, read from where the choice was made rather than
+    guessed from the model name, so an explicit choice equal to the default is still labelled as explicit.
+    """
+    entries: list[tuple[ModelRole, str, str]] = []
+    if mode is not Pipeline.STATIC:
+        label = (
+            'LLMConfig.attacker.model (--attack-model)'
+            if config.attacker_model_chosen
+            else model_source('smart', 'redteam.attacker')[1]
+        )
+        entries.append(('attacker', label, config.attacker.model))
+    judges_in_config = bool({'model', 'judges'} & config.evaluator.model_fields_set)
+    for index, judge in enumerate(config.evaluator.judges):
+        if judges_in_config:
+            label = (
+                'LLMConfig.evaluator.judges[0] (--evaluator-model)'
+                if index == 0
+                else f'LLMConfig.evaluator.judges[{index}]'
+            )
+        else:
+            label = model_source('smart', 'redteam.evaluator')[1]
+        entries.append(('judge', label, judge))
+    entries.extend(
+        ('replacement_judge', f'LLMConfig.evaluator.replacement_judges[{index}]', judge)
+        for index, judge in enumerate(config.evaluator.replacement_judges)
+    )
+    return entries
 
 
 def _sampling(cfg: LLMCallConfig) -> dict[str, Any]:
@@ -54,54 +98,26 @@ def model_settings(
 ) -> list[ModelSetting]:
     """Every model the run calls, by role, labelled with the setting that supplied it.
 
-    Roles come from the config lists; `redteam_models` only supplies the source labels. A model a replay
-    restored is labelled with the run it came from, since no flag or config field supplied it.
+    A model a replay restored is labelled with the run it came from, since no flag or config field supplied it.
     """
-    from evaluatorq.redteam.runner import redteam_models
-
-    resolved = redteam_models(config, mode=mode)
-
-    def source(role: ModelRole, group: str, model: str) -> str:
-        if role in replayed_roles and replayed_from is not None:
-            return f'replayed from {replayed_from}'
-        return next((label for label, m in resolved[group].items() if m == model), 'built-in default')
-
-    settings: list[ModelSetting] = [
-        ModelSetting(
-            role='attacker',
-            model=model,
-            source=source('attacker', 'attacker', model),
-            used_for=attacker_steps,
-            **_sampling(config.attacker),
-        )
-        for model in resolved['attacker'].values()
-    ]
     judge_sampling = _sampling(config.evaluator)
     primary_steps = [
         'judging',
         *(['recommendations'] if recommendations else []),
         *(['executive summary'] if executive_summary else []),
     ]
-    for index, model in enumerate(config.evaluator.judges):
-        settings.append(
-            ModelSetting(
-                role='judge',
-                model=model,
-                source=source('judge', 'evaluator', model),
-                used_for=primary_steps if index == 0 else ['judging'],
-                **judge_sampling,
-            )
-        )
-    settings.extend(
-        ModelSetting(
-            role='replacement_judge',
-            model=model,
-            source=source('replacement_judge', 'evaluator', model),
-            used_for=['judging'],
-            **judge_sampling,
-        )
-        for model in config.evaluator.replacement_judges
-    )
+    settings: list[ModelSetting] = []
+    judge_index = 0
+    for role, label, model in model_entries(config, mode=mode):
+        source = f'replayed from {replayed_from}' if role in replayed_roles and replayed_from is not None else label
+        if role == 'attacker':
+            used_for, sampling = attacker_steps, _sampling(config.attacker)
+        elif role == 'judge':
+            used_for, sampling = (primary_steps if judge_index == 0 else ['judging']), judge_sampling
+            judge_index += 1
+        else:
+            used_for, sampling = ['judging'], judge_sampling
+        settings.append(ModelSetting(role=role, model=model, source=source, used_for=used_for, **sampling))
     return settings
 
 
@@ -222,18 +238,19 @@ def build_run_settings(
                 *(['strategy generation'] if generates and generate_strategies else []),
                 *(['objective generation'] if generates else []),
                 'attacks',
+                *(['backtrack decisions'] if config.max_backtracks else []),
             ],
             replayed_roles=replayed_roles,
             replayed_from=replay_file,
         ),
         max_turns=max_turns if attacks else None,
         max_per_category=max_per_category if generates else None,
-        max_dynamic_datapoints=max_dynamic_datapoints if replay_file is None else None,
-        max_static_datapoints=max_static_datapoints if replay_file is None else None,
+        max_dynamic_datapoints=max_dynamic_datapoints if generates else None,
+        max_static_datapoints=max_static_datapoints if mode is not Pipeline.DYNAMIC and replay_file is None else None,
         generate_strategies=generate_strategies if generates else None,
         generated_strategy_count=generated_strategy_count if generates and generate_strategies else None,
         strategies=strategies,
-        attack_techniques=attack_techniques,
+        attack_techniques=attack_techniques if attacks else None,
         delivery_methods=delivery_methods,
         max_backtracks=config.max_backtracks if attacks else None,
         attacker_instructions=attacker_instructions if attacks else None,

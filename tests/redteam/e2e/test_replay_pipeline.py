@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path  # noqa: TC003 — pytest fixture annotation
 from typing import Any, cast
@@ -421,8 +423,10 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
     assert settings['datapoint_parallelism'] == 2
     assert settings['evaluatorq_version']
     assert settings['dataset']['source'] == str(static_dataset_path)
-    assert settings['dataset']['revision']
-    assert settings['evaluator_versions']
+    assert settings['dataset']['revision'] == hashlib.sha256(static_dataset_path.read_bytes()).hexdigest()
+    judged_ids = {r['evaluation']['evaluator_id'] for r in saved['results'] if r.get('evaluation')} - {None, 'none'}
+    assert set(settings['evaluator_versions']) == judged_ids
+    assert all(re.fullmatch(r'[0-9a-f]{12}', v) for v in settings['evaluator_versions'].values())
     assert saved['token_usage_summary'] == saved['summary']['token_usage_total']
     judged_rows = [
         r['evaluation']

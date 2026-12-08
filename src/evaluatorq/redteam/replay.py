@@ -39,8 +39,9 @@ DATAPOINTS_KEY = 'datapoints'
 """Key under which a saved run stores the raw inputs of every datapoint it ran."""
 
 RUN_CONFIG_KEY = 'run_config'
-"""Key under which a saved run stores the execution knobs the datapoints don't
-carry (turn budget, attacker steering), so a replay can restore them."""
+"""Key under which runs saved before RES-1964 stored the execution knobs the
+datapoints don't carry (turn budget, attacker steering). Newer runs keep them in
+``run_settings``; this key is read only as a fallback for older files."""
 
 
 @dataclass(frozen=True)
@@ -163,11 +164,19 @@ def load_redteam_replay(reference: str, runs_dir: Path) -> RedTeamReplay:
         datapoints.append(DataPoint(inputs=dict(inputs)))
 
     categories = list(dict.fromkeys(str(c) for dp in datapoints if (c := dp.inputs.get('category'))))
-    stored_config = payload.get(RUN_CONFIG_KEY)
-    config = stored_config if isinstance(stored_config, dict) else {}
-    max_turns = config.get('max_turns')
-    instructions = config.get('attacker_instructions')
-    max_backtracks = config.get('max_backtracks')
+    settings = _stored_settings(payload, path.name)
+    if settings is not None:
+        max_turns, instructions, max_backtracks = (
+            settings.max_turns,
+            settings.attacker_instructions,
+            settings.max_backtracks,
+        )
+    else:
+        stored_config = payload.get(RUN_CONFIG_KEY)
+        config = stored_config if isinstance(stored_config, dict) else {}
+        max_turns = config.get('max_turns')
+        instructions = config.get('attacker_instructions')
+        max_backtracks = config.get('max_backtracks')
 
     return RedTeamReplay(
         datapoints=datapoints,
@@ -178,7 +187,7 @@ def load_redteam_replay(reference: str, runs_dir: Path) -> RedTeamReplay:
         max_turns=max_turns if isinstance(max_turns, int) else None,
         attacker_instructions=instructions if isinstance(instructions, str) else None,
         max_backtracks=max_backtracks if isinstance(max_backtracks, int) else None,
-        run_settings=_stored_settings(payload, path.name),
+        run_settings=settings,
     )
 
 

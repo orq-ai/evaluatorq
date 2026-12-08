@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from evaluatorq.common.model_roles import role_model
+from evaluatorq.redteam.frameworks.owasp.evaluatorq_bridge import DEFAULT_HF_REVISION
 from evaluatorq.redteam.contracts import (
     LLMConfig,
     ModelSetting,
@@ -106,6 +107,21 @@ class TestModelSettings:
 
         assert next(s for s in settings if s.role == 'judge').used_for == ['judging', 'recommendations']
 
+    def test_sources_name_where_the_choice_was_made(self) -> None:
+        default = role_model('smart', task='redteam.attacker')
+        explicit = _models(LLMConfig.model_validate({'attacker': {'model': default}, 'evaluator': {'judges': ['a/j1', 'a/j2']}}))
+        implicit = _models(LLMConfig())
+
+        assert [s.source for s in explicit] == [
+            'LLMConfig.attacker.model (--attack-model)',
+            'LLMConfig.evaluator.judges[0] (--evaluator-model)',
+            'LLMConfig.evaluator.judges[1]',
+        ]
+        assert [s.source for s in implicit] == [
+            'EVALUATORQ_SMART_MODEL (unset, built-in default) (redteam.attacker)',
+            'EVALUATORQ_SMART_MODEL (unset, built-in default) (redteam.evaluator)',
+        ]
+
     def test_restored_models_name_the_run_they_came_from(self) -> None:
         settings = _models(LLMConfig(), replayed_roles=frozenset({'judge'}), replayed_from='rt_1.json')
 
@@ -114,10 +130,17 @@ class TestModelSettings:
 
 
 class TestBuildRunSettings:
-    def _build(self, *, mode: Pipeline, replay_file: str | None = None, generate_strategies: bool = True) -> RunSettings:
+    def _build(
+        self,
+        *,
+        mode: Pipeline,
+        replay_file: str | None = None,
+        generate_strategies: bool = True,
+        config: LLMConfig | None = None,
+    ) -> RunSettings:
         return build_run_settings(
             report=_report(),
-            config=LLMConfig(),
+            config=config or LLMConfig(),
             mode=mode,
             replay_file=replay_file,
             replayed_roles=frozenset(),
@@ -129,7 +152,7 @@ class TestBuildRunSettings:
             generate_strategies=generate_strategies,
             generated_strategy_count=2,
             strategies=None,
-            attack_techniques=None,
+            attack_techniques=['jailbreak'],
             delivery_methods=None,
             attacker_instructions='be terse',
             datapoint_parallelism=4,
@@ -177,13 +200,25 @@ class TestBuildRunSettings:
         ]
         assert steps(mode=Pipeline.HYBRID, replay_file='rt_1.json') == ['attacks']
 
+    def test_backtracking_adds_the_backtrack_decisions(self) -> None:
+        settings = self._build(mode=Pipeline.DYNAMIC, config=LLMConfig(max_backtracks=2))
+
+        assert next(m for m in settings.models if m.role == 'attacker').used_for[-1] == 'backtrack decisions'
+
+    def test_limits_of_a_leg_the_run_did_not_have_are_unset(self) -> None:
+        static = self._build(mode=Pipeline.STATIC)
+        dynamic = self._build(mode=Pipeline.DYNAMIC)
+
+        assert (static.max_dynamic_datapoints, static.attack_techniques, static.max_static_datapoints) == (None, None, 10)
+        assert (dynamic.max_static_datapoints, dynamic.max_dynamic_datapoints) == (None, 10)
+
 
 class TestDatasetIdentity:
     def test_default_dataset_is_pinned_to_its_revision(self) -> None:
         identity = dataset_identity(None)
 
         assert identity.source.startswith('hf:')
-        assert identity.revision
+        assert identity.revision == DEFAULT_HF_REVISION
 
     def test_local_file_is_identified_by_content_hash(self, tmp_path: Path) -> None:
         path = tmp_path / 'd.json'
@@ -295,6 +330,30 @@ class TestReplayRestoresModels:
         assert (restored.attacker.model, restored.attacker.temperature) == ('acme/a', 0.2)
         assert roles == {'attacker'}
 
+    def test_models_chosen_by_env_var_win_and_are_logged(self, monkeypatch: Any) -> None:
+        from loguru import logger
+
+        monkeypatch.setenv('EVALUATORQ_SMART_MODEL', 'acme/env')
+        logs: list[str] = []
+        sink = logger.add(logs.append, level='INFO')
+        try:
+            restored, roles = _restore_replayed_models(None, _replay(_settings(attack_model='acme/a', judges=('acme/j',))))
+        finally:
+            logger.remove(sink)
+
+        assert (restored, roles) == (None, frozenset())
+        assert any('attacker acme/env (stored: acme/a)' in line and 'judges acme/env (stored: acme/j)' in line for line in logs)
+
+    def test_panel_settings_follow_the_stored_panel_when_the_judges_were_chosen_by_env_var(self, monkeypatch: Any) -> None:
+        monkeypatch.setenv('EVALUATORQ_SMART_MODEL', 'acme/j')
+
+        same, _ = _restore_replayed_models(None, _replay(_settings(judges=('acme/j',), judge_repetitions=2)))
+        other, _ = _restore_replayed_models(None, _replay(_settings(judges=('acme/k',), judge_repetitions=2)))
+
+        assert same is not None
+        assert same.evaluator.repetitions == 2
+        assert other is None
+
     def test_an_explicit_attacker_and_judge_win(self) -> None:
         config = LLMConfig.model_validate({'attacker': {'model': 'me/a'}, 'evaluator': {'judges': ['me/j']}})
         stored = _settings(attack_model='acme/a', judges=('acme/j',), replacements=('acme/r',))
@@ -328,5 +387,5 @@ def test_manifest_summary_carries_the_models() -> None:
     report.run_settings = RunSettings(evaluatorq_version='0', models=_models(LLMConfig()))
 
     summary = report.manifest_summary()
-    assert summary['attack_model']
-    assert summary['judge_models']
+    default = role_model('smart', task='redteam.attacker')
+    assert (summary['attack_model'], summary['judge_models']) == (default, [role_model('smart', task='redteam.evaluator')])

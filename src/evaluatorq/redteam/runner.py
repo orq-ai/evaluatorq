@@ -31,7 +31,6 @@ from evaluatorq.common.llm_client import (
 from evaluatorq.common.llm_limit import active_llm_parallelism, llm_concurrency_limit
 from evaluatorq.common.messages import coerce_content_text
 from evaluatorq.common.model_catalogue import validate_reasoning_effort
-from evaluatorq.common.model_roles import model_source
 from evaluatorq.common.parallelism import resolve_datapoint_parallelism
 from evaluatorq.common.recommendations import resolve_recommendations
 from evaluatorq.common.replay import REPLAY_VERSION, REPLAY_VERSION_KEY
@@ -113,10 +112,15 @@ from evaluatorq.redteam.hooks import (
 )
 from evaluatorq.redteam.registry_scope import run_scope
 from evaluatorq.redteam.replay import DATAPOINTS_KEY as REPLAY_DATAPOINTS_KEY
-from evaluatorq.redteam.replay import RUN_CONFIG_KEY as REPLAY_RUN_CONFIG_KEY
 from evaluatorq.redteam.replay import RedTeamReplay, load_redteam_replay
 from evaluatorq.redteam.reports.recommendations import generate_focus_area_recommendations
-from evaluatorq.redteam.run_settings import build_run_settings, stamp_result_models
+from evaluatorq.redteam.run_settings import (
+    attacker_chosen,
+    build_run_settings,
+    judges_chosen,
+    model_entries,
+    stamp_result_models,
+)
 from evaluatorq.redteam.runtime.jobs import (
     _build_messages,
     _sanitize_job_name,
@@ -290,8 +294,11 @@ def _restore_replayed_models(
 ) -> tuple[LLMConfig | None, frozenset[ModelRole]]:
     """Run a replay on the attacker and judges the stored run used, unless the caller chose them.
 
-    The stored panel settings (min_successful_judges, repetitions, strict_panel) come back with the stored
-    judges, each one only if the caller left it unset, and also when those judges equal the current ones.
+    A model chosen in `LLMConfig`, by a role flag, a role env var or the settings file counts as chosen, and a
+    kept choice that differs from the stored model is logged so the drift is visible.
+
+    The stored panel settings (min_successful_judges, repetitions, strict_panel) come back whenever the replay
+    judges with the stored panel, each one only if the caller left it unset in `LLMConfig`.
     Returns the config and the roles it restored, so the new run file can say where those models came from.
     """
     stored = replay.run_settings if replay is not None else None
@@ -302,40 +309,42 @@ def _restore_replayed_models(
     roles: set[ModelRole] = set()
     restored: list[str] = []
     attack_model = stored.model_for('attacker')
-    if attack_model and not config.attacker_model_chosen and attack_model != config.attacker.model:
+    if attack_model and not attacker_chosen(config) and attack_model != config.attacker.model:
         update['attacker'] = config.attacker.model_copy(update={'model': attack_model})
         roles.add('attacker')
         restored.append(f'attacker {attack_model}')
+    kept: list[str] = []
+    if attack_model and attacker_chosen(config) and attack_model != config.attacker.model:
+        kept.append(f'attacker {config.attacker.model} (stored: {attack_model})')
     evaluator = config.evaluator
     chosen = evaluator.model_fields_set
     judges = stored.models_for('judge')
-    judges_chosen = bool({'model', 'judges'} & chosen)
+    caller_picked_judges = judges_chosen(config)
     evaluator_update: dict[str, Any] = {}
-    if judges and not judges_chosen and judges != list(evaluator.judges):
+    if judges and not caller_picked_judges and judges != list(evaluator.judges):
         # `model` is set alongside `judges`: model_copy skips the validator that keeps them in step, and the
         # judge call reads `model` first.
         evaluator_update = {'model': judges[0], 'judges': judges}
         roles.add('judge')
         restored.append(f'judges {", ".join(judges)}')
+    elif judges and caller_picked_judges and judges != list(evaluator.judges):
+        kept.append(f'judges {", ".join(evaluator.judges)} (stored: {", ".join(judges)})')
     panel = {
         'min_successful_judges': stored.min_successful_judges,
         'repetitions': stored.judge_repetitions,
         'strict_panel': stored.strict_panel,
     }
+    # Panel settings belong to the stored panel: restore them whenever the replay judges with it, however the
+    # judges were chosen, but never onto a different panel they may not fit.
+    on_stored_panel = bool(judges) and evaluator_update.get('judges', list(evaluator.judges)) == judges
     for key, value in panel.items():
-        if (
-            judges
-            and not judges_chosen
-            and value is not None
-            and key not in chosen
-            and value != getattr(evaluator, key)
-        ):
+        if on_stored_panel and value is not None and key not in chosen and value != getattr(evaluator, key):
             evaluator_update[key] = value
             restored.append(f'{key}={value}')
     replacements = stored.models_for('replacement_judge')
     if (
         judges
-        and not judges_chosen
+        and not caller_picked_judges
         and 'replacement_judges' not in chosen
         and replacements != list(evaluator.replacement_judges)
     ):
@@ -343,6 +352,8 @@ def _restore_replayed_models(
         if replacements:
             roles.add('replacement_judge')
             restored.append(f'replacement judges {", ".join(replacements)}')
+    if kept:
+        logger.info(f'Replay of {replay.path.name} keeps the models you chose: {"; ".join(kept)}.')
     if evaluator_update:
         update['evaluator'] = evaluator.model_copy(update=evaluator_update)
     if not update:
@@ -382,15 +393,14 @@ def _auto_save_run(
     report: RedTeamReport,
     name: str | None = None,
     datapoints: list[dict[str, Any]] | None = None,
-    run_config: dict[str, Any] | None = None,
 ) -> Path | None:
     """Persist a report to ``.evaluatorq/runs/`` for later listing via ``runs`` CLI.
 
-    ``datapoints`` are the raw ``DataPoint.inputs`` the run executed, and
-    ``run_config`` the execution knobs they don't encode (turn budget, attacker
-    steering). Both are stored alongside the report (not part of the report
-    model) so the run can later be replayed verbatim via ``previous_run=`` —
-    see `evaluatorq.redteam.replay`.
+    ``datapoints`` are the raw ``DataPoint.inputs`` the run executed, stored
+    alongside the report (not part of the report model) so the run can later be
+    replayed via ``previous_run=``. The knobs they don't encode (turn budget,
+    attacker steering, backtracks) travel in ``report.run_settings``; see
+    `evaluatorq.redteam.replay`.
     """
     try:
         runs_dir = get_runs_dir()
@@ -404,7 +414,6 @@ def _auto_save_run(
         data['saved_at'] = datetime.now(tz=timezone.utc).isoformat()
         if datapoints:
             data[REPLAY_DATAPOINTS_KEY] = datapoints
-            data[REPLAY_RUN_CONFIG_KEY] = run_config or {}
             data[REPLAY_VERSION_KEY] = REPLAY_VERSION
         path.write_text(json.dumps(data, indent=2, default=str), encoding='utf-8')
         logger.debug(f'Auto-saved run to {path}')
@@ -887,25 +896,10 @@ def redteam_models(config: LLMConfig, *, mode: Pipeline) -> dict[str, dict[str, 
     which also covers the recommendations and the executive summary on the primary judge. Reads the same config fields
     the run does, so the pre-flight checks what the run calls.
     """
-    attacker: dict[str, str] = {}
-    if mode is not Pipeline.STATIC:
-        default_model, default_label = model_source('smart', 'redteam.attacker')
-        attack_model = config.attacker.model
-        label = default_label if attack_model == default_model else 'LLMConfig.attacker.model (--attack-model)'
-        attacker[label] = attack_model
-    default_judge, default_judge_label = model_source('smart', 'redteam.evaluator')
-    evaluator: dict[str, str] = {}
-    for i, judge in enumerate(config.evaluator.judges):
-        if i == 0:
-            label = (
-                default_judge_label if judge == default_judge else 'LLMConfig.evaluator.judges[0] (--evaluator-model)'
-            )
-        else:
-            label = f'LLMConfig.evaluator.judges[{i}]'
-        evaluator[label] = judge
-    for i, judge in enumerate(config.evaluator.replacement_judges):
-        evaluator[f'LLMConfig.evaluator.replacement_judges[{i}]'] = judge
-    return {'attacker': attacker, 'evaluator': evaluator}
+    grouped: dict[str, dict[str, str]] = {'attacker': {}, 'evaluator': {}}
+    for role, label, model in model_entries(config, mode=mode):
+        grouped['attacker' if role == 'attacker' else 'evaluator'][label] = model
+    return grouped
 
 
 def _validate_credentials_and_deps(
@@ -1419,9 +1413,6 @@ def _persist_and_index_run(
     resolved_output_dir: Path | None,
     name: str | None,
     metrics: RedTeamRunMetrics,
-    resolved_max_turns: int,
-    attacker_instructions: str | None,
-    max_backtracks: int,
 ) -> _PersistedRun:
     # Persist report according to the save mode. 'detail' mode already had
     # the inner pipeline write 01/02/03 to resolved_output_dir, so here we
@@ -1442,11 +1433,6 @@ def _persist_and_index_run(
             report,
             name=name,
             datapoints=metrics.datapoint_inputs,
-            run_config={
-                'max_turns': resolved_max_turns,
-                'attacker_instructions': attacker_instructions,
-                'max_backtracks': max_backtracks,
-            },
         )
         if auto_save_path is None:
             auto_save_path = run_path
@@ -1901,6 +1887,7 @@ async def red_team(
             # Folded into `report.summary.token_usage_total` once both steps have run.
             # A skipped or failed step contributes None, never a zero.
             post_processing_usages: list[TokenUsage | None] = []
+            recommendations_recorded = executive_summary_recorded = False
 
             if recommendation_config is not None:
                 rec_outcome = await _generate_recommendations(
@@ -1910,6 +1897,7 @@ async def red_team(
                     recommendation_config=recommendation_config,
                     evaluator_model=evaluator_model,
                 )
+                recommendations_recorded = rec_outcome.recorded
                 if rec_outcome.recorded:
                     post_processing_usages.append(rec_outcome.usage)
 
@@ -1920,6 +1908,7 @@ async def red_team(
                     config=config,
                     evaluator_model=evaluator_model,
                 )
+                executive_summary_recorded = executive_summary_outcome.recorded
                 if executive_summary_outcome.recorded:
                     post_processing_usages.append(executive_summary_outcome.usage)
 
@@ -1943,17 +1932,17 @@ async def red_team(
                 generate_strategies=generate_strategies,
                 generated_strategy_count=generated_strategy_count,
                 strategies=sorted(resolved_strategy_names) if resolved_strategy_names is not None else None,
-                attack_techniques=sorted(map(str, resolved_attack_techniques))
+                attack_techniques=sorted(t.value for t in resolved_attack_techniques)
                 if resolved_attack_techniques is not None
                 else None,
-                delivery_methods=sorted(map(str, resolved_delivery_methods))
+                delivery_methods=sorted(map(delivery_method_str, resolved_delivery_methods))
                 if resolved_delivery_methods is not None
                 else None,
                 attacker_instructions=attacker_instructions,
                 datapoint_parallelism=datapoint_parallelism,
                 llm_parallelism=active_llm_parallelism(),
-                recommendations=recommendation_config is not None,
-                executive_summary=generate_executive_summary,
+                recommendations=recommendations_recorded,
+                executive_summary=executive_summary_recorded,
             )
 
             persisted = _persist_and_index_run(
@@ -1963,9 +1952,6 @@ async def red_team(
                 resolved_output_dir=resolved_output_dir,
                 name=name,
                 metrics=metrics,
-                resolved_max_turns=resolved_max_turns,
-                attacker_instructions=attacker_instructions,
-                max_backtracks=config.max_backtracks,
             )
 
             await await_maybe(

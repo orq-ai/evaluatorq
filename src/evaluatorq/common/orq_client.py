@@ -20,7 +20,7 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import quote
 
 import httpx
@@ -65,8 +65,8 @@ def resolve_orq_client(api_key: str | None = None, base_url: str | None = None) 
     return Orq(api_key=key, server_url=base_url or orq_server_url())
 
 
-def agent_workspace_id(client: Any, agent_key: str) -> str | None:
-    """The workspace UUID of an Orq agent, or ``None`` when it cannot be read.
+def agent_workspace_id(client: Orq, agent_key: str) -> str | None:
+    """The workspace UUID of an Orq agent, or ``None`` with a warning when it cannot be read.
 
     The API still returns ``workspace_id`` on ``GET /v2/agents/{key}``, but the SDK's agent model dropped the
     field in orq-ai-sdk 4.12, so this reads the raw response with the client's own host, key and HTTP client.
@@ -79,9 +79,12 @@ def agent_workspace_id(client: Any, agent_key: str) -> str | None:
     api_key = getattr(security, 'api_key', None)
     http = getattr(config, 'client', None)
     if config is None or http is None or not isinstance(api_key, str) or not api_key:
+        logger.warning(
+            f'The workspace of agent {agent_key!r} is not recorded: the Orq client has no API key to read it with.'
+        )
         return None
-    base_url = config.get_server_details()[0].rstrip('/')
     try:
+        base_url = config.get_server_details()[0].rstrip('/')
         response = http.get(
             f'{base_url}/v2/agents/{quote(agent_key, safe="")}',
             headers={'Authorization': f'Bearer {api_key}'},
@@ -89,8 +92,8 @@ def agent_workspace_id(client: Any, agent_key: str) -> str | None:
         )
         response.raise_for_status()
         payload = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.debug(f'Could not read the workspace of agent {agent_key!r}: {exc}')
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        logger.warning(f'The workspace of agent {agent_key!r} is not recorded: {exc}')
         return None
     value = payload.get('workspace_id') if isinstance(payload, dict) else None
     return value if isinstance(value, str) and value else None

@@ -1,5 +1,6 @@
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 
@@ -66,8 +67,10 @@ def test_workspace_is_read_from_the_raw_response_when_the_sdk_drops_it():
 
 
 def test_workspace_lookup_failure_leaves_it_unset():
-    client = SimpleNamespace(sdk_configuration=_sdk_configuration(lambda request: httpx.Response(404)))
+    client: Any = SimpleNamespace(sdk_configuration=_sdk_configuration(lambda request: httpx.Response(404)))
+    keyless: Any = SimpleNamespace(sdk_configuration=_sdk_configuration(None, api_key=None))
+    bare: Any = object()
 
     assert agent_workspace_id(client, 'support-bot') is None
-    assert agent_workspace_id(SimpleNamespace(sdk_configuration=_sdk_configuration(None, api_key=None)), 'a') is None
-    assert agent_workspace_id(object(), 'a') is None
+    assert agent_workspace_id(keyless, 'a') is None
+    assert agent_workspace_id(bare, 'a') is None
