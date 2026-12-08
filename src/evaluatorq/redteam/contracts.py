@@ -22,6 +22,7 @@ from pydantic import (
     Field,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
+    PrivateAttr,
     field_serializer,
     field_validator,
     model_validator,
@@ -1135,13 +1136,22 @@ class LLMConfig(BaseModel):
         default_factory=lambda: LLMCallConfig(model=role_model('smart', task='redteam.attacker'))
     )
     evaluator: EvaluatorConfig = Field(default_factory=EvaluatorConfig)
+    # Whether the caller named the attacker model. The validator below fills an unnamed one, after which
+    # `attacker.model_fields_set` reads as set either way.
+    _attacker_model_chosen: bool = PrivateAttr(default=False)
 
     @model_validator(mode='after')
     def _attacker_follows_smart_role(self) -> 'LLMConfig':
         """An attacker config that never named a model gets the smart role's, not the class default."""
+        self._attacker_model_chosen = 'attacker' in self.model_fields_set and 'model' in self.attacker.model_fields_set
         if 'model' not in self.attacker.model_fields_set:
             self.attacker = self.attacker.model_copy(update={'model': role_model('smart', task='redteam.attacker')})
         return self
+
+    @property
+    def attacker_model_chosen(self) -> bool:
+        """True when the caller named the attacker model, even if it equals the smart role's."""
+        return self._attacker_model_chosen
 
     # --- Retry configuration --------------------------------------------------
     # Retries after the initial call (0 disables) for pipeline-owned LLM calls and

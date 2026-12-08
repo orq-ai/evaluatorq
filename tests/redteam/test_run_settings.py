@@ -54,7 +54,9 @@ def _replay(settings: RunSettings | None = None) -> RedTeamReplay:
 
 
 def _models(config: LLMConfig, mode: Pipeline = Pipeline.DYNAMIC, **kw: Any) -> list[ModelSetting]:
-    return model_settings(config, mode=mode, recommendations=False, executive_summary=True, **kw)
+    return model_settings(
+        config, mode=mode, recommendations=False, executive_summary=True, attacker_steps=['attacks'], **kw
+    )
 
 
 def _report() -> RedTeamReport:
@@ -98,7 +100,9 @@ class TestModelSettings:
         assert next(s for s in settings if s.model == 'acme/j2').used_for == ['judging']
 
     def test_post_processing_steps_follow_the_flags(self) -> None:
-        settings = model_settings(LLMConfig(), mode=Pipeline.DYNAMIC, recommendations=True, executive_summary=False)
+        settings = model_settings(
+            LLMConfig(), mode=Pipeline.DYNAMIC, recommendations=True, executive_summary=False, attacker_steps=['attacks']
+        )
 
         assert next(s for s in settings if s.role == 'judge').used_for == ['judging', 'recommendations']
 
@@ -110,7 +114,7 @@ class TestModelSettings:
 
 
 class TestBuildRunSettings:
-    def _build(self, *, mode: Pipeline, replay_file: str | None = None) -> RunSettings:
+    def _build(self, *, mode: Pipeline, replay_file: str | None = None, generate_strategies: bool = True) -> RunSettings:
         return build_run_settings(
             report=_report(),
             config=LLMConfig(),
@@ -122,7 +126,7 @@ class TestBuildRunSettings:
             max_per_category=3,
             max_dynamic_datapoints=10,
             max_static_datapoints=10,
-            generate_strategies=True,
+            generate_strategies=generate_strategies,
             generated_strategy_count=2,
             strategies=None,
             attack_techniques=None,
@@ -155,6 +159,23 @@ class TestBuildRunSettings:
         assert (settings.max_per_category, settings.generated_strategy_count) == (3, 2)
         assert settings.dataset is None
         assert settings.evaluatorq_version
+
+    def test_attacker_steps_follow_what_the_run_did(self) -> None:
+        def steps(**kw: Any) -> list[str]:
+            return next(m for m in self._build(**kw).models if m.role == 'attacker').used_for
+
+        assert steps(mode=Pipeline.DYNAMIC) == [
+            'capability profiling',
+            'strategy generation',
+            'objective generation',
+            'attacks',
+        ]
+        assert steps(mode=Pipeline.DYNAMIC, generate_strategies=False) == [
+            'capability profiling',
+            'objective generation',
+            'attacks',
+        ]
+        assert steps(mode=Pipeline.HYBRID, replay_file='rt_1.json') == ['attacks']
 
 
 class TestDatasetIdentity:
@@ -236,6 +257,43 @@ class TestReplayRestoresModels:
         assert restored is not None
         evaluator = restored.evaluator
         assert (evaluator.min_successful_judges, evaluator.repetitions, evaluator.strict_panel) == (2, 3, True)
+
+    def test_panel_settings_are_restored_when_the_judges_are_unchanged(self) -> None:
+        judges = tuple(LLMConfig().evaluator.judges)
+        stored = _settings(judges=judges, judge_repetitions=3)
+
+        restored, roles = _restore_replayed_models(None, _replay(stored))
+
+        assert restored is not None
+        assert restored.evaluator.repetitions == 3
+        assert list(restored.evaluator.judges) == list(judges)
+        assert roles == frozenset()
+
+    def test_an_explicit_panel_setting_wins(self) -> None:
+        config = LLMConfig.model_validate({'evaluator': {'repetitions': 2}})
+        stored = _settings(judges=tuple(config.evaluator.judges), judge_repetitions=3)
+
+        restored, _ = _restore_replayed_models(config, _replay(stored))
+
+        assert restored is config
+
+    def test_an_explicit_default_attacker_wins(self) -> None:
+        default = role_model('smart', task='redteam.attacker')
+        config = LLMConfig.model_validate({'attacker': {'model': default}})
+
+        restored, roles = _restore_replayed_models(config, _replay(_settings(attack_model='acme/a')))
+
+        assert restored is config
+        assert roles == frozenset()
+
+    def test_an_attacker_config_without_a_model_gets_the_stored_one(self) -> None:
+        config = LLMConfig.model_validate({'attacker': {'temperature': 0.2}})
+
+        restored, roles = _restore_replayed_models(config, _replay(_settings(attack_model='acme/a')))
+
+        assert restored is not None
+        assert (restored.attacker.model, restored.attacker.temperature) == ('acme/a', 0.2)
+        assert roles == {'attacker'}
 
     def test_an_explicit_attacker_and_judge_win(self) -> None:
         config = LLMConfig.model_validate({'attacker': {'model': 'me/a'}, 'evaluator': {'judges': ['me/j']}})

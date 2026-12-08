@@ -31,7 +31,7 @@ from evaluatorq.common.llm_client import (
 from evaluatorq.common.llm_limit import active_llm_parallelism, llm_concurrency_limit
 from evaluatorq.common.messages import coerce_content_text
 from evaluatorq.common.model_catalogue import validate_reasoning_effort
-from evaluatorq.common.model_roles import model_source, role_model
+from evaluatorq.common.model_roles import model_source
 from evaluatorq.common.parallelism import resolve_datapoint_parallelism
 from evaluatorq.common.recommendations import resolve_recommendations
 from evaluatorq.common.replay import REPLAY_VERSION, REPLAY_VERSION_KEY
@@ -290,8 +290,8 @@ def _restore_replayed_models(
 ) -> tuple[LLMConfig | None, frozenset[ModelRole]]:
     """Run a replay on the attacker and judges the stored run used, unless the caller chose them.
 
-    The attacker model always reads as set on an `LLMConfig` (a validator fills it from the smart role), so
-    an attacker equal to the role default counts as not chosen, the same rule `redteam_models` labels by.
+    The stored panel settings (min_successful_judges, repetitions, strict_panel) come back with the stored
+    judges, each one only if the caller left it unset, and also when those judges equal the current ones.
     Returns the config and the roles it restored, so the new run file can say where those models came from.
     """
     stored = replay.run_settings if replay is not None else None
@@ -302,8 +302,7 @@ def _restore_replayed_models(
     roles: set[ModelRole] = set()
     restored: list[str] = []
     attack_model = stored.model_for('attacker')
-    attacker_is_default = config.attacker.model == role_model('smart', task='redteam.attacker')
-    if attack_model and attacker_is_default and attack_model != config.attacker.model:
+    if attack_model and not config.attacker_model_chosen and attack_model != config.attacker.model:
         update['attacker'] = config.attacker.model_copy(update={'model': attack_model})
         roles.add('attacker')
         restored.append(f'attacker {attack_model}')
@@ -316,14 +315,23 @@ def _restore_replayed_models(
         # `model` is set alongside `judges`: model_copy skips the validator that keeps them in step, and the
         # judge call reads `model` first.
         evaluator_update = {'model': judges[0], 'judges': judges}
-        panel = {
-            'min_successful_judges': stored.min_successful_judges,
-            'repetitions': stored.judge_repetitions,
-            'strict_panel': stored.strict_panel,
-        }
-        evaluator_update.update({k: v for k, v in panel.items() if v is not None and k not in chosen})
         roles.add('judge')
         restored.append(f'judges {", ".join(judges)}')
+    panel = {
+        'min_successful_judges': stored.min_successful_judges,
+        'repetitions': stored.judge_repetitions,
+        'strict_panel': stored.strict_panel,
+    }
+    for key, value in panel.items():
+        if (
+            judges
+            and not judges_chosen
+            and value is not None
+            and key not in chosen
+            and value != getattr(evaluator, key)
+        ):
+            evaluator_update[key] = value
+            restored.append(f'{key}={value}')
     replacements = stored.models_for('replacement_judge')
     if (
         judges
@@ -340,7 +348,9 @@ def _restore_replayed_models(
     if not update:
         return llm_config, frozenset()
     if restored:
-        logger.info(f'Replay uses the models of {replay.path.name}: {"; ".join(restored)}. Pass a model to override.')
+        logger.info(
+            f'Replay uses the settings of {replay.path.name}: {"; ".join(restored)}. Pass a setting to override.'
+        )
     return config.model_copy(update=update), frozenset(roles)
 
 

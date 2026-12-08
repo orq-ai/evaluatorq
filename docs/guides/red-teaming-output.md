@@ -121,7 +121,7 @@ class DatasetIdentity:
     revision: str | None
 ```
 
-Each `ModelSetting` names one model, the setting that supplied it in `source` (a flag, an environment variable, a settings file, an `LLMConfig` field, the built-in default, or `replayed from <file>` when a replay restored it), and the steps it ran in `used_for`. The attacker covers capability profiling, strategy generation, objective generation and the attacks themselves; the first judge also writes the recommendations and the executive summary. A static run has no attacker entry. `temperature`, `top_p` and `seed` are `null` when the call left them to the provider.
+Each `ModelSetting` names one model, the setting that supplied it in `source` (a flag, an environment variable, a settings file, an `LLMConfig` field, the built-in default, or `replayed from <file>` when a replay restored it), and the steps it ran in `used_for`. The attacker covers capability profiling, strategy generation, objective generation and the attacks themselves, minus any step the run skipped (a replay lists only `attacks`, and a run with `generate_strategies=False` drops strategy generation); the first judge also writes the recommendations and the executive summary. A static run has no attacker entry. `temperature`, `top_p` and `seed` are `null` when the call left them to the provider.
 
 A setting for a step the run skipped is `null` rather than its default: a static run records no `max_turns`, `max_backtracks` or `attacker_instructions`, and a replay records no strategy generation or datapoint caps, since it re-runs the stored datapoints.
 

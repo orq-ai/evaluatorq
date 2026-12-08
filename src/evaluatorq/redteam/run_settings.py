@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from evaluatorq.contracts import LLMCallConfig
     from evaluatorq.redteam.contracts import AnyVulnerability, LLMConfig, RedTeamReport, RedTeamResult
 
-_ATTACKER_STEPS = ['capability profiling', 'strategy generation', 'objective generation', 'attacks']
 _DYNAMIC_SOURCES = (AttackSource.TEMPLATE_DYNAMIC, AttackSource.GENERATED_DYNAMIC)
 
 
@@ -49,6 +48,7 @@ def model_settings(
     mode: Pipeline,
     recommendations: bool,
     executive_summary: bool,
+    attacker_steps: list[str],
     replayed_roles: frozenset[ModelRole] = frozenset(),
     replayed_from: str | None = None,
 ) -> list[ModelSetting]:
@@ -71,7 +71,7 @@ def model_settings(
             role='attacker',
             model=model,
             source=source('attacker', 'attacker', model),
-            used_for=_ATTACKER_STEPS,
+            used_for=attacker_steps,
             **_sampling(config.attacker),
         )
         for model in resolved['attacker'].values()
@@ -217,6 +217,12 @@ def build_run_settings(
             mode=mode,
             recommendations=recommendations,
             executive_summary=executive_summary,
+            attacker_steps=[
+                *(['capability profiling'] if generates else []),
+                *(['strategy generation'] if generates and generate_strategies else []),
+                *(['objective generation'] if generates else []),
+                'attacks',
+            ],
             replayed_roles=replayed_roles,
             replayed_from=replay_file,
         ),

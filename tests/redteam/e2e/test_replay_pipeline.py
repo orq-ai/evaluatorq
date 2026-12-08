@@ -413,7 +413,7 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
     attacker = next(m for m in settings['models'] if m['role'] == 'attacker')
     assert attacker['temperature'] == 0.3
     assert attacker['seed'] == 7
-    assert 'attacks' in attacker['used_for']
+    assert attacker['used_for'] == ['capability profiling', 'objective generation', 'attacks']
     assert settings['max_dynamic_datapoints'] == 2
     assert settings['max_static_datapoints'] == 1
     assert settings['max_per_category'] == 3
@@ -424,12 +424,20 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
     assert settings['dataset']['revision']
     assert settings['evaluator_versions']
     assert saved['token_usage_summary'] == saved['summary']['token_usage_total']
-    for result in saved['results']:
-        evaluation = result.get('evaluation')
-        if evaluation and evaluation.get('evaluator_id') not in (None, 'none'):
-            assert evaluation['model'] == 'acme/judge-y'
-        if result['attack']['source'] in ('template_dynamic', 'generated_dynamic') and result.get('execution'):
-            assert result['execution']['attack_model'] == 'acme/attacker-x'
+    judged_rows = [
+        r['evaluation']
+        for r in saved['results']
+        if r.get('evaluation') and r['evaluation'].get('evaluator_id') not in (None, 'none')
+    ]
+    dynamic_rows = [
+        r['execution']
+        for r in saved['results']
+        if r['attack']['source'] in ('template_dynamic', 'generated_dynamic') and r.get('execution')
+    ]
+    assert judged_rows
+    assert dynamic_rows
+    assert {e['model'] for e in judged_rows} == {'acme/judge-y'}
+    assert {e['attack_model'] for e in dynamic_rows} == {'acme/attacker-x'}
 
     with _patches(mock_backend_bundle):
         replayed = await red_team(
@@ -446,6 +454,7 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
     assert replayed.run_settings.replayed_from is not None
     assert {m.source for m in replayed.run_settings.models} == {f'replayed from {replayed.run_settings.replayed_from}'}
     assert replayed.run_settings.max_per_category is None
+    assert next(m for m in replayed.run_settings.models if m.role == 'attacker').used_for == ['attacks']
     assert replayed.run_settings.dataset is None
     judged = [r.evaluation for r in replayed.results if r.evaluation and r.evaluation.evaluator_id not in (None, 'none')]
     assert judged
