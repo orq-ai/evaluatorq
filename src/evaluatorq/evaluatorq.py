@@ -807,16 +807,24 @@ async def _run_in_memory_evaluation(
     return results
 
 
-def _require_writable_dir(runs_dir: Path) -> None:
+def _require_writable_dir(runs_dir: Path, *, private: bool) -> None:
     """Prove *runs_dir* and its manifest folder are writable; ``start_manifest`` only logs a failed write.
 
+    With *private* (the default experiment store), *runs_dir* is set to 0o700 here, before the
+    run starts, so its manifests are not readable by other users even if the run fails before
+    the report is written.
+
     Raises:
-        ValueError: A folder could not be created or written to.
+        ValueError: A folder could not be created or written to, or the private store is a
+            symlink or owned by another user.
     """
+    from .common.private_files import ensure_private_directory
     from .common.run_manifest import MANIFESTS_DIR_NAME
 
     folder = runs_dir
     try:
+        if private:
+            ensure_private_directory(runs_dir)
         for folder in (runs_dir, runs_dir / MANIFESTS_DIR_NAME):
             probe_writable_dir(folder)
     except OSError as exc:
@@ -843,7 +851,7 @@ def _resolve_experiment_save(*, mode: SaveMode, output_dir: Path | str | None) -
     if mode != SaveMode.FINAL:
         return None
     runs_dir = Path(output_dir) if output_dir is not None else get_experiment_runs_dir()
-    _require_writable_dir(runs_dir)
+    _require_writable_dir(runs_dir, private=runs_dir.absolute() == get_experiment_runs_dir().absolute())
     return runs_dir
 
 
