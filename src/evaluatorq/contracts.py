@@ -594,7 +594,8 @@ def _cache_counts(usage: Any) -> _CacheCounts:
         -----------------------------  ------------------------------------------------  ---------------
         input-side details object      input_tokens_details / prompt_tokens_details /    inclusive
         (Orq, OpenAI, langchain,       input_token_details: cached_tokens | cache_read,
-        the Anthropic adapter)         cache_creation_tokens, audio_tokens
+        the Anthropic adapter)         cache_creation_tokens | cache_write_tokens,
+                                       audio_tokens
         Codex CLI flat                 cached_input_tokens, cache_write_input_tokens     inclusive
         Vercel AI SDK camelCase        cachedInputTokens                                 inclusive
         native Anthropic flat          cache_read_input_tokens,                          exclusive
@@ -627,7 +628,12 @@ def _cache_counts(usage: Any) -> _CacheCounts:
     written_5m = _usage_detail_int(
         usage, tier_containers, ('cache_creation_5m_tokens', 'ephemeral_5m_input_tokens')
     ) or _usage_first_int(usage, ('cache_creation_5m_tokens',))
-    written_nested = _usage_detail_int(usage, _INPUT_DETAILS, ('cache_creation_tokens', 'cache_creation_input_tokens'))
+    # The three names are aliases for one count, and a gateway can keep a 0 under one beside the real
+    # count under another, so a first-present lookup would read the 0.
+    written_nested = max(
+        _usage_detail_int(usage, _INPUT_DETAILS, (key,))
+        for key in ('cache_creation_tokens', 'cache_creation_input_tokens', 'cache_write_tokens')
+    )
     bedrock_1h, bedrock_5m = _bedrock_cache_details(usage)
     written_1h = written_1h or bedrock_1h
     written_5m = written_5m or bedrock_5m

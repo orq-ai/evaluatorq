@@ -439,6 +439,7 @@ def _set_response_output(response: MagicMock, text: str) -> None:
     response.output = [
         SimpleNamespace(
             type='message',
+            phase=None,
             content=[content],
             to_dict=lambda: {'type': 'message', 'content': [content.to_dict()]},
         )

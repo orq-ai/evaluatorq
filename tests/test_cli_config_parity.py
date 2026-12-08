@@ -178,13 +178,20 @@ def test_conflicting_simulation_alias_names_fail_validation(
 
 
 def _explicit_context(param: str, value: str) -> typer.Context:
-    import click
+    flag = f'--{param.replace("_", "-")}'
 
-    option = click.Option([f'--{param.replace("_", "-")}'])
-    command = click.Command('test', params=[option])
-    ctx = typer.Context(command)
-    command.parse_args(ctx, [option.opts[0], value])
-    return ctx
+    def run(**_: Any) -> None:
+        """Stand-in command: only its option parsing matters."""
+
+    # The parameter name is dynamic, so the signature is set by hand for typer to read.
+    run.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
+        [inspect.Parameter(param, inspect.Parameter.KEYWORD_ONLY, default=typer.Option(None, flag), annotation=str)]
+    )
+    run.__annotations__ = {param: str}
+    app = typer.Typer()
+    app.command()(run)
+    # Built through typer so the context is the class production passes (typer>=0.29 bundles its own click).
+    return typer.main.get_command(app).make_context('test', [flag, value])  # ty: ignore[invalid-return-type]
 
 
 @pytest.mark.parametrize('model', [SimulateCliConfig, GenerateAndSimulateCliConfig])
