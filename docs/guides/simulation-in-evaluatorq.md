@@ -262,7 +262,7 @@ if check_pass_failures(results, treat_errors_as_failure=True):
 
 Import `check_pass_failures` from `evaluatorq.evaluatorq`; the top-level `evaluatorq` package does not export it. It returns `True` when any evaluator set `pass_=False`, which is why `criteria_scorer` sets `pass_` beside `value`: the threshold lives in the scorer, so CI gates on the same bar the evaluator reports.
 
-**Always pass `treat_errors_as_failure=True`.** The default is `False`, and on that default a conversation that ended in `error` or `timeout` has no evaluator scores, so a run where the target was down for every conversation reports no failures and the build goes green.
+**Keep `treat_errors_as_failure` on.** It is the default, and the examples pass it explicitly. With `False`, a conversation that ended in `error` or `timeout` has no evaluator scores, so a run where the target was down for every conversation reports no failures and the build goes green.
 
 ```yaml
 name: Support agent simulation

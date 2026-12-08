@@ -310,7 +310,7 @@ await evaluatorq(
 | `JobResult.error` | the job raised, or [reported its own failure](#reporting-a-failure-the-job-handled) | its evaluators are skipped, so `evaluator_scores` is empty; `output` is `None` if the job raised and kept if it reported the failure | `Failed Jobs` |
 | `EvaluatorScore.error` | the job succeeded but an evaluator could not produce a verdict | the job's `output` is intact; that score's `value` is empty and its `pass_` is `None` | none — it is listed under `Errors` in the printed report and left out of that evaluator's average |
 
-The last one is the quiet one: a dead judge leaves the row and the job both reporting success, and no summary count includes it. `check_pass_failures(results, treat_errors_as_failure=True)` reads all three fields — see [Pass/fail and CI](#passfail-and-ci).
+The last one is the quiet one: a dead judge leaves the row and the job both reporting success, and no summary count includes it. `check_pass_failures(results)` reads all three fields; see [Pass/fail and CI](#passfail-and-ci).
 
 ## Pass/fail and CI
 
@@ -332,11 +332,11 @@ When any evaluator returns `pass_: False`, `evaluatorq()` returns the results; t
 from evaluatorq.evaluatorq import check_pass_failures
 
 results = await evaluatorq(...)
-if check_pass_failures(results, treat_errors_as_failure=True):
+if check_pass_failures(results):
     raise SystemExit(1)
 ```
 
-`treat_errors_as_failure=True` also gates on rows that errored, at any of the three levels in [Where a failure lives](#where-a-failure-lives). It defaults to `False`, which gates on evaluator `pass_` alone, so a run whose target was dead throughout can pass a gate that leaves it off.
+By default it also fails on rows that errored, at any of the three levels in [Where a failure lives](#where-a-failure-lives), and on an empty result set, so a run whose target was dead throughout cannot pass. `treat_errors_as_failure=False` gates on evaluator `pass_` alone. `required_evaluators=["judge"]` also fails any row with no score from `judge`, for a gate that must not pass when an evaluator was never run.
 
 The results table gains a pass rate row — `Pass Rate | 75% (3/4)`.
 

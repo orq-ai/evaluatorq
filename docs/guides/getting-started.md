@@ -95,7 +95,7 @@ uv run support_agent_eval.py
 
 `string_contains_evaluator()` checks whether the job output contains the `expected_output`, so `agent-v1` scores 0.33 — it only knows about refunds — against `agent-v2`'s 1.00. Every job runs against every data point, so adding a third variant adds a column.
 
-Because `agent-v1` fails two rows, its results contain `pass_=False`, but the library does not exit the process. For a CI gate, check `pass_` with `check_pass_failures(results)` and raise `SystemExit(1)` yourself. Swap the two function bodies for your own model or agent call and that same pass/fail signal can gate quality regressions in CI.
+Because `agent-v1` fails two rows, its results contain `pass_=False`, but the library does not exit the process. For a CI gate, raise `SystemExit(1)` yourself when `check_pass_failures(results)` returns `True`: it fails on any `pass_=False`, on any datapoint, job or evaluator error, and on an empty result set. Swap the two function bodies for your own model or agent call and that same pass/fail signal can gate quality regressions in CI.
 
 ## Where to next
 
