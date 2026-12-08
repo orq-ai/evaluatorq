@@ -1,31 +1,29 @@
 name: Jury preset drift (weekly)
 
-# Jury presets and router pools are priced and ranked from the live /v2/models
-# garden, so nothing in the repo goes stale on a timer. What can drift is the
-# choice: a seat retires, loses its score, gets a newer model in its lineage, or
-# stops being on the frontier. The freshness suite catches that against the live
-# garden. When it fails, deterministic code (`python -m evaluatorq.preset_drift`)
-# lists what moved and which options the arithmetic allows, and a Pi agent,
-# launched through the orq CLI, proposes the register changes after confirming on the web
-# that each candidate really is newer or superseded. The result is always a real
-# pull request: a fix when the live suite passes again, otherwise a PR labelled
+# Jury presets and router pools are priced and ranked from the live garden, read
+# from the keyless public /v2/model-catalog, so nothing in the repo goes stale
+# on a timer. What can drift is the choice: a seat retires, loses its score,
+# gets a newer model in its lineage, or stops being on the frontier. The
+# freshness suite catches that against the live garden. When it fails,
+# deterministic code (`python -m evaluatorq.preset_drift`) lists what moved and
+# which options the arithmetic allows, and a Pi agent, launched through the orq
+# CLI, proposes the register changes after confirming on the web that each
+# candidate really is newer or superseded. The result is always a real pull
+# request: a fix when the live suite passes again, otherwise a PR labelled
 # `needs-human-attention`. Nothing is merged automatically.
 #
-# The PR is opened with the default GITHUB_TOKEN. GitHub does not treat that as a
-# person: in a rehearsal its CI runs sat as `action_required` until a maintainer
-# approved them, so the required checks need a click, or a push to the branch. Switch the push and `gh pr create` steps to a PAT or a GitHub
-# App token if the PR must arrive with checks already running.
+# The PR is opened with the default GITHUB_TOKEN. GitHub does not treat that as
+# a person: in a rehearsal its CI runs sat as `action_required` until a
+# maintainer approved them, so the required checks need a click, or a push to
+# the branch. Switch the push and `gh pr create` steps to a PAT or a GitHub App
+# token if the PR must arrive with checks already running.
 #
-# Needs repo secret ORQ_WORKSPACE_API_KEY: a workspace-scoped orq key that reads
-# the garden. A project-scoped key sees a truncated garden, so the suite's scope
-# check fails on purpose and missing models read as retired. Falls back to
-# ORQ_API_KEY so the workflow still runs (and reports that failure) before the
-# secret exists. The agent uses ORQ_REVIEW_API_KEY, the key with router access;
-# the workspace key is refused by the gateway.
+# The checks and the drift report need no key. The agent needs repo secret
+# ORQ_REVIEW_API_KEY, an orq key with router access.
 #
-# The agent runs with no GitHub credentials in its environment (the checkout does
-# not persist them), because it reads web pages and a page can try to instruct it.
-# Only the later push and PR steps hold the token.
+# The agent runs with no GitHub credentials in its environment (the checkout
+# does not persist them), because it reads web pages and a page can try to
+# instruct it. Only the later push and PR steps hold the token.
 
 on:
   schedule:
@@ -70,20 +68,18 @@ jobs:
       - name: Run live preset checks
         id: drift
         continue-on-error: true
-        env:
-          ORQ_API_KEY: ${{ secrets.ORQ_WORKSPACE_API_KEY || secrets.ORQ_API_KEY }}
         run: |
           set -o pipefail
           uv run pytest -m integration tests/integration/test_preset_freshness.py tests/unit/test_router_pools.py 2>&1 | tee drift-check.log
 
       - name: Build the deterministic drift report
         if: steps.drift.outcome == 'failure'
-        env:
-          ORQ_API_KEY: ${{ secrets.ORQ_WORKSPACE_API_KEY || secrets.ORQ_API_KEY }}
         run: |
           # Exit 1 means "findings", which is the expected case here.
           uv run python -m evaluatorq.preset_drift --output drift-report.json || true
           test -s drift-report.json
+          # The presets before the agent edits them, so the PR body can show what moved.
+          uv run python -m evaluatorq.preset_drift --snapshot "$RUNNER_TEMP/presets-before.json"
 
       - name: Skip when a drift PR is already open
         id: existing
@@ -113,7 +109,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 25
         env:
-          # The router key, not the workspace key: the workspace key reads the catalogue but the router refuses it (401).
           ORQ_API_KEY: ${{ secrets.ORQ_REVIEW_API_KEY }}
           DRIFT_SUMMARY: ${{ runner.temp }}/drift-summary.md
         run: |
@@ -135,8 +130,6 @@ jobs:
         id: recheck
         if: steps.drift.outcome == 'failure' && steps.existing.outputs.open == ''
         continue-on-error: true
-        env:
-          ORQ_API_KEY: ${{ secrets.ORQ_WORKSPACE_API_KEY || secrets.ORQ_API_KEY }}
         run: uv run pytest -m integration tests/integration/test_preset_freshness.py tests/unit/test_router_pools.py
 
       - name: Open the pull request
@@ -165,16 +158,25 @@ jobs:
           git checkout -b "$branch"
 
           body="$RUNNER_TEMP/pr-body.md"
+          findings="$(python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); print(len(r["findings"]), sum(f["needs_human"] for f in r["findings"]))' "$RUNNER_TEMP/drift/drift-report.json")"
+          read -r total human <<< "$findings"
           {
             if [ "$fixed" = true ]; then
-              echo "The weekly preset freshness check failed. An agent (Pi, through the orq router) proposed the changes below, and the live check passes again on this branch."
+              echo "> [!NOTE]"
+              echo "> **The live check passes again on this branch.** The weekly preset freshness check failed; an agent (Pi, through the orq router) proposed the changes below."
               title="fix(jury): reseat presets after weekly drift"
             else
-              echo "**Needs human attention.** The weekly preset freshness check failed and the automated change did not make it pass, or the agent could not confirm what it needed. Read the sections below and decide."
+              echo "> [!WARNING]"
+              echo "> **Needs human attention: $human of $total findings have no automatic fix.** The weekly preset freshness check failed and this branch does not make it pass. Work through **Decisions needed** below."
               title="chore(jury): preset drift needs human attention"
             fi
+            echo ">"
+            echo "> Agent output; nothing merges automatically. Opened with the default token, so CI may wait for a maintainer to approve it (\`action_required\`), or push to the branch."
             echo
-            echo "This PR is agent output. Review the diff and the sources before merging. It was opened with the default token, so its CI runs may be waiting for a maintainer to approve them (\`action_required\`), or you can push to the branch."
+            # Deterministic: built from the preset code before and after the agent's edit, not from its prose.
+            uv run python -m evaluatorq.preset_drift --summary "$RUNNER_TEMP/presets-before.json" --report "$RUNNER_TEMP/drift/drift-report.json"
+            echo
+            echo "<details><summary>Agent notes: what it changed, the sources it checked, what it left alone</summary>"
             echo
             if [ -f "$DRIFT_SUMMARY" ]; then
               cat "$DRIFT_SUMMARY"
@@ -186,11 +188,15 @@ jobs:
               echo '```'
             fi
             echo
-            echo "## Deterministic drift report"
+            echo "</details>"
+            echo
+            echo "<details><summary>Deterministic drift report ($total findings, JSON)</summary>"
             echo
             echo '```json'
             cat "$RUNNER_TEMP/drift/drift-report.json"
             echo '```'
+            echo
+            echo "</details>"
             echo
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$body"

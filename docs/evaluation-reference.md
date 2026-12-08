@@ -21,6 +21,8 @@ async def evaluatorq(
     inference: bool = True,
     single_trace: bool = False,
     on_datapoint_complete: DataPointComplete | None = None,
+    save: SaveMode | str | bool = SaveMode.NONE,
+    output_dir: Path | str | None = None,
 ) -> EvaluatorqResult
 ```
 
@@ -37,6 +39,8 @@ async def evaluatorq(
 | `inference` | `bool` | `True` | Run the jobs; set `False` to score data that already has outputs |
 | `single_trace` | `bool` | `False` | Open one span for the whole run so every row shares a trace — see [One trace per run](tracing.md#one-trace-per-run-single_tracetrue) |
 | `on_datapoint_complete` | `DataPointComplete` \| `None` | `None` | Callback run once per data point as it finishes — see [Reacting to each row as it finishes](#reacting-to-each-row-as-it-finishes) |
+| `save` | `SaveMode` \| `str` | `SaveMode.NONE` | `SaveMode.FINAL` writes the finished run to disk so `eq dashboard` lists it — see [Saving a run locally](#saving-a-run-locally). `SaveMode.DETAIL` raises `ValueError`; `True` and `False` still work but raise a `DeprecationWarning` |
+| `output_dir` | `Path` \| `str` \| `None` | `None` | Folder for a saved run instead of `.evaluatorq/experiment-runs`; created and checked for writes before the run starts; ignored with a warning unless `save=SaveMode.FINAL` |
 
 Parameters can also be passed positionally as an `EvaluatorParams` model or a plain dict — the three forms below are equivalent:
 
@@ -448,7 +452,7 @@ if __name__ == "__main__":
 
 The callback receives the row's `DataPointResult` — the same object the returned list holds, carrying `data_point` and a `job_results` list whose entries have `job_name`, `output`, `error` and `evaluator_scores`. `DataPointComplete` is the callback's own type, exported from `evaluatorq`, which is what the example's `sink` annotation uses.
 
-Agent simulation has a hook of the same name, `SimulationHooks.on_datapoint_complete`, and it is a different thing: it fires per simulated conversation and receives a `SimulationResult`. See [Hooks receive failed evaluator outcomes](guides/agent-simulation.md#hooks-receive-failed-evaluator-outcomes) for that one.
+Agent simulation has a hook of the same name, `SimulationHooks.on_datapoint_complete`, and it is a different thing: it fires per simulated conversation and receives a `SimulationResult`. See [React to run events with hooks](guides/simulation-advanced.md#react-to-run-events-with-hooks) for that one.
 
 A plain `def` and an `async def` are both accepted, and the choice matters as soon as the callback does something slow. An awaitable is awaited before the row releases its slot in `datapoint_parallelism`, so an `async def` that waits on a slow sink costs that row its slot and nothing more. A plain `def` runs inline on the event loop, so a blocking call inside one stalls every other row as well: five rows at `datapoint_parallelism=5` with a 0.2 s wait in the callback spend 0.2 s on callbacks in total under `async def`, and 1.0 s under a blocking `def`. Use `async def` for anything that waits, or hand the work off and return.
 
@@ -477,6 +481,18 @@ await evaluatorq(
 
 `path` groups runs in the Orq dashboard — e.g. `"Team/Sprint-42/Feature-X"`.
 
+### Giving a large upload more time
+
+When a run finishes with `ORQ_API_KEY` set, evaluatorq uploads its results to Orq in one request and waits up to 120 seconds to send the body and up to 120 seconds more for the reply. Connecting has its own fixed 10-second limit. The largest upload reported so far, 27 MB, took about 58 seconds. Raise the limit with `EVALUATORQ_UPLOAD_TIMEOUT_S`:
+
+```bash
+EVALUATORQ_UPLOAD_TIMEOUT_S=300 uv run python my_eval.py
+```
+
+The environment variable is the only way to set it for `evaluatorq()`, `simulate()`, `red_team()` and every `eq` command. None of them takes a timeout argument, and neither does `send_results_to_orq()`. A bad value logs a `WARNING` and the upload uses 120 seconds; see [When a value is wrong](configuration.md#when-a-value-is-wrong).
+
+**An upload that times out waiting for the reply is not retried, and the run does not fail.** evaluatorq logs `Orq results upload timed out after 120s`, and `evaluatorq()` still returns its results, without an Experiment URL. Orq may still finish processing the request and create the Experiment, and it does not merge a second upload of the same results into it. Check the workspace for the Experiment before running again, or the retry adds a duplicate.
+
 ### Documenting a run
 
 ```python
@@ -487,6 +503,55 @@ await evaluatorq(
     jobs=[...],
 )
 ```
+
+### Saving a run locally
+
+`save=SaveMode.FINAL` writes the finished run to `.evaluatorq/experiment-runs/<name>_<timestamp>.json`, so you can open it later in [the dashboard](dashboard.md#reading-an-experiment-run) or load it back in Python. Reach for it when you want to compare runs on your machine, keep a record without an Orq workspace, or debug a run after the terminal has scrolled away. The default, `SaveMode.NONE`, writes nothing.
+
+```python
+import asyncio
+from pathlib import Path
+
+from evaluatorq import DataPoint, EvaluationResult, SaveMode, evaluatorq, job, load_experiment_run
+
+
+@job("answer")
+async def answer(data: DataPoint, row: int) -> str:
+    return "Paris is the capital of France."
+
+
+async def mentions_paris(params) -> EvaluationResult:
+    found = "Paris" in str(params["output"])
+    return EvaluationResult.model_validate({"value": 1 if found else 0, "pass": found})
+
+
+async def main() -> None:
+    await evaluatorq(
+        "capitals",
+        data=[DataPoint(inputs={"question": "What is the capital of France?"})],
+        jobs=[answer],
+        evaluators=[{"name": "mentions-paris", "scorer": mentions_paris}],
+        save=SaveMode.FINAL,
+        output_dir="runs",  # omit to use .evaluatorq/experiment-runs
+    )
+    saved = sorted(Path("runs").glob("capitals_*.json"))[-1]
+    run = load_experiment_run(saved)
+    for stats in run.evaluator_stats():
+        print(stats.name, stats.average, stats.pass_rate)
+
+
+asyncio.run(main())
+```
+
+The file holds every row the run returned: data point inputs, job outputs, job and evaluator errors, every score with its explanation, and the token usage your evaluators reported. It also records the run's name, description, dataset id, start and end time, when the file was written, the evaluatorq version and, when the results were uploaded to Orq, the experiment URL. A job that returns an `AgentResponse` keeps its `usage` inside the saved job output, but nothing totals it: the run's token and cost figures, here and in the dashboard, count your evaluators' calls only. A job that returns plain text carries no usage, so its target cost is not recorded at all. `load_experiment_run(path)` returns an `ExperimentRun` with the rows under `results`; `evaluator_stats()` gives each evaluator's average over numeric scores and its pass rate over the scores that set `pass`, `pass_rate()` gives that share across every evaluator, and `row_counts()` counts the rows and the rows that errored, the same numbers the dashboard shows.
+
+The file is written as soon as the results exist, before the results table prints and before the upload to Orq. If the upload raises, the run is already on disk; if it returns an experiment URL, evaluatorq adds the URL to the saved file.
+
+Two runs with the same name in the same second do not overwrite each other: the second file gets a `_001` suffix. Each saved run also gets a run manifest, the small status file the dashboard reads to show a run as running, finished or failed.
+
+**An unwritable save folder fails before the run starts.** Before any data point runs or any model is called, evaluatorq creates the save folder and its `.manifests` folder if they are missing and writes and removes a small test file in each. If that fails, for example because the folder is read-only or the path points at a file, `evaluatorq()` raises `ValueError` with the folder in the message, and nothing has been spent. Pass a writable `output_dir`, or `save=SaveMode.NONE`.
+
+**A save that fails at the end does not fail the run.** If the file still cannot be written once the results exist, for example because the disk filled up during the run, evaluatorq logs `Could not save experiment run` at `ERROR` level with the folder, marks the manifest failed, and still returns and uploads the results. Check the log when a run you saved is missing from the dashboard. `SaveMode.DETAIL`, which red teaming uses to keep per-stage files, raises `ValueError` here, because an experiment has no stages.
 
 ### Suppressing terminal output
 

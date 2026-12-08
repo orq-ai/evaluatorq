@@ -36,8 +36,10 @@ import asyncio
 import hashlib
 import inspect
 import math
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+import re
+import time
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypeVar, cast
 
 import httpx
 from loguru import logger
@@ -51,7 +53,11 @@ from evaluatorq.common.llm_client import (
 )
 from evaluatorq.contracts import DEFAULT_CLASSIFIER_MODEL
 
+T = TypeVar('T')
+
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from openai import AsyncOpenAI
 
     from evaluatorq.contracts import Usage
@@ -86,6 +92,9 @@ class Pricing:
     cache_write: float | None = None
     audio_input: float | None = None
     tier: ContextTier | None = None
+    # True when the flat input, output and cache rates are the simple mean of a peak and an
+    # off-peak rate (DeepSeek's time-of-day pricing); see `_card_rates`.
+    time_of_day_average: bool = False
 
 
 class _ModelInfoFields(NamedTuple):
@@ -180,8 +189,22 @@ class ModelCatalogueError(RuntimeError):
 _catalogues: dict[tuple[str, str], dict[str, ModelInfo]] = {}
 _failed_catalogues: set[tuple[str, str]] = set()
 # The same fetches unparsed, for readers that need card fields `ModelInfo` drops
-# (the benchmark scores the model garden ranks on, `enabled`, `metadata.region`).
+# (the benchmark scores the Pareto view ranks on, `enabled`, `metadata.region`).
 _raw_catalogues: dict[tuple[str, str], tuple[dict[str, object], ...]] = {}
+# OAuth card reads, kept for a minute: the session can switch workspace under the
+# same key, so they are not kept for the process, but a page that re-sorts the
+# same catalogue on every filter change must not refetch it (about 0.6 s).
+_OAUTH_CARDS_TTL_S = 60.0
+_oauth_cards: dict[tuple[str, str], tuple[float, tuple[dict[str, object], ...]]] = {}
+# The parsed table for the same OAuth reads, under the same minute, so a lookup
+# per model (the Insights run form checks two on every start) does not refetch.
+_oauth_catalogues: dict[tuple[str, str], tuple[float, dict[str, ModelInfo], tuple[dict[str, object], ...]]] = {}
+# Bumped by `forget_catalogue`, so a fetch already in flight when the catalogue
+# changed does not store the old copy (it still returns what it read).
+_generation = 0
+# Values built from one card tuple (the parsed model garden), one per builder.
+# ponytail: one slot per builder; a process alternating two credentials re-parses each switch.
+_derived: dict[Callable[..., object], tuple[tuple[dict[str, object], ...], object]] = {}
 # Built lazily: a module-level asyncio.Lock() binds to the loop running at import
 # time, and the CLI and test suite both drive several asyncio.run() loops, where
 # a lock bound to a dead loop raises "attached to a different loop".
@@ -246,6 +269,24 @@ async def _fetch_catalogue_payload(host: str, api_key: str | None, oauth_fetch: 
             ) from exc
 
 
+def forget_catalogue() -> None:
+    """Drop every cached catalogue, so the next read of each refetches it.
+
+    For a caller that just changed a catalogue, such as enabling a model. Every
+    host and credential is dropped, not only the one that changed: working out
+    the changed one would mean building a client, which can fail, and a stale
+    API-key catalogue is kept for the life of the process.
+    """
+    global _generation
+    _catalogues.clear()
+    _raw_catalogues.clear()
+    _oauth_cards.clear()
+    _oauth_catalogues.clear()
+    _failed_catalogues.clear()
+    _derived.clear()
+    _generation += 1
+
+
 def reset_catalogue_cache() -> None:
     """Clear the process-lifetime catalogues; exists for test isolation.
 
@@ -255,6 +296,9 @@ def reset_catalogue_cache() -> None:
     global _lock
     _catalogues.clear()
     _raw_catalogues.clear()
+    _oauth_cards.clear()
+    _oauth_catalogues.clear()
+    _derived.clear()
     _failed_catalogues.clear()
     _fetch_failures.clear()
     _classify_fallback_warned.clear()
@@ -470,7 +514,252 @@ def _parse_pricing(provider: str, model_id: str, metadata: dict[str, object]) ->
     )
 
 
-def _parse_catalogue(payload: object) -> dict[str, ModelInfo]:
+# --- time-of-day pricing -----------------------------------------------------------------------
+#
+# A card's ``metadata.pricing.variants`` is a list of conditional price overrides, each a CEL
+# ``when`` plus optional price dimensions. The platform cascades every matching variant in
+# declaration order, later values winning per dimension. DeepSeek publishes time-of-day prices
+# this way: a dated set ``request_unix >= N`` (the off-peak rate from that moment on) followed by
+# the same date ANDed with a UTC peak-hour window (the peak rate). Only those two clause shapes
+# are read here; a variant with any other condition (``tier == "batch"``, ``input_tokens > ...``)
+# is left to the flat and extended-context logic above.
+
+_DATED_CLAUSE = re.compile(r'request_unix\s*>=\s*(\d+)')
+_IDENTIFIER = re.compile(r'[A-Za-z_]\w*')
+# The UTC second of the day, which every peak-hour window compares against.
+_SECOND_OF_DAY = re.compile(r'request_unix\s*%\s*86400\b')
+# Rate dimensions this reader fills, mapped to the variant keys that carry them (first one wins).
+_VARIANT_DIMENSIONS: dict[str, tuple[str, ...]] = {
+    'input': ('input',),
+    'output': ('output',),
+    'cache_read': ('cache_read',),
+    'cache_write': ('cache_write', 'cache_write_5m'),
+}
+_Rates = dict[str, float | None]
+
+
+@dataclass(frozen=True)
+class _TimeVariant:
+    """One date / time-of-day variant: its dated-set start (0 when undated), whether it is a peak window, its rates per 1k."""
+
+    start: int
+    peak: bool
+    rates: _Rates
+
+
+@dataclass(frozen=True)
+class _TimeOfDayOverride:
+    """Hand-kept averaged rates for a card whose variants carry no prices (USD per 1M tokens)."""
+
+    # The ``request_unix >= N`` start of the card's dated set these rates were copied for.
+    dated_set_start: int
+    input: float
+    output: float
+    cache_read: float | None
+    sources: tuple[str, ...]
+
+
+# Rates for time-of-day-priced cards whose ``pricing.variants`` hold only ``when`` (no prices),
+# so the card's flat rates are the stale pre-time-of-day ones. Each rate is the simple mean of
+# the peak and off-peak rate. This table goes away with BACK-2442, the platform fix that puts
+# prices on the variants; once a card carries them, `_card_rates` reads them and ignores the entry.
+_TIME_OF_DAY_PRICE_OVERRIDES: dict[str, _TimeOfDayOverride] = {
+    # Peak $1.32 in / $0.044 cache hit / $3.96 out; off-peak $0.66 / $0.022 / $1.98 per 1M,
+    # since 2026-08-16 16:00 UTC (request_unix >= 1786896000).
+    'deepseek/deepseek-v4-pro': _TimeOfDayOverride(
+        dated_set_start=1786896000,
+        input=0.99,
+        output=2.97,
+        cache_read=0.033,
+        sources=(
+            'https://api-docs.deepseek.com/quick_start/pricing',
+            'orquesta-web libs/models/catalog/data/providers/deepseek/offerings/deepseek-v4-pro.toml',
+        ),
+    ),
+    # Peak $0.30 in / $0.006 cache hit / $1.20 out; off-peak $0.15 / $0.003 / $0.60 per 1M,
+    # since 2026-09-10 04:00 UTC (request_unix >= 1789012800).
+    'deepseek/deepseek-flash': _TimeOfDayOverride(
+        dated_set_start=1789012800,
+        input=0.225,
+        output=0.9,
+        cache_read=0.0045,
+        sources=(
+            'https://api-docs.deepseek.com/quick_start/pricing',
+            'orquesta-web libs/models/catalog/data/providers/deepseek/offerings/deepseek-v4-flash.toml',
+        ),
+    ),
+}
+
+
+def _and_clauses(expr: str) -> list[str] | None:
+    """The top-level ``&&`` clauses of a CEL expression, outer parentheses removed; ``None`` if unbalanced."""
+    # Unwrap first: `(a && b)` has no top-level `&&` until its outer pair is gone.
+    expr = _strip_parens(expr.strip())
+    clauses: list[str] = []
+    depth, begin = 0, 0
+    for i, char in enumerate(expr):
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and expr.startswith('&&', i):
+            clauses.append(expr[begin:i])
+            begin = i + 2
+    if depth != 0:
+        return None
+    clauses.append(expr[begin:])
+    stripped = [_strip_parens(clause.strip()) for clause in clauses]
+    return None if any(not clause for clause in stripped) else stripped
+
+
+def _strip_parens(clause: str) -> str:
+    """``clause`` without parentheses that wrap all of it."""
+    while clause.startswith('(') and clause.endswith(')'):
+        depth = 0
+        for i, char in enumerate(clause):
+            depth += {'(': 1, ')': -1}.get(char, 0)
+            if depth == 0 and i < len(clause) - 1:
+                return clause  # the first paren closes early: `(a) || (b)`
+        clause = clause[1:-1].strip()
+    return clause
+
+
+def _variant_rate_per_1k(raw: object) -> float | None:
+    """A variant price as USD per 1k: a ``{cost, currency, unit, per}`` object, or a bare per-1M number."""
+    if not isinstance(raw, dict):
+        per_million = _finite_nonneg(raw)
+        return None if per_million is None else per_million / 1000
+    cost, per = _finite_nonneg(raw.get('cost')), raw.get('per', 1_000_000)
+    if cost is None or str(raw.get('currency') or 'usd').lower() != 'usd':
+        return None
+    if raw.get('unit', 'tokens') != 'tokens' or per not in (1, 1_000, 1_000_000) or isinstance(per, bool):
+        return None
+    return cost * 1000 / per
+
+
+def _time_variant(variant: object) -> _TimeVariant | None:
+    """``variant`` when its condition is only a date and/or a ``request_unix`` time-of-day window, else ``None``."""
+    if not isinstance(variant, dict):
+        return None
+    when = variant.get('when')
+    clauses = _and_clauses(when) if isinstance(when, str) else None
+    if not clauses:
+        return None
+    start, calendar, hour_window = 0, False, False
+    for clause in clauses:
+        dated = _DATED_CLAUSE.fullmatch(clause)
+        if dated:
+            start = max(start, int(dated.group(1)))
+        elif '%' in clause and set(_IDENTIFIER.findall(clause)) == {'request_unix'}:
+            calendar = True
+            hour_window = hour_window or bool(_SECOND_OF_DAY.search(clause))
+        else:
+            return None
+    # A modulo condition counts as a peak window only alongside a UTC hour-of-day bound;
+    # anything else (`request_unix % 2 == 0`) is not a time-of-day price.
+    if calendar and not hour_window:
+        return None
+    peak = hour_window
+    rates = {
+        dim: next((r for key in keys if (r := _variant_rate_per_1k(variant.get(key))) is not None), None)
+        for dim, keys in _VARIANT_DIMENSIONS.items()
+    }
+    return _TimeVariant(start, peak, rates)
+
+
+def _cascade(flat: _Rates, variants: list[_TimeVariant], now: float, *, peak: bool) -> _Rates:
+    """The rates the platform bills at ``now``, off-peak or at peak: matching variants overlaid in order."""
+    rates = dict(flat)
+    for variant in variants:
+        if variant.start <= now and (peak or not variant.peak):
+            rates.update({dim: rate for dim, rate in variant.rates.items() if rate is not None})
+    return rates
+
+
+def _mean(a: float | None, b: float | None) -> float | None:
+    """The mean of two rates, or ``None`` when either is missing."""
+    return None if a is None or b is None else (a + b) / 2
+
+
+def _time_of_day_rates(flat: _Rates, raw_variants: object, *, now: float | None = None) -> tuple[_Rates, bool]:
+    """*flat* (USD per 1k) with priced date and time-of-day variants folded in, and whether a peak split was averaged.
+
+    The rule `_card_rates` documents: the currently effective dated set, at the simple mean of its
+    off-peak and peak rates when it has a peak variant. Variants that carry no prices leave *flat* as is.
+    """
+    variants = [v for v in map(_time_variant, raw_variants) if v] if isinstance(raw_variants, list) else []
+    now = time.time() if now is None else now
+    current = max((v.start for v in variants if v.start <= now), default=None)
+    if current is None or not any(rate is not None for v in variants for rate in v.rates.values()):
+        return dict(flat), False
+    off_peak = _cascade(flat, variants, now, peak=False)
+    if not any(v.peak and v.start == current for v in variants):
+        return off_peak, False
+    at_peak = _cascade(flat, variants, now, peak=True)
+    return {dim: _mean(off_peak[dim], at_peak[dim]) for dim in flat}, True
+
+
+def _card_rates(entry: dict[str, object], *, now: float | None = None) -> tuple[float | None, float | None, Pricing]:
+    """A card's flat input and output rates (USD per 1k) and its `Pricing`, with time-of-day pricing folded in.
+
+    A card whose ``metadata.pricing.variants`` split the currently effective dated set (the latest
+    ``request_unix >= N`` that has passed) into an off-peak and a peak variant is priced at the
+    **simple mean** of the two, per dimension: input, output, cache read and cache write. The mean
+    is not weighted by how many hours are peak, nor by when a caller's traffic runs; a run made
+    entirely off-peak is overstated and one made entirely at peak is understated. `Pricing.time_of_day_average`
+    is then ``True``. A dated set without a peak variant prices at its own rates.
+
+    Cards whose variants carry no prices fall back to `_TIME_OF_DAY_PRICE_OVERRIDES`, but only
+    while the card's current dated set starts where the entry was copied for; a newer set means
+    the entry is stale, which logs a warning and keeps the card's flat rates.
+    """
+    provider, model_id = str(entry.get('provider')), str(entry.get('model_id'))
+    metadata = _entry_metadata(entry)
+    inp, out = _usd_price(entry, 'input'), _usd_price(entry, 'output')
+    pricing = _parse_pricing(provider, model_id, metadata)
+    table = metadata.get('pricing')
+    raw_variants = table.get('variants') if isinstance(table, dict) else None
+    variants = [v for v in map(_time_variant, raw_variants) if v] if isinstance(raw_variants, list) else []
+    now = time.time() if now is None else now
+    current = max((v.start for v in variants if v.start <= now), default=None)
+    if current is None:
+        return inp, out, pricing
+    card_id = f'{provider}/{model_id}'
+    override = _TIME_OF_DAY_PRICE_OVERRIDES.get(card_id)
+    split = any(v.peak and v.start == current for v in variants)
+    if any(rate is not None for v in variants for rate in v.rates.values()):
+        if override is not None:
+            logger.debug('{} carries variant prices; ignoring its time-of-day override', card_id)
+        flat = {'input': inp, 'output': out, 'cache_read': pricing.cache_read, 'cache_write': pricing.cache_write}
+        rates, split = _time_of_day_rates(flat, raw_variants, now=now)
+        pricing = replace(
+            pricing, cache_read=rates['cache_read'], cache_write=rates['cache_write'], time_of_day_average=split
+        )
+        return rates['input'], rates['output'], pricing
+    if override is None:
+        return inp, out, pricing
+    if override.dated_set_start != current:
+        logger.warning(
+            'Time-of-day price override for {} is stale: it was copied for the price set starting at '
+            'request_unix {}, but the card now starts one at {}; pricing it at the card flat rates',
+            card_id,
+            override.dated_set_start,
+            current,
+        )
+        return inp, out, pricing
+    if not split:
+        return inp, out, pricing
+    cache_read = None if override.cache_read is None else override.cache_read / 1000
+    return (
+        override.input / 1000,
+        override.output / 1000,
+        replace(pricing, cache_read=cache_read, time_of_day_average=True),
+    )
+
+
+def _parse_catalogue(payload: object, *, now: float | None = None) -> dict[str, ModelInfo]:
     """Build the model table from a ``/v2/models`` payload.
 
     Keyed twice: on the bare ``model_id`` (``gpt-5-mini``), which is how callers
@@ -481,8 +770,11 @@ def _parse_catalogue(payload: object) -> dict[str, ModelInfo]:
     and otherwise the first seen. The qualified key is what makes a pinned id
     price at its own host: hosts republish each other's models and do not always
     match on price, and collapsing them returned tensorix's $1.75/$3.50 for
-    ``deepseek/deepseek-v4-pro``, which bills $0.435/$0.87, a fourfold overstate
-    on a seated judge. Provider-specific entries retain their own prices.
+    ``deepseek/deepseek-v4-pro``, whose own card then read $0.435/$0.87, a fourfold
+    overstate on a seated judge. Provider-specific entries retain their own prices.
+
+    ``now`` (epoch seconds, default the current time) picks the dated price set of a
+    card with time-of-day pricing; see `_card_rates`.
     """
     if not isinstance(payload, list):
         logger.warning(
@@ -497,7 +789,6 @@ def _parse_catalogue(payload: object) -> dict[str, ModelInfo]:
         model_id, provider = entry.get('model_id'), entry.get('provider')
         if not isinstance(model_id, str) or not isinstance(provider, str):
             continue
-        inp, out = _usd_price(entry, 'input'), _usd_price(entry, 'output')
         metadata = _entry_metadata(entry)
         classify_flag = metadata.get('supports_classify')
         if classify_flag is not None and not isinstance(classify_flag, bool):
@@ -507,7 +798,7 @@ def _parse_catalogue(payload: object) -> dict[str, ModelInfo]:
                 model_id,
                 classify_flag,
             )
-        pricing = _parse_pricing(provider, model_id, metadata)
+        inp, out, pricing = _card_rates(entry, now=now)
         info = ModelInfo(
             input_cost_per_1k=inp,
             output_cost_per_1k=out,
@@ -537,11 +828,7 @@ def _parse_catalogue(payload: object) -> dict[str, ModelInfo]:
 
 
 def _catalogue_source(client: AsyncOpenAI | None) -> tuple[str, str | None, Any, tuple[str, str]]:
-    """The host, API key, OAuth fetch and cache key one catalogue read would use.
-
-    Shared by the parsed table and the raw cards, so both read the same host
-    with the same credential and cache under the same key.
-    """
+    """The host, API key, OAuth fetch and cache key one catalogue read would use."""
     host = resolve_results_base_url(client) if client is not None else orq_base_url()
     oauth_method = inspect.getattr_static(type(client), 'get_model_catalogue', None) if client is not None else None
     oauth_fetch = (
@@ -574,17 +861,37 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
     disables Responses routing for the run, so it is logged at WARNING with that
     consequence spelled out.
     """
+    return (await _read_catalogue(client, strict=strict))[0]
+
+
+def _cached_catalogue(
+    cache_key: tuple[str, str], *, oauth: bool, strict: bool
+) -> tuple[dict[str, ModelInfo], tuple[dict[str, object], ...] | None] | None:
+    """The kept catalogue for *cache_key*: an OAuth read for a minute, an API-key read for the process."""
+    if oauth:
+        hit = _oauth_catalogues.get(cache_key)
+        return (hit[1], hit[2]) if hit is not None and hit[0] > time.monotonic() else None
+    cached = _catalogues.get(cache_key)
+    if cached is not None and (not strict or cache_key not in _failed_catalogues):
+        return cached, _raw_catalogues.get(cache_key)
+    return None
+
+
+async def _read_catalogue(
+    client: AsyncOpenAI | None, *, strict: bool
+) -> tuple[dict[str, ModelInfo], tuple[dict[str, object], ...] | None]:
+    """`_load_catalogue`, plus the raw cards it read (None when it read none).
+
+    The cards come back to the caller even when a `forget_catalogue` during the
+    fetch stopped them being cached, so a read racing a switch still succeeds.
+    """
     host, api_key, oauth_fetch, cache_key = _catalogue_source(client)
     cacheable = not callable(oauth_fetch)
-    if cacheable:
-        cached = _catalogues.get(cache_key)
-        if cached is not None and (not strict or cache_key not in _failed_catalogues):
-            return cached
+    if (hit := _cached_catalogue(cache_key, oauth=not cacheable, strict=strict)) is not None:
+        return hit
     async with _catalogue_lock():
-        if cacheable:
-            cached = _catalogues.get(cache_key)
-            if cached is not None and (not strict or cache_key not in _failed_catalogues):
-                return cached
+        if (hit := _cached_catalogue(cache_key, oauth=not cacheable, strict=strict)) is not None:
+            return hit
         if not callable(oauth_fetch) and not api_key:
             logger.debug('No ORQ_API_KEY and no client credential; model catalogue unavailable')
             if strict:
@@ -593,7 +900,8 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
                 )
             _catalogues[cache_key] = {}
             _failed_catalogues.add(cache_key)
-            return _catalogues[cache_key]
+            return _catalogues[cache_key], None
+        generation = _generation
         try:
             payload = await _fetch_catalogue_payload(host=host, api_key=api_key, oauth_fetch=oauth_fetch)
         except (httpx.HTTPError, ValueError, RuntimeError) as exc:
@@ -604,7 +912,7 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
                 raise
             if not cacheable:
                 logger.warning('Orq OAuth model catalogue unavailable ({}): {}', type(exc).__name__, exc)
-                return {}
+                return {}, None
             # Narrow on purpose: a bug inside _parse_catalogue must not be cached
             # away as "the network was down", so parsing happens outside the try.
             failures = _fetch_failures[cache_key] = _fetch_failures.get(cache_key, 0) + 1
@@ -623,9 +931,9 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
             if give_up:
                 _catalogues[cache_key] = {}
                 _failed_catalogues.add(cache_key)
-                return _catalogues[cache_key]
+                return _catalogues[cache_key], None
             # Not cached: a transient hiccup must not degrade the whole run.
-            return {}
+            return {}, None
         _fetch_failures.pop(cache_key, None)
         parsed = _parse_catalogue(payload)
         malformed = not isinstance(payload, list) or (bool(payload) and not parsed)
@@ -635,11 +943,16 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
             _failed_catalogues.add(cache_key)
         else:
             _failed_catalogues.discard(cache_key)
-        if cacheable:
+        cards = _cards(payload)
+        if cacheable and _generation == generation:
             _catalogues[cache_key] = parsed
-            _raw_catalogues[cache_key] = _cards(payload)
+            _raw_catalogues[cache_key] = cards
+        elif not malformed and _generation == generation:
+            expires = time.monotonic() + _OAUTH_CARDS_TTL_S
+            _oauth_catalogues[cache_key] = (expires, parsed, cards)
+            _oauth_cards[cache_key] = (expires, cards)
         logger.debug('Loaded catalogue for {} models from {}', len(parsed), host)
-        return parsed
+        return parsed, cards
 
 
 def _cards(payload: object) -> tuple[dict[str, object], ...]:
@@ -650,34 +963,51 @@ def _cards(payload: object) -> tuple[dict[str, object], ...]:
 async def model_cards(client: AsyncOpenAI | None = None) -> tuple[dict[str, object], ...]:
     """The raw ``/v2/models`` cards, for readers that need fields `ModelInfo` drops.
 
-    The model garden (`common.model_frontier`) ranks on
-    ``metadata.autorouter.v2`` benchmark scores, per reasoning effort, and on
-    ``enabled``; neither belongs on `ModelInfo`, whose job is pricing and
+    The Pareto view's garden (`common.model_frontier.load_workspace_garden`)
+    reads ``metadata.autorouter.v2`` benchmark scores, per reasoning effort,
+    and ``enabled``; neither belongs on `ModelInfo`, whose job is pricing and
     routing one call. Same host, credential and process cache as the parsed
     table, so the two cannot describe different catalogues.
 
-    Always strict: a garden derived from an empty table would seat nothing and
-    report every preset as retired, so a missing key raises
+    Always strict: a garden derived from an empty table would show nothing,
+    so a missing key raises
     `MissingLLMCredentialsError` and a failed or malformed fetch raises
-    `ModelCatalogueError`. OAuth reads are fetched every call, as elsewhere.
+    `ModelCatalogueError`. OAuth reads are kept for a minute
+    (`_OAUTH_CARDS_TTL_S`), not for the process.
     """
     host, _api_key, oauth_fetch, cache_key = _catalogue_source(client)
     if callable(oauth_fetch):
+        hit = _oauth_cards.get(cache_key)
+        if hit is not None and hit[0] > time.monotonic():
+            return hit[1]
+        generation = _generation
         try:
             payload = await _fetch_catalogue_payload(host=host, api_key=None, oauth_fetch=oauth_fetch)
         except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             raise ModelCatalogueError(f'Orq model catalogue fetch failed: {exc}') from exc
         if not isinstance(payload, list) or not payload:
             raise ModelCatalogueError('Orq returned an unreadable or empty model catalogue.')
-        return _cards(payload)
+        cards = _cards(payload)
+        if _generation == generation:
+            _oauth_cards[cache_key] = (time.monotonic() + _OAUTH_CARDS_TTL_S, cards)
+        return cards
     cached = _raw_catalogues.get(cache_key)
     if cached is not None and cache_key not in _failed_catalogues:
         return cached
-    await _load_catalogue(client, strict=True)
-    cards = _raw_catalogues.get(cache_key)
+    _parsed, cards = await _read_catalogue(client, strict=True)
     if cards is None:
-        raise ModelCatalogueError('Orq model catalogue was not cached after a successful read.')
+        raise ModelCatalogueError('Orq model catalogue was not read.')
     return cards
+
+
+def derived_from_cards(cards: tuple[dict[str, object], ...], build: Callable[[tuple[dict[str, object], ...]], T]) -> T:
+    """`build(cards)`, reused while *cards* is the cached tuple; `forget_catalogue` drops it with the cards."""
+    hit = _derived.get(build)
+    if hit is not None and hit[0] is cards:
+        return cast('T', hit[1])
+    value = build(cards)
+    _derived[build] = (cards, value)
+    return value
 
 
 ModelKind = Literal['chat', 'classify', 'embedding']
@@ -691,7 +1021,8 @@ async def models_by_provider(
     ``kind='classify'`` lists the models that serve ``/decisions``, ``'embedding'`` the
     embedding models and ``'chat'`` the chat models. Empty when the catalogue is unavailable, so a caller can fall back to
     free text. Set ``strict=True`` to propagate request errors and raise ``ModelCatalogueError`` for malformed
-    payloads; strict calls reuse successful non-OAuth cache entries and retry failed ones. OAuth results are never cached.
+    payloads; strict calls reuse successful cache entries and retry failed ones. OAuth results are kept for a minute
+    (`_OAUTH_CARDS_TTL_S`), not for the process, and `forget_catalogue` drops them.
     """
     # `_parse_catalogue` files each entry under its bare and its qualified key with
     # the same ModelInfo object; the qualified key is the longer of the two.
@@ -969,6 +1300,7 @@ __all__ = [
     'get_model_info',
     'is_known_classify_model',
     'model_cards',
+    'models_by_provider',
     'price_usage',
     'qualified_model',
     'register_model',

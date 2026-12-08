@@ -126,7 +126,7 @@ async def main() -> None:
     )
 
     results = await simulate(
-        evaluation_name="openai-agents-simulation-example",
+        run_name="openai-agents-simulation-example",
         target=target,
         personas=[persona],
         scenarios=[scenario],

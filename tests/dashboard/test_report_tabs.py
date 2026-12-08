@@ -1148,6 +1148,34 @@ def test_rt_attacks_rows_are_details(rt_report_multi):
     assert 'source' in html.lower()  # kept source_distribution renders below the table
 
 
+def test_rt_config_shows_recorded_models_and_settings(rt_report_single):
+    """RES-1964: the Config tab lists the models the run called and its limits; old runs show no panel."""
+    from evaluatorq.dashboard.report_tabs import _rt_by_kind, _rt_config
+    from evaluatorq.redteam.contracts import DatasetIdentity, ModelSetting, RunSettings
+
+    assert 'Models and settings' not in _rt_config(_rt_by_kind(rt_report_single), rt_report_single)
+
+    report = rt_report_single.model_copy(
+        update={
+            'workspace_key': 'acme-ws',
+            'run_settings': RunSettings(
+                evaluatorq_version='9.9.9',
+                models=[
+                    ModelSetting(role='attacker', model='acme/attacker-x', source='LLMConfig.attacker.model', seed=7),
+                    ModelSetting(role='judge', model='acme/judge-y', source='LLMConfig.evaluator.judges[0]'),
+                ],
+                max_dynamic_datapoints=4,
+                dataset=DatasetIdentity(source='local.json', revision='abc123'),
+            ),
+        }
+    )
+    html = _rt_config(_rt_by_kind(report), report)
+
+    assert 'Models and settings' in html
+    for text in ('acme/attacker-x', 'acme/judge-y', 'seed 7', '9.9.9', 'abc123', 'acme-ws', 'Max dynamic datapoints'):
+        assert text in html
+
+
 def test_rt_config_has_metagrid_and_jury(rt_report_multi):
     # rt_report_multi fixture must set summary.jury_reliability so the block renders.
     from evaluatorq.dashboard.report_tabs import _rt_by_kind, _rt_config
@@ -1440,3 +1468,32 @@ def test_sim_failures_table_marks_numeric_columns_and_sizes_the_why_cell() -> No
     assert '<th class="fail-why">Why</th>' in html
     assert '<td class="fail-why" data-label="Why"><span data-no-drawer title="r">' in html
     assert '<th class="num">Score</th>' in html
+
+
+def _hero_run(**extra):
+    from datetime import datetime, timezone
+
+    from evaluatorq.simulation.contracts import SimulationRun
+
+    return SimulationRun(
+        created_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+        run_name='hello', mode='run', target_kind='orq_agent', evaluator_names=['goal_achieved'],
+        total_results=0, scorer_averages={}, results=[], **extra,
+    )
+
+
+def test_sim_hero_names_the_target_in_a_pill():
+    from evaluatorq.dashboard.report_tabs import _sim_hero
+
+    html = _sim_hero(_hero_run(target='agent:support-bot'))
+    assert '<span class="report-hero-target-label">Target</span><span class="target-pill" data-kind="agent">' in html
+    assert 'support-bot</span>' in html
+    assert 'orq_agent' not in html
+
+
+def test_sim_hero_falls_back_to_the_target_kind_label():
+    from evaluatorq.dashboard.report_tabs import _sim_hero
+
+    html = _sim_hero(_hero_run())
+    assert 'data-kind="agent"' in html and 'Orq agent' in html
+    assert 'orq_agent' not in html

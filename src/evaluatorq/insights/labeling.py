@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from evaluatorq.common.judge import (
+    CLASSIFY_TIMEOUT_MS,
     ClassifyAnswer,
     ClassifyOutcome,
     ClassifyQuestion,
@@ -75,7 +76,7 @@ class LabelOutcome:
 
 def _default_cfg(model: str) -> LLMCallConfig:
     """Mirror `trace_finder.classifier.build_classifier_evaluator`'s default classify config."""
-    return LLMCallConfig(model=model, timeout_ms=90_000)
+    return LLMCallConfig(model=model, timeout_ms=CLASSIFY_TIMEOUT_MS)
 
 
 def _map_answer(question: ClassifyQuestion, answer: ClassifyAnswer) -> LabelAnswer:

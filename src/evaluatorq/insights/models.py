@@ -36,6 +36,15 @@ if TYPE_CHECKING:
     from evaluatorq.trace_finder.export import RunExport
 
 DimensionName = Literal['intent', 'failure', 'sentiment']
+# Display names; the keys stay as stored in saved runs and accepted by `--dimension`.
+DIMENSION_TITLES: dict[str, str] = {'intent': 'Intent', 'failure': 'Issues', 'sentiment': 'Sentiment'}
+
+
+def dimension_title(name: str) -> str:
+    """Return the display name of a dimension key, e.g. `failure` -> `Issues`."""
+    return DIMENSION_TITLES.get(name, name.replace('_', ' ').title())
+
+
 BoundedRatio = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 

@@ -12,6 +12,7 @@ fallback paths.
 
 from __future__ import annotations
 
+import httpx
 import typing
 from types import SimpleNamespace
 from typing import Any
@@ -66,7 +67,7 @@ def _responses_reply() -> Any:
         'text': content.text,
         'annotations': content.annotations,
     }
-    output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed')
+    output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed', phase=None)
     output.to_dict = lambda: {
         'type': output.type,
         'role': output.role,
@@ -106,7 +107,7 @@ def _chat_reply() -> Any:
 def _rate_limit_error() -> RateLimitError:
     return RateLimitError(
         'rate limited',
-        response=typing.cast(typing.Any, SimpleNamespace(status_code=429, headers={}, request=None)),
+        response=httpx.Response(429, request=httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': 'rate limited'}},
     )
 
@@ -114,7 +115,7 @@ def _rate_limit_error() -> RateLimitError:
 def _server_error(status: int = 503) -> APIStatusError:
     return APIStatusError(
         'server error',
-        response=typing.cast(typing.Any, SimpleNamespace(status_code=status, headers={}, request=None)),
+        response=httpx.Response(status, request=httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': 'server error'}},
     )
 
@@ -122,7 +123,7 @@ def _server_error(status: int = 503) -> APIStatusError:
 def _bad_request(message: str) -> BadRequestError:
     return BadRequestError(
         message,
-        response=typing.cast(typing.Any, SimpleNamespace(status_code=400, headers={}, request=None)),
+        response=httpx.Response(400, request=httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': message}},
     )
 
@@ -321,7 +322,7 @@ async def test_malformed_json_consumes_exactly_one_attempt():
         reply = _responses_reply()
         content = SimpleNamespace(type='output_text', text='not json at all {', annotations=[])
         content.to_dict = lambda: {'type': content.type, 'text': content.text, 'annotations': content.annotations}
-        output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed')
+        output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed', phase=None)
         output.to_dict = lambda: {
             'type': output.type,
             'role': output.role,

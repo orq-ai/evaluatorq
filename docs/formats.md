@@ -158,7 +158,7 @@ Each row is one piece of an agent run and where every format keeps it. `none` me
 | File | `input_file` part | `input_file` part | text marker `[file: <name>]` | text |
 | Audio | none | text marker | audio part (ATIF v1.8) | `uri` part |
 | Model | none | `Response.model` | `step.model_name` | `gen_ai.response.model`; a different `gen_ai.request.model` goes to `extra.requested_model` |
-| Token usage | none | `Response.usage`: `input_tokens`, `output_tokens`, `cached_tokens`, `reasoning_tokens` | `metrics`: `prompt_tokens`, `completion_tokens`, `cached_tokens`, `extra.reasoning_tokens` | `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `reasoning.output_tokens` |
+| Token usage | none | `Response.usage`: `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `reasoning_tokens` | `metrics`: `prompt_tokens`, `completion_tokens`, `cached_tokens`, `extra.cache_write_tokens`, `extra.reasoning_tokens` | `gen_ai.usage.input_tokens`, `output_tokens`, `cache_read.input_tokens`, `reasoning.output_tokens` |
 | Cost | none | none (dropped, warned) | `metrics.cost_usd` | `gen_ai.usage.total_cost` |
 | Time | none | `Response.created_at` | `step.timestamp`, and start and end in `extra.invocation` | span `start_time` and `end_time` |
 | Finish reason | none | `status: incomplete` with `incomplete_details.reason` (`max_output_tokens` for `length`, `content_filter`); any other value in `metadata['atif_finish_reasons']` | `extra.finish_reasons` | `gen_ai.response.finish_reasons`; the output message's `finish_reason` holds the first |
@@ -184,7 +184,7 @@ The converters never call `uuid4`. Trace ids, span ids and call ids they have to
 
 ## Real Orq exports
 
-`OtelTrace.from_orq(spans)` takes the raw list of span dicts as Orq returns it (the `v3spans` list) and parses it into typed spans. It handles what real exports look like rather than what the semantic conventions describe: chat-shaped messages keyed by index, nested singular or plural message wrappers, the `chat-completion` operation name (read as `chat`), direct `gen_ai.input` and `gen_ai.output` messages on a root span, no `execute_tool` spans, and usage that lives only in the span summary. Orq's `agent` role is read as `assistant`. When a router trace root repeats the same chat input and output as one of its direct children, conversion reads that child once; other children remain separate calls.
+`OtelTrace.from_orq(spans)` takes the raw list of span dicts as Orq returns them (each span summary from `/v3/traces/{id}/spans` with its detail's `attributes` merged in) and parses it into typed spans. It handles what real exports look like rather than what the semantic conventions describe: chat-shaped messages keyed by index, nested singular or plural message wrappers, the `chat-completion` operation name (read as `chat`), direct `gen_ai.input` and `gen_ai.output` messages on a root span, no `execute_tool` spans, and usage that lives only in the span summary. Orq's `agent` role is read as `assistant`. When a router trace root repeats the same chat input and output as one of its direct children, conversion reads that child once; other children remain separate calls.
 
 Attribute values stay whole: supported message content is parsed into typed parts rather than flattened, so nothing in valid messages is lost on parse. Malformed messages or parts are skipped with a warning.
 

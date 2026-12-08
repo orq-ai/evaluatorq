@@ -1,9 +1,9 @@
 # Dashboard
 
 !!! note "The UI — FastHTML `eq dashboard`"
-    The combined `eq dashboard` documented here opens the report index for red-team, simulation and pairwise runs. Its canonical invocation scans a run directory and opens the multi-run FastHTML UI — `eq dashboard` (no path) browses the default stores, and `eq dashboard .evaluatorq/sim-runs` scopes to simulation. Passing a single JSON report file is an optional direct deep-link to that report.
+    The combined `eq dashboard` documented here opens the report index for red-team, simulation, pairwise and experiment runs. Its canonical invocation scans a run directory and opens the multi-run FastHTML UI — `eq dashboard` (no path) browses the default stores, and `eq dashboard .evaluatorq/sim-runs` scopes to simulation. Passing a single JSON report file is an optional direct deep-link to that report.
 
-evaluatorq ships a built-in web dashboard for browsing red-team, simulation and pairwise reports.  It is powered by **FastHTML** (a lightweight Python web framework) and served locally via **uvicorn**.  There is no external service dependency — everything runs on your machine.
+evaluatorq ships a built-in web dashboard for browsing red-team, simulation, pairwise and experiment reports.  It is powered by **FastHTML** (a lightweight Python web framework) and served locally via **uvicorn**.  There is no external service dependency — everything runs on your machine.
 
 The separate **Insights** sidebar page at `/insights` reads `.evaluatorq/insights-runs`, outside this report index. See the [Trace Insights guide](insights.md) for how to create and review those runs.
 
@@ -26,7 +26,7 @@ Prefer pip? Use `python -m pip install "evaluatorq[dashboard]"`, which installs 
 Launch it with `eq dashboard` (the `evaluatorq` and `eq` entry points are interchangeable):
 
 ```bash
-# Canonical — browse all default stores (red team + simulation + pairwise)
+# Canonical — browse all default stores (red team + simulation + pairwise + experiments)
 eq dashboard
 
 # Canonical — scope to the simulation run store
@@ -38,7 +38,9 @@ eq dashboard /path/to/my/reports
 # Optional direct deep-link — open a single report file
 eq dashboard .evaluatorq/runs/red-team_20260626_143024.json
 
-# Bind a custom host / port (default 127.0.0.1:8080); -p is short for --port
+# Bind a custom host / port (default 127.0.0.1:8080); -p is short for --port.
+# Without --port, a taken 8080 moves to the next free port and the startup line says which.
+# With --port, a taken port stops the command instead.
 eq dashboard --host 0.0.0.0 --port 8888
 
 # Enable “View Traces” links in reports. Use the workspace slug from the
@@ -48,7 +50,7 @@ ORQ_WORKSPACE=orq-research eq dashboard
 
 | Invocation | What it scans |
 |---|---|
-| `eq dashboard` | All three default stores: `.evaluatorq/runs` (red team), `.evaluatorq/sim-runs` (simulation), and `.evaluatorq/pairwise-runs` (pairwise) |
+| `eq dashboard` | All four default stores: `.evaluatorq/runs` (red team), `.evaluatorq/sim-runs` (simulation), `.evaluatorq/pairwise-runs` (pairwise), and `.evaluatorq/experiment-runs` (experiments) |
 | `eq dashboard <dir>` | Only that directory (e.g. `eq dashboard .evaluatorq/sim-runs`) |
 | `eq dashboard <file>.json` | Optional direct deep-link; prints that report's direct URL so you land straight on it |
 
@@ -68,7 +70,11 @@ The dashboard has separate **Traces** (`/traces`) and **Trace search** (`/find`)
 
 The **Compression inspector** compares a trace's complete readable conversation with the structured decision state derived from its canonical ATIF document. Use it to understand what the existing compression reducer keeps or omits; it does not answer a question, run inference, or change the source document.
 
-The preview reports plaintext and decision-state percentage reductions against the complete trace document serialized as compact JSON, including metadata and null fields. The baseline is uncapped and independent of the selected Original view. The decision state uses compact serialization rather than the pretty-printed display; plaintext counts the rendered text. A negative percentage means expansion. These character reductions are not token savings.
+The preview reports plaintext and decision-state percentage reductions against the complete trace document serialized as compact JSON, including metadata and null fields. The baseline is uncapped and independent of the selected Original view. The decision state uses compact serialization rather than the pretty-printed display; plaintext counts the rendered text. A negative percentage means expansion.
+
+Every bar and count in the preview is tokens, counted with OpenAI's `o200k_base` tokenizer (GPT-4o and GPT-5) from the `tiktoken` package in the `dashboard` extra. Other models split text differently, so their counts differ by some percent. The tokenizer downloads its vocabulary once on first use and caches it; when it cannot, for example on a first run without network access, the counts fall back to an estimate of 4 characters per token and the note under the bars says so. The limits in the knobs stay in characters, because the compressor cuts by characters.
+
+Above the counts, **Size by layer** draws one bar each for the full trace JSON, the readable view and the decision state, on one shared scale, so the bar lengths compare sizes. By default each bar is split by message type: system, user, assistant, reasoning, tool call and tool result, plus a light outlined segment for structure and metadata (JSON keys and escaping, trace metadata, entry headers and cut markers). Switch the bars to **Each message** to split each bar by message in conversation order instead, with neighbouring messages of one type sharing a segment; this shows where in a run the tokens sit, such as one very large tool result. Hover or focus a segment to see its token count, its share of the layer and, by type, how much of the same type in the full trace JSON it keeps; by message, the card names the message range and the start of its scrubbed source text. When the readable view's overall limit drops whole entries, that bar's split is estimated from the uncut view and its label says so. **How sizes are measured**, under the counts, opens these rules on the page.
 
 The setting is off by default. Turn on **Compression inspector** under **Settings → Advanced**; every Settings change saves as soon as you make it, a small notice in the corner confirms it, and the navigation link appears without a page reload. Then open it from the dashboard navigation. Start the dashboard with:
 
@@ -78,13 +84,13 @@ eq dashboard
 
 Choose **Orq trace ID** to fetch one trace using the dashboard's selected Orq account. The default search window is the last seven days; set both optional dates to search an older trace, with the end date including that full day. Trace IDs and dates are submitted by POST rather than placed in the URL.
 
-Choose **Local sessions** to search the configured Claude Code, Claude desktop, and Codex session folders. The list is limited to 50 sessions. Selecting one revalidates its `SessionRef` against the configured session roots before reading the session into the same canonical ATIF `TraceDocument` used by the Orq source.
+Choose **Local sessions** to search the configured Claude Code, Claude desktop, and Codex session folders. The list is limited to 50 sessions. Selecting one revalidates its `SessionRef` against the configured session roots before reading the session into the same canonical ATIF `TraceDocument` used by the Orq source. Once a trace is loaded, both pickers fold into one line naming the loaded trace or session; choose **Load a different trace** to open them again.
 
 The left pane is the **Original**, and **Original shows** picks what it is. **ATIF trajectory** (the default) is the canonical ATIF trajectory and trace metadata held for the trace, as pretty JSON with empty fields left out. **Raw source file** is the session file itself, as read from disk (Claude Code, Claude desktop or Codex JSONL); it is offered for local sessions only. **Readable text** is the Insights `full_conversation_view` rendering with the inspector's selected layout and de-noising options. It omits harness reminders and keeps every part whole by default. Every original is scrubbed of known sensitive values and escaped before display, cut to 2,000,000 characters with a visible note, and a raw session file is read up to 5,000,000 bytes with a note saying how much was shown. The source `TraceDocument` remains unchanged. The right pane is the **Output**, the structured state from the decision-state reducer, rendered as escaped JSON. The inspector fetches no image or other media URLs and makes no paid model call.
 
-The preview reports the characters of the shown original, the readable-source characters (the uncapped transcript), readable-view characters, source message count, serialized decision-state characters, omitted message count, and the active global cap. The global cap defaults to 500,000 characters and follows the saved model-input setting. The decision state has an 84,000-character cap, the input limit of the `typesafe/jev` models, and question-aware state-plus-question ceilings of 96,000 or 192,000 characters; this preview includes no question, so those question-aware ceilings are context, not a claim about a question payload that was never supplied. The readable JSON adds whitespace that is excluded from the compact serialized-state character count.
+The preview reports the tokens of the shown original, the readable-source tokens (the uncapped transcript), readable-view tokens, source message count, serialized decision-state tokens, omitted message count, and the active global cap in characters. The global cap defaults to 500,000 characters and follows the saved model-input setting. The decision state has an 84,000-character cap, the input limit of the `typesafe/jev` models, and question-aware state-plus-question ceilings of 96,000 or 192,000 characters; this preview includes no question, so those question-aware ceilings are context, not a claim about a question payload that was never supplied. The readable JSON adds whitespace that is excluded from the compact serialized-state token count.
 
-Once a trace is loaded, a form above the two panes exposes every compression knob in groups, each field showing its default. **Original shows** and **Wrap long lines** (off by default, applied to both panes instantly) sit above them. **Readable text** options apply only when the Original shows Readable text; they control the overall view limit, which message kinds are included (system, user, assistant, reasoning, tool inputs, tool results), the tool display mode (one line per call, or one line per run of calls without results), and the per-part limits, where `-1` keeps a part whole and a tool result limit of `0` leaves results out. **decision state** controls the global character cap, the decision state limit, a keep-whole length and an edge length for assistant, user, system and developer messages, tool call input and tool results, and which roles, tool calls and tool results are included. Each edge may be at most half its keep-whole length. Excluding tool calls drops their results too, and excluding tool results keeps the calls without them; excluded messages count in the omitted-message total. Scrubbing of known secrets is always on and cannot be turned off.
+Once a trace is loaded, a form above the two panes exposes every compression knob in groups. A field that differs from its default is marked with a teal dot and gets a **Reset** link that restores that one field; hovering the field shows its default. **Original shows** and **Wrap long lines** (off by default, applied to both panes instantly) sit above them; the compression knobs themselves are folded under **Compression settings**, whose summary counts the fields you changed and which opens on its own when any differ from their defaults. **Readable text** options apply only when the Original shows Readable text; they control the overall view limit, which message kinds are included (system, user, assistant, reasoning, tool inputs, tool results), the tool display mode (one line per call, or one line per run of calls without results), and the per-part limits, where `-1` keeps a part whole and a tool result limit of `0` leaves results out. **decision state** controls the global character cap, the decision state limit, a keep-whole length and an edge length for assistant, user, system and developer messages, tool call input and tool results, and which roles, tool calls and tool results are included. Each edge may be at most half its keep-whole length. Excluding tool calls drops their results too, and excluding tool results keeps the calls without them; excluded messages count in the omitted-message total. Scrubbing of known secrets is always on and cannot be turned off.
 
 The layout and de-noising switches below start **on in the inspector**. Outside it, `ReadableStyle()` and `DecisionOptions()` keep all these switches off: existing Insights and classifier production inputs remain unchanged. These switches change the preview, not the stored trace.
 
@@ -122,8 +128,9 @@ The dashboard auto-discovers JSON report files in the configured root directorie
 | Default store | Written by |
 |---|---|
 | `.evaluatorq/runs/*.json` | `red_team()` / `eq redteam run` |
-| `.evaluatorq/sim-runs/*.json` | `eq sim run` (auto-saves unless `--no-save`); `simulate()` only when called with `save=True` |
+| `.evaluatorq/sim-runs/*.json` | `eq sim run` (auto-saves unless `--no-save`); `simulate()` only when called with `save=SaveMode.FINAL` |
 | `.evaluatorq/pairwise-runs/*.json` | `PairwiseRun.save()` (see [Pairwise Judging](pairwise-judging.md#saving-a-run-and-viewing-it-in-the-dashboard)) |
+| `.evaluatorq/experiment-runs/*.json` | `evaluatorq()` only when called with `save=SaveMode.FINAL` (see [Saving a run locally](evaluation-reference.md#saving-a-run-locally)) |
 
 Each report gets a stable URL for the lifetime of its file, so links you share keep working.
 
@@ -134,6 +141,7 @@ Each report gets a stable URL for the lifetime of its file, so links you share k
 | Red team | `"pipeline"` key present |
 | Simulation | `"mode"` key present (`mode` wins over `pipeline`) |
 | Pairwise | `"judging"` key present |
+| Experiment | `"experiment_run_version"` key present |
 
 Files that cannot be parsed (invalid JSON) are silently skipped.  Files that parse but fail model validation appear in the index as **broken cards** with an error badge; their detail page shows a non-fatal error message instead of a traceback.
 
@@ -141,7 +149,7 @@ Files that cannot be parsed (invalid JSON) are silently skipped.  Files that par
 
 ## Landing
 
-`GET /` opens the combined dashboard: a stat band (total runs, per-surface counts, attack resistance), runs-by-type and attack-resistance breakdowns, findings by severity, token usage, and a **recent runs** list across both stores.  The left sidebar switches surface — **Red Team** and **Agent Sim** open filtered run lists at `?surface=…`, sorted by creation time (newest first). Drag its right edge to resize it (arrow keys also work when the edge has focus, and a double-click resets it), or collapse it with **⌘ B** (Ctrl B elsewhere); both settings are remembered in the browser.  Each run row drills into its report view; reports whose JSON is only partially valid surface an error badge instead of a traceback.  The **export** action on a report downloads the standalone self-contained HTML for offline sharing.
+`GET /` opens the combined dashboard: a stat band (total runs, per-surface counts, attack resistance), runs-by-type and attack-resistance breakdowns, findings by severity, token usage, and a **recent runs** list across both stores.  The left sidebar switches surface — **Red Team**, **Agent Sim**, **Pairwise** and **Experiments** open filtered run lists at `?surface=…`, sorted by creation time (newest first). Drag its right edge to resize it (arrow keys also work when the edge has focus, and a double-click resets it), or collapse it with **⌘ B** (Ctrl B elsewhere); both settings are remembered in the browser.  Each run row drills into its report view; reports whose JSON is only partially valid surface an error badge instead of a traceback.  The **export** action on a report downloads the standalone self-contained HTML for offline sharing.
 
 ### How attack resistance is counted
 
@@ -250,11 +258,11 @@ When the run was judged with tracing on, each comparison records the `trace_id` 
 
 **Filters.** The filter rail narrows the report, not only the list. Choose a winner, comparisons where judges split, comparisons with thrown-out votes, comparisons with a failed judge pass, or a single judge; the counts, trust signals, judges, performance and the Comparisons tab then describe only the matching comparisons. The verdict card always uses every comparison and says so, because most filters select rows by their outcome and a range computed on those rows would be meaningless. For the same reason, a filtered view retitles the trust table **Signals in these comparisons** and turns off its warning colours: a filter on thrown-out votes or split judges raises those rates by construction. A **Filtered view** banner states how many comparisons the tabs cover and offers **Show all**. Changing a filter keeps the open tab. A filter that matches nothing shows an empty state with the same reset.
 
-**Comparing two runs.** When a second pairwise run exists, the report header shows a compare control that treats the current run as A and lets you pick B. The compare page pairs comparisons by question text, shows both verdicts side by side with the agreement between judges, and lists every matched comparison with those whose winner changed first. Both verdict charts plot side B's win rate and its 95% range on the same axis, so a lead that reversed between runs shows on opposite sides of 50%. Each comparison links to the same row in that run's report. Questions that appear in only one run are counted, not listed. A run that cannot be loaded returns an error instead of an empty page.
+**Comparing two runs.** When a second pairwise run exists, there are two ways in. On the runs list, tick two runs and click **Compare selected**. On a report, **⇄ Compare** in the top-right corner of the header suggests earlier runs and lists every other run below them. Either way the older run is A and the newer is B, so a fix that worked reads as an improvement. A run is suggested when its name matches once case and a trailing version or date are dropped, or, when no name matches, when it used the same pair of side labels (`gpt vs claude`). Runs that kept the default labels `A` and `B` only match by name; the [Agent Sim section](#sim-compare) lists what counts as a default name. The compare page pairs comparisons by question text, shows both verdicts side by side with the agreement between judges, and lists every matched comparison with those whose winner changed first. Both verdict charts plot side B's win rate and its 95% range on the same axis, so a lead that reversed between runs shows on opposite sides of 50%. Each comparison links to the same row in that run's report. Questions that appear in only one run are counted, not listed. A run that cannot be loaded returns an error instead of an empty page.
 
 The changed tag compares the outcome slot (`A`, `B`, `tie` or `inconclusive`), not the side's display name. Renaming a side alone does not count as a changed winner. Keep the same systems assigned to A and B across runs when interpreting this tag; swapping their slots changes its meaning. Labels that collide with each other or with `tie` or `inconclusive` are qualified with their slot in the comparison table.
 
-In the run lists, a pairwise run's headline names the leader and its share of decided comparisons, for example `40 comparisons · prompt-v3 leads 62%`, or `even` when the sides won equally. When the lead's 95% range still includes 50%, the headline adds `· too close`, matching the report's verdict. Its Score column is the **called rate**, the share of comparisons ending in a win or tie rather than inconclusive, or `1 - inconclusive_rate`. Mean inter-judge agreement reads like the more natural choice but is a modal vote share, so it is quantized by panel size: against the shared `≥ 0.80` threshold it silently means "unanimous" for three judges and "four of five" for five, and it is undefined for a single-judge run. Every surface's Score column names its own metric on hover.
+The **Pairwise** run list uses the same layout as Red Team and Agent Sim: a strip with total comparisons, the called rate, the number of distinct judges and total spend, then one row per run with the two compared sides, decided comparisons out of the total, the called rate, the comparison count and cost. On the combined Dashboard list, a pairwise run's headline names the leader and its share of decided comparisons, for example `40 comparisons · prompt-v3 leads 62%`, or `even` when the sides won equally. When the lead's 95% range still includes 50%, the headline adds `· too close`, matching the report's verdict. Its Score column is the **called rate**, the share of comparisons ending in a win or tie rather than inconclusive, or `1 - inconclusive_rate`. Mean inter-judge agreement reads like the more natural choice but is a modal vote share, so it is quantized by panel size: against the shared `≥ 0.80` threshold it silently means "unanimous" for three judges and "four of five" for five, and it is undefined for a single-judge run. Every surface's Score column names its own metric on hover.
 
 ### Additional red team charts
 
@@ -361,7 +369,7 @@ Click a row to expand the evaluator's verdict, its reasoning, and the full messa
 
 ## Reading a simulation run
 
-Runs are saved to `.evaluatorq/sim-runs/<name>_<timestamp>.json` — automatically by `eq sim run` (unless you pass `--no-save`), and by `simulate()` when called with `save=True`. `eq dashboard` browses those files locally, no external service:
+Runs are saved to `.evaluatorq/sim-runs/<name>_<timestamp>.json` — automatically by `eq sim run` (unless you pass `--no-save`), and by `simulate()` when called with `save=SaveMode.FINAL`. `eq dashboard` browses those files locally, no external service:
 
 ```bash
 uv add "evaluatorq[dashboard]"
@@ -371,7 +379,7 @@ eq dashboard .evaluatorq/sim-runs  # scope to simulation runs
 ```
 
 !!! warning "The Python examples above don't save by default"
-    `simulate()` and `generate_and_simulate()` default to `save=False`, so a script copy-pasted from earlier on this page leaves the dashboard empty. Pass `save=True`, or drive the run from the CLI (`eq sim run`), which saves unless you pass `--no-save`.
+    `simulate()` and `generate_and_simulate()` default to `save=SaveMode.NONE`, so a script copy-pasted from earlier on this page leaves the dashboard empty. Pass `save=SaveMode.FINAL`, or drive the run from the CLI (`eq sim run`), which saves unless you pass `--no-save`.
 
 What follows walks the dashboard the way you'd read a finished run: land, pick the run, then work down the report tabs from headline to transcript. The screenshots come from one example run — 10 personas × 5 scenarios against a refund agent — so your own numbers will differ. [Filters](#filters), [trace links](#orq-trace-links) and [downloads](#downloads) are documented above. For the simulation concepts behind these numbers, see the [Agent Simulation guide](guides/agent-simulation.md).
 
@@ -379,13 +387,13 @@ What follows walks the dashboard the way you'd read a finished run: land, pick t
 
 `eq dashboard` opens on a cross-surface overview: jobs run, spend, tokens and the red team / agent sim split across every stored run. Agent simulation sits next to red teaming in the left rail.
 
-Zeros everywhere and an empty rail mean no report files were found, not that the run failed — the usual cause is the `save=False` default in the warning above. Launch `eq dashboard` from the directory holding `.evaluatorq/`.
+Zeros everywhere and an empty rail mean no report files were found, not that the run failed — the usual cause is the `save=SaveMode.NONE` default in the warning above. Launch `eq dashboard` from the directory holding `.evaluatorq/`.
 
 ![The dashboard landing page: jobs run, spend, tokens and run mix across all stored runs.](assets/dashboard/sim-01-landing.png){ .dashboard-shot }
 
 ### 2. Agent Sim — pick a run { #sim-run-list }
 
-**Agent Sim** shows goal completion, simulations run, average turns and total recorded spend in one summary strip. Pricing coverage appears beneath the spend when some calls have no recorded cost. Each run lists its target, goals achieved over total conversations, goal-completion percentage, conversation count and cost. Errors are called out separately; a run where every conversation errored has no goal verdict. Goal completion includes errors in the total conversation count. Open a report and use **Compare with** to [compare two runs](#sim-compare).
+**Agent Sim** shows goal completion, simulations run, average turns and total recorded spend in one summary strip. Pricing coverage appears beneath the spend when some calls have no recorded cost. Each run lists its target, goals achieved over total conversations, goal-completion percentage, conversation count and cost. Errors are called out separately; a run where every conversation errored has no goal verdict. Goal completion includes errors in the total conversation count. Tick two runs and click **Compare selected**, or open a report and use **⇄ Compare**, to [compare two runs](#sim-compare).
 
 ![The Agent Sim run list: goal completion, simulations run, average turns and total spend.](assets/dashboard/sim-02-run-list.png){ .dashboard-shot }
 
@@ -433,7 +441,14 @@ Click a row to open the conversation: required and prohibited criteria with thei
 
 ### 9. Compare — did the fix work { #sim-compare }
 
-Pick a second run in **Compare with** to see what changed between two runs. The current run is A and the one you pick is B. Run A is drawn in grey and run B in dark ink; green and red always mean better and worse.
+There are two ways to open a comparison. Both make the older run A and the newer run B, matching how the page reads regressions and improvements:
+
+- **From the runs list.** Tick two runs and click **Compare selected**. The button stays disabled until exactly two are ticked. Ticks do not carry over between pages of the list, so to compare runs far apart in time, open the newer one and use its **⇄ Compare** menu, which searches every run. Errored runs have no checkbox.
+- **From a report.** Click **⇄ Compare** in the top-right corner of the header. The menu first suggests up to three earlier runs, newest first, then offers every other run under **Any other run**, in a searchable list that shows each run's date and headline score.
+
+A run is suggested when its name matches the current run's once case and a trailing version or date are dropped, so `checkout-agent v3` suggests `checkout-agent v2` and `checkout-agent-2026-11-18`. Only when no name matches does the menu fall back to earlier runs that tested the same agent. A bare number after `-` or `.` is kept, so `gpt-4` and `gpt-5` stay different names. Default names such as `sim` or `simulation-20261118-143000-ab12cd34` never match by name, so those runs get only same-agent suggestions. A run with no single known agent (none recorded, or more than one) gets no same-agent suggestions. When neither rule finds a run, the menu shows only **Any other run** with its **Compare** button.
+
+Run A is drawn in grey and run B in dark ink; green and red always mean better and worse.
 
 The page opens on what changed: how many conversations regressed (goal met in A, missed in B), how many improved (missed in A, met in B), how many changed because one run errored and the other did not, how far the goal rate moved, and the scorer other than `goal_achieved` that moved most. Click a line to show only those conversations in the table; the line then reads **Showing these**, and a second click goes back to the default. Below it, number tiles show B's value with `A → B` and the change, and two panels show goal outcomes (and how conversations ended, when they ended in more than one way) as stacked bars per run, and each scorer and turn-quality mean side by side. Click a goal outcome or a way of ending, in a bar or its legend, to filter the page to it, and click it again to drop that filter. When the runs cover more than one persona or scenario, a **Where it changed** heatmap shows how the goal rate moved for each persona and scenario, green for better and red for worse; click a cell to filter the page to that persona and scenario. A scenario named in a headline line is a link that filters to it too. A scorer only one run measured reads `n/a`, never zero, and a scorer that failed on every conversation of a run reads `failed`. Goal rate, average goal score and error counts are computed the same way as in each run's own report, so errored conversations count in the denominator.
 
@@ -443,7 +458,7 @@ The filter rail applies to the whole page. A pair stays when either run's conver
 
 The **Target cost / conv.** tile divides each run's target agent cost by the conversations that reported target usage, so a run where a few conversations reported nothing does not look cheaper than it is; hover it to see how many of each run's conversations count. When the two runs have usage from a different number of conversations, the tile says so and its change stays grey, because the averages cover different conversations. A run that recorded no target usage reads `unknown` with an `n/a` change, and a cost from partly priced calls reads **lower bound**.
 
-Run-level numbers always compare. For a per-conversation diff, the runs must share the same `(persona, scenario)` pairs; a low match rate shows a warning in the header. Reuse the same personas and scenarios across runs (see [Replay stored datapoints](guides/agent-simulation.md#replay-stored-datapoints)) and you get the per-conversation comparison needed for a regression gate.
+Run-level numbers always compare. For a per-conversation diff, the runs must share the same `(persona, scenario)` pairs; a low match rate shows a warning in the header. Reuse the same personas and scenarios across runs (see [Replay stored datapoints](guides/simulation-replay.md#replay-stored-datapoints)) and you get the per-conversation comparison needed for a regression gate.
 
 ![Comparing two runs of a refund agent: nine conversations regressed and five improved, the goal rate fell 8 points, with number tiles, outcome bars and scorer means for both runs, and the filter rail on the right.](assets/dashboard/sim-09-compare.png){ .dashboard-shot }
 
@@ -452,16 +467,40 @@ Run-level numbers always compare. For a per-conversation diff, the runs must sha
 
 ---
 
+## Reading an experiment run
+
+An **experiment run** is one call to `evaluatorq()` saved with `save=SaveMode.FINAL`: every data point, the output of each job that ran on it, and the score each evaluator gave that output. Open one from the **Experiments** run list when you want to see which evaluator a run did badly on and which rows caused it, without uploading anything to Orq.
+
+```bash
+eq dashboard .evaluatorq/experiment-runs  # scope to experiment runs
+```
+
+The run list scores each run by its **pass rate**: the share of evaluator scores that set `pass` and passed, across every evaluator. A run whose evaluators never set `pass` has no score rather than an invented one, because each evaluator's average is on its own scale (0 to 1, 1 to 5, a raw count) and no single average reads against one threshold. A run is marked errored when every row errored, counting rows the way the report's errored row count does: one row per job result, plus one for each data point that failed before any job ran.
+
+The run list opens with four figures across every saved run: the pooled pass rate, the number of datapoints, errored rows out of all rows, and evaluator spend. Each run row then shows its jobs, errored rows, pass rate, row count and evaluator cost.
+
+The report page reads like the Insights page. A status line under the title carries the start time, duration, datapoint and job-result counts, judge tokens and cost, and an amber chip when rows errored. Headline rows follow: the pass rate across evaluators, the weakest evaluator when more than one sets `pass`, and the errored row count. The **Filters** rail on the right narrows the report to datapoints that ran or errored (**Status**), or to those an evaluator failed (**Failed on**); every figure on the page then counts only the datapoints shown, and the bar above the headlines says how many that is.
+
+- **Evaluators.** One row per evaluator: its pass rate on a bar with the passed and pass-setting counts, and its average over numeric scores. Errored and non-numeric scores are noted under the name. An errored score counts in neither the average nor the pass rate, so check that note before trusting a high average.
+- **Run details.** Run id, dataset id, start and end time, duration and the evaluatorq version that wrote the file.
+- **Rows.** One row per job result. Inputs and outputs longer than 160 characters are shortened in the cell; click the cell to read the full text. A job that raised, or a data point that failed before any job ran, is tinted red with its error in the Output column and an `error` status. Hover a score to read the evaluator's explanation.
+
+The **judge tokens** count is the tokens your evaluators reported through `EvaluationResult.token_usage`; an evaluator that reports none adds nothing, and neither does one that raised, because a raising scorer returns no result to read usage from. The landing page's spend and token totals include this figure. It never includes your target calls: a job that returns an `AgentResponse` keeps its `usage` in the saved output, but the dashboard does not total it.
+
+![An experiment run: a status line with five data points and one errored row, headlines for a 75% pass rate and the errored row, the filter rail, per-evaluator pass rates and averages, and a row table.](assets/dashboard/experiment-report.png){ .dashboard-shot }
+
+---
+
 ## Downloads
 
 Every report page includes a download sidebar with export links:
 
-| Format | Red team | Simulation | Pairwise |
-|---|---|---|---|
-| HTML (standalone, self-contained) | yes | yes | yes |
-| Markdown | yes | yes | — |
-| CSV (filtered result rows) | yes | — | yes |
-| JSON (filtered result rows) | yes | yes | yes |
+| Format | Red team | Simulation | Pairwise | Experiment |
+|---|---|---|---|---|
+| HTML (standalone, self-contained) | yes | yes | yes | yes |
+| Markdown | yes | yes | — | — |
+| CSV (filtered result rows) | yes | — | yes | yes |
+| JSON (filtered result rows) | yes | yes | yes | yes |
 
 Simulation and red-team HTML downloads open with a compact report brief: tested scope, outcome and coverage counts, and up to three priority findings linked to their evidence. The findings show recorded recommendations or existing framework guidance when available; missing recommendations stay explicit. Every available dashboard tab follows as a numbered section, with chart-reading notes and links back to the brief. Configuration and usage appear in closed appendix disclosures at the end. The file embeds its styles, fonts, charts and recorded evidence, so it opens without the dashboard server or an internet connection. Conversation and attack details are embedded in foldable rows that are closed by default, with local links from summary tables to their summaries. Open a row to read the complete transcript. Printing includes the evidence rows and appendix disclosures you have opened; closed disclosures retain only their summaries. A notice in the printout explains this limit. Recommendations retain their recorded applied status; applying changes, fetching live agent details and comparing runs remain dashboard actions.
 
@@ -469,12 +508,65 @@ Red-team rates use evaluated attacks as their denominator. The Overview shows ev
 
 HTML downloads render the full, unfiltered saved report. For simulation, the saved run supplies the captured agent details, target, model, maximum turns, recommendations and whole-run token usage when recorded. Missing fields in older runs stay unavailable. Transcripts are included in full, so a large run produces a larger file. CSV and JSON downloads continue to contain the filtered result rows.
 
+The experiment CSV writes one row per job result with the full input, output and error text, and one column per evaluator holding its score, or `error: <message>` when the evaluator failed.
+
 The pairwise CSV writes one row per comparison: the question, the consensus winner, and each judge's vote as its own column, all resolved to the run's side labels rather than the bare `A` / `B` slot letters.
 
 Download links respect the currently active filter state — the CSV/JSON exports contain only the rows visible in the filtered report body.
+
+## Pareto Frontier { #models }
+
+The **Pareto Frontier** page (`/models`) plots every model in the Orq catalogue as one dot, score against a blended price, and joins the models nothing beats with an orange line: the Pareto frontier. It reads the live catalogue, so it needs the same Orq account as trace search. Without one, the sidebar item is greyed out and the page says how to connect.
+
+Answer cards above the chart give up to three quick answers, each for the models on the frontier. Each card names its model and carries a small sketch of the frontier with that model's dot marked in the card's colour:
+
+| Card | What it shows |
+|---|---|
+| **Best score** | The highest score, with that model and its value on the x axis. |
+| **Highest intelligence per $** | The highest **Score per $**, such as `630 per $`, with that model, its score and its price. Below 10 it keeps one decimal, such as `0.4 per $`. On a domain index it names that index, such as **Highest Legal score per $**. Shown only when the x axis is price. |
+| **Balanced** | On the price axis, the frontier model at the knee between the **Highest intelligence per $** and **Best score** models: draw a straight line between those two on the chart, and it is the frontier model furthest above that line. Up to it, more money buys a lot of score; after it, little. It shows the model's score, price and Score per $. When no frontier model sits above the line, the frontier has no sweet spot and the third card is the cheapest one below instead. |
+| **Cheapest at score ≥ *minimum score*** | The cheapest frontier model that clears the minimum score, such as **Cheapest at score ≥ 10** on the default page. With the minimum score at `0` it reads plain **Cheapest**. On the speed axes it reads **Fastest at score ≥ *minimum score*** or **Quickest first token at score ≥ *minimum score***. Shown only when there is no **Balanced** card, and hidden when it names the same model as another card. |
+
+**Score per $** is the points a model scores above the minimum score, divided by its blended price: `(score - minimum score) / price`. A model exactly at the minimum score gets 0, and with the minimum score at `0` it is the plain score per dollar. It is the same number as the `Score per $` column of `eq models pareto` (see [Model Pareto frontier](model-pareto.md#the-frontier-in-one-command)).
+
+![Pareto Frontier page on the default agentic price mix and minimum score of 10: the Best score and Highest intelligence per $ cards above the chart, each sketching the frontier with its model marked, and estimated scores drawn as rings](assets/dashboard/models-01-frontier.png)
+
+Filled dots are measured scores and rings are scores Orq estimated; the legend above the chart names both. In the table an estimated score carries a tilde, such as `~38.3`. Tick **Score per $ lines** in **More filters** to draw faint dashed guide curves on the price axis, each labelled with its Score per $, such as **50 per $**. Every model on one curve has the same Score per $, so a dot above a curve gives more score per dollar than the curve's label. The page draws every round value (1, 2, 5, 10, 20, 50 and so on) inside the range of the plotted models, up to eight; on a wider range it thins them to eight spread across it. The other x axes have no guides, because Score per $ is defined only against price.
+
+The controls above the chart. Every change is kept in the page address, and the browser remembers the last one: opening the page without settings in its address, from the sidebar for example, brings back the filters you used last. The memory is a cookie in this browser, so it does not follow you to another browser or machine. **Reset filters**, at the end of the line under the controls, forgets them and goes back to the defaults.
+
+| Control | What it does | Default |
+|---|---|---|
+| **Score** | Intelligence or a domain index such as legal. Lists only the indices at least one loaded model has a score on. | Intelligence |
+| **X axis** | Price, output speed or time to first token. | Price |
+| **Price mix** | **Agentic: 7:2:1 cached** (7 parts cache read, 2 parts fresh input, 1 part output) or **List: 3:1 input/output**. Greyed out on the other x axes. | Agentic |
+| **Lab** | Plots the models of the labs you tick: the company that made the model, such as `openai` or `alibaba`, whichever host serves it. Type in its search box to narrow the list. Ticking every lab, or none, plots them all, and the page address then carries no lab list, so models that **Include disabled models** adds still show. | All labs |
+| **Include disabled models** | On the toolbar. Adds models switched off in the workspace, tagged **disabled** in the table. When the dashboard's Orq sign-in may manage the workspace's models, every row gets an on/off switch at the right of its model cell instead of the tag, with or without this filter, teal when the model is enabled; turn the filter on to reach a disabled model's switch. One click switches the model for the whole workspace, and a second click switches it back. A sign-in through the Orq CLI (`orq auth login`) qualifies when you are a workspace admin; an API key qualifies when Orq lets it list the workspace users, so a key that may switch models but not read users sees no switches (ENG-3656). If the check itself fails, the summary says **Model switches hidden** and why. If Orq refuses a switch, the row says why. The page keeps the catalogue for a minute and the answer to whether to draw the switches for half an hour (a no for a minute), so a filter change does not wait on Orq; every click checks your rights again before it switches anything; a model switched on or off in the Orq web app can take up to a minute to show here, while a switch on this page shows at once. | Off |
+| **More filters** | The last button on the toolbar. Opens the five settings below. A number on the button counts how many of them differ from their default; the **Minimum score** readout turns teal under the same rule. A click outside the panel, or Escape, closes it, as it does the **Lab** list. | Closed |
+| **Reasoning level** | In **More filters**. Scores intelligence at one reasoning effort. Greyed out on a domain index. | Each model's default |
+| **Minimum score** | In **More filters**, a slider from 0 to 100. Hides models scoring below it on the chosen score; `0` plots every model. It is also the floor that Score per $ counts from. | 10 |
+| **Frontier only** | In **More filters**. Trims the table to the frontier models. | Off |
+| **Hide estimated scores** | In **More filters**. Drops the rings, which are scores Orq estimated rather than measured. | Off |
+| **Score per $ lines** | In **More filters**, on the price axis only. Draws the dashed Score per $ guide curves. | Off |
+
+For your own price ratio, add `?mix=7:1:1:1` (cache read : cache write : fresh input : output) to the page address; it appears in the **Price mix** picker as **Custom**. A value the page cannot read, in `?mix=` or `?min_score=`, silently falls back to the default, so check that the axis title names the blend you asked for. The axis title and the table header always name the blend in use.
+
+The summary line under the controls counts the frontier, the dominated models, the models not plotted and how many of those the minimum score hid. Set the minimum score to `0` when a model you expected is missing.
+
+The table below the chart lists every plotted model with its prices and, for a dominated model, the frontier model that beats it. On the price axis it has a **Score per $** column; click its header to rank the models by it. Click any column header to sort. Contributor listings (see [Model Pareto frontier](model-pareto.md#one-dot-per-model)) sit last, under **Excluded**, with an **excluded** tag whose tooltip gives the reason; they are not on the chart and are never compared. To check one model, find its row: **Beaten by** names the model that beats it, and the page has no single-model view, which `eq models pareto --model` gives. On a blend with a cache-read share it adds a **Cache read $/1M** column. An **AA** tag in that column marks a rate taken from the Artificial Analysis price because the host lists none, and an **input** tag marks a card with no cache price, billed at the input rate. The summary line counts the tagged models, and on a custom mix with a write share the count includes cache-write fallbacks, which the page has no column for. Filtering to the alibaba lab shows four Qwen models billed at the input rate:
+
+![Pareto Frontier page filtered to alibaba, scrolled to the table: four Qwen rows tag their cache-read rate with input](assets/dashboard/models-03-fallback.png)
+
+On a domain index such as legal, Artificial Analysis has scored fewer models, so the chart is sparser:
+
+![Pareto Frontier page on the legal index: fewer models carry a legal score, so most models are not plotted](assets/dashboard/models-02-legal.png)
+
+The page and `eq models pareto` compute the same thing. What the frontier means, how the blend works and where it misleads is in [Model Pareto frontier](model-pareto.md#the-price-axis).
 
 ## Where to next
 
 - **[Red Teaming](guides/red-teaming.md)** — generate the red-team reports the dashboard browses.
 - **[Agent Simulation](guides/agent-simulation.md)** — generate simulation reports.
+- **[Evaluation Reference](evaluation-reference.md#saving-a-run-locally)** — save `evaluatorq()` experiment runs for the dashboard.
 - **[CLI Reference](cli-reference/overview.md)** — the `eq dashboard` command and options.
+- **[Model Pareto frontier](model-pareto.md)** — the frontier behind the Pareto Frontier page, from the CLI and Python.

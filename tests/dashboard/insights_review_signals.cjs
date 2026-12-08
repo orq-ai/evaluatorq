@@ -109,7 +109,7 @@ const noFlags = component.render({report: {results: {
   unknown: {group: 'D', value: null},
 }}});
 assert.doesNotMatch(noFlags, /data-signal-focus=/);
-assert.match(noFlags, /No flagged L4 signals|No signals were recorded|No signal flags|No flags/i);
+assert.match(noFlags, /No signals flagged|No signals were recorded|No signal flags|No flags/i);
 assert.match(noFlags, /unknown/);
 
 const missingValuePanel = new Document(component.render({report: {results: {missing: {group: 'B', value: null}}}}));
@@ -117,7 +117,7 @@ assert.equal(missingValuePanel.querySelector('.eq-result-value').textContent, 'N
   'the primary result keeps an absent value distinct from an explicit no-basis reason');
 
 const emptyPanel = component.render({report: {results: {}}});
-assert.match(emptyPanel, /No flagged L4 signals|No signals were recorded|No signal flags|No flags/i);
+assert.match(emptyPanel, /No signals flagged|No signals were recorded|No signal flags|No flags/i);
 const missingPanel = component.render({report: null});
 assert.match(missingPanel, /Signals were not measured for this trace/);
 
@@ -193,7 +193,7 @@ vm.createContext(context);
 vm.runInContext(source.slice(start, end), context);
 
 const legacy = context.signalsPanel({has_signals: true, has_signal_details: false, signals: {results: {}}});
-assert.match(legacy, /No flagged L4 signals|No signals were recorded|No signal flags|No flags/i);
+assert.match(legacy, /No signals flagged|No signals were recorded|No signal flags|No flags/i);
 assert.match(legacy, /L4/);
 
 const summary = {

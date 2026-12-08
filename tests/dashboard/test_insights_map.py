@@ -507,6 +507,7 @@ def test_cluster_detail_returns_content_for_existing_detail_panel():
 def test_dimensions_has_no_map_and_map_tab_shows_missing_coordinate_state():
     run = _map_run()
     markup = insights_views.dimensions(run)
+    assert '<option value="intent">Intent</option>' in markup
     assert 'data-insights-view' not in markup
     assert 'data-map-url=' not in markup
     assert 'data-map-url=' in insights_views.map_tab(run)
