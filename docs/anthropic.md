@@ -139,7 +139,7 @@ Sampling settings are sent only when you set them: `temperature` and `top_p` are
 
 On SDK 2.x, a client evaluatorq builds from `ANTHROPIC_API_KEY` has the SDK's own OpenTelemetry spans turned off, because evaluatorq's `chat <model>` span already carries the token usage. If any `ANTHROPIC_OPEN_TELEMETRY*` variable is set, evaluatorq leaves the SDK's spans as that variable configures them. A client you pass in keeps whatever you built it with, and the SDK's default is spans on.
 
-Whenever the SDK's spans are on and `opentelemetry` is installed, evaluatorq logs one warning per client: traces then show a second LLM span under each `chat <model>` span, and anything that sums token usage across spans counts those tokens twice. Turn the SDK's spans off when you build the client:
+When evaluatorq is tracing (`ORQ_API_KEY` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set and `ORQ_DISABLE_TRACING` is not) and a client you pass in has the SDK's spans on, evaluatorq logs one warning for that client: traces then show a second LLM span under each `chat <model>` span, and anything that sums token usage across spans counts those tokens twice. Without evaluatorq tracing there is no `chat <model>` span to duplicate, so there is no warning. A client evaluatorq builds never warns, because its spans are on only when you set an `ANTHROPIC_OPEN_TELEMETRY*` variable yourself. Turn the SDK's spans off when you build the client:
 
 ```python
 from anthropic import AsyncAnthropic

@@ -153,29 +153,36 @@ def _sdk_span_warnings(build: Any) -> list[str]:
     return [line for line in seen if 'OpenTelemetry span' in line]
 
 
-def _skip_without_sdk_spans() -> None:
-    import importlib.util
+def _sdk_spans_setup(monkeypatch: pytest.MonkeyPatch, *, tracing: bool = True) -> None:
+    """Skip on SDK 0.x, clear the SDK's telemetry variables, and turn evaluatorq tracing on or off."""
     import inspect
+    import os
 
     from anthropic import AsyncAnthropic
 
     if 'open_telemetry' not in inspect.signature(AsyncAnthropic.__init__).parameters:
         pytest.skip('anthropic SDK 0.x has no spans of its own')
-    if importlib.util.find_spec('opentelemetry') is None:
-        pytest.skip('the SDK records no spans without opentelemetry')
+    for name in [n for n in os.environ if n.startswith('ANTHROPIC_OPEN_TELEMETRY')]:
+        monkeypatch.delenv(name)
+    for name in ('ORQ_API_KEY', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'ORQ_DISABLE_TRACING'):
+        monkeypatch.delenv(name, raising=False)
+    if tracing:
+        monkeypatch.setenv('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://localhost:4318')
 
 
 def test_injected_anthropic_client_with_sdk_spans_on_warns_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    _skip_without_sdk_spans()
+    _sdk_spans_setup(monkeypatch)
     from anthropic import AsyncAnthropic
 
-    monkeypatch.delenv('ANTHROPIC_OPEN_TELEMETRY', raising=False)
+    from evaluatorq.anthropic import wrap_anthropic_client
+
     raw = AsyncAnthropic(api_key='sk-ant-test')
 
     def build() -> None:
         as_llm_client(raw)
         as_llm_client(raw)
         as_llm_client(raw).with_options(timeout=5)
+        wrap_anthropic_client(raw)
 
     warnings = _sdk_span_warnings(build)
     assert len(warnings) == 1
@@ -183,11 +190,21 @@ def test_injected_anthropic_client_with_sdk_spans_on_warns_once(monkeypatch: pyt
     assert 'open_telemetry=False' in warnings[0]
 
 
+def test_injected_anthropic_client_does_not_warn_without_evaluatorq_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no evaluatorq span there is nothing for the SDK's span to duplicate."""
+    _sdk_spans_setup(monkeypatch, tracing=False)
+    from anthropic import AsyncAnthropic
+
+    raw = AsyncAnthropic(api_key='sk-ant-test')
+    assert raw.open_telemetry['traces']['enabled'] is True
+    assert _sdk_span_warnings(lambda: as_llm_client(raw)) == []
+
+
 @pytest.mark.parametrize('how', ['option', 'env'])
 def test_injected_anthropic_client_with_sdk_spans_off_does_not_warn(
     monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    _skip_without_sdk_spans()
+    _sdk_spans_setup(monkeypatch)
     from anthropic import AsyncAnthropic
 
     if how == 'env':
@@ -198,9 +215,14 @@ def test_injected_anthropic_client_with_sdk_spans_off_does_not_warn(
     assert _sdk_span_warnings(lambda: as_llm_client(raw)) == []
 
 
-def test_anthropic_branch_does_not_warn_about_sdk_spans(monkeypatch: pytest.MonkeyPatch) -> None:
-    _skip_without_sdk_spans()
-    _only_env(monkeypatch, ANTHROPIC_API_KEY='sk-ant-test')
+@pytest.mark.parametrize('sdk_env', [{}, {'ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE': 'content'}])
+def test_anthropic_branch_does_not_warn_about_sdk_spans(
+    monkeypatch: pytest.MonkeyPatch, sdk_env: dict[str, str]
+) -> None:
+    """A client evaluatorq builds either has the spans off, or has them on because the user configured them."""
+    _sdk_spans_setup(monkeypatch)
+    _only_env(monkeypatch, ANTHROPIC_API_KEY='sk-ant-test', **sdk_env)
+    monkeypatch.setenv('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://localhost:4318')
     assert _sdk_span_warnings(resolve_llm_client) == []
 
 
