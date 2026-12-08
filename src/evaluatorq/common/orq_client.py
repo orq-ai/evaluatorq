@@ -20,8 +20,10 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
+from urllib.parse import quote
 
+import httpx
 from loguru import logger
 
 from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL, env_raw
@@ -61,6 +63,37 @@ def resolve_orq_client(api_key: str | None = None, base_url: str | None = None) 
         raise ImportError(_INSTALL_HINT) from e
 
     return Orq(api_key=key, server_url=base_url or orq_server_url())
+
+
+def agent_workspace_id(client: Any, agent_key: str) -> str | None:
+    """The workspace UUID of an Orq agent, or ``None`` when it cannot be read.
+
+    The API still returns ``workspace_id`` on ``GET /v2/agents/{key}``, but the SDK's agent model dropped the
+    field in orq-ai-sdk 4.12, so this reads the raw response with the client's own host, key and HTTP client.
+    A client that authenticates through hooks (the CLI OAuth login) has no key here and gets ``None``.
+    """
+    config = getattr(client, 'sdk_configuration', None)
+    security = getattr(config, 'security', None)
+    if callable(security):
+        security = security()
+    api_key = getattr(security, 'api_key', None)
+    http = getattr(config, 'client', None)
+    if config is None or http is None or not isinstance(api_key, str) or not api_key:
+        return None
+    base_url = config.get_server_details()[0].rstrip('/')
+    try:
+        response = http.get(
+            f'{base_url}/v2/agents/{quote(agent_key, safe="")}',
+            headers={'Authorization': f'Bearer {api_key}'},
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.debug(f'Could not read the workspace of agent {agent_key!r}: {exc}')
+        return None
+    value = payload.get('workspace_id') if isinstance(payload, dict) else None
+    return value if isinstance(value, str) and value else None
 
 
 async def close_orq_client(client: Orq) -> None:
