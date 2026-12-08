@@ -693,6 +693,15 @@ def test_check_pass_failures_default_is_a_strict_ci_gate(results: list[DataPoint
     assert check_pass_failures(results) is failed
 
 
+def test_check_pass_failures_counts_an_error_with_an_empty_message():
+    """``str(AssertionError())`` is ``''``, and that is still an error."""
+    assert check_pass_failures([_gate_row(job_error='')]) is True
+    assert check_pass_failures([_gate_row(row_error='')]) is True
+    empty = EvaluatorScore(evaluator_name='judge', score=EvaluationResult(value=''), error='')
+    assert check_pass_failures([_gate_row(scores=[empty])]) is True
+    assert check_pass_failures([_gate_row(scores=[empty])], required_evaluators=['judge'], treat_errors_as_failure=False) is True
+
+
 def test_check_pass_failures_lenient_mode_keeps_the_old_behaviour():
     assert check_pass_failures([], treat_errors_as_failure=False) is False
     assert check_pass_failures([_gate_row(job_error='target raised')], treat_errors_as_failure=False) is False
@@ -705,6 +714,7 @@ def test_check_pass_failures_fails_a_row_missing_a_required_evaluator():
     assert check_pass_failures(rows, required_evaluators=['judge']) is True
     assert check_pass_failures(rows, required_evaluators=['judge'], treat_errors_as_failure=False) is True
     assert check_pass_failures(rows[:1], required_evaluators=['judge']) is False
+    assert check_pass_failures([], required_evaluators=['judge'], treat_errors_as_failure=False) is True
     no_jobs = [DataPointResult(data_point=DataPoint(inputs={'text': 'x'}), job_results=None)]
     assert check_pass_failures(no_jobs, required_evaluators=['judge'], treat_errors_as_failure=False) is True
     errored = [_gate_row(scores=[EvaluatorScore(evaluator_name='judge', score=EvaluationResult(value=''), error='boom')])]

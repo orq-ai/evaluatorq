@@ -108,31 +108,33 @@ def check_pass_failures(
             empty result set. Neither errored path is scored: a job that raised has no
             output to score, and one that reported its own failure through a top-level
             ``error`` key keeps its output but skips its evaluators, so without this a
-            run with no usable responses or no usable scores would pass. Pass ``False``
-            to gate on evaluator ``pass_`` alone.
+            run with no usable responses or no usable scores would pass. ``False`` turns
+            off the error and empty-result checks; ``required_evaluators`` still applies.
+            An error is any non-``None`` ``error``, including ``''`` from an exception
+            with no message.
         required_evaluators: Evaluator names every job result must have a score from.
             A job result without one, or whose score from it errored, counts as a
-            failure.
+            failure, and so does an empty result set.
 
     Returns:
         True if the run should fail the gate, False otherwise
     """
-    if treat_errors_as_failure and not results:
+    if not results and (treat_errors_as_failure or required_evaluators):
         return True
     required = set(required_evaluators)
     for data_point_result in results:
-        if treat_errors_as_failure and data_point_result.error:
+        if treat_errors_as_failure and data_point_result.error is not None:
             return True
         if required and not data_point_result.job_results:
             return True
         for job_result in data_point_result.job_results or []:
-            if treat_errors_as_failure and job_result.error:
+            if treat_errors_as_failure and job_result.error is not None:
                 return True
             scores = job_result.evaluator_scores or []
-            if required - {score.evaluator_name for score in scores if not score.error}:
+            if required - {score.evaluator_name for score in scores if score.error is None}:
                 return True
             for evaluator_score in scores:
-                if treat_errors_as_failure and evaluator_score.error:
+                if treat_errors_as_failure and evaluator_score.error is not None:
                     return True
                 if evaluator_score.score.pass_ is False:
                     return True

@@ -336,7 +336,7 @@ if check_pass_failures(results):
     raise SystemExit(1)
 ```
 
-By default it also fails on rows that errored, at any of the three levels in [Where a failure lives](#where-a-failure-lives), and on an empty result set, so a run whose target was dead throughout cannot pass. `treat_errors_as_failure=False` gates on evaluator `pass_` alone. `required_evaluators=["judge"]` also fails any row with no score from `judge`, for a gate that must not pass when an evaluator was never run.
+By default it also fails on rows that errored, at any of the three levels in [Where a failure lives](#where-a-failure-lives), and on an empty result set, so a run whose target was dead throughout cannot pass. `treat_errors_as_failure=False` turns off the error and empty-result checks. `required_evaluators=["judge"]` also fails any row with no clean score from `judge`, and an empty result set, in both modes, for a gate that must not pass when an evaluator was never run.
 
 The results table gains a pass rate row — `Pass Rate | 75% (3/4)`.
 
