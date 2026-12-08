@@ -659,7 +659,7 @@ def test_insights_overview_shows_saved_stage_progress(tmp_path, monkeypatch):
     assert 'Save run: pending' in running.text
     # The shared run overview: the stage count in the status cell, the current stage under the name.
     assert 'class="dash-wrap run-overview insights-overview"' in running.text
-    assert '<span>Dimensions</span><span>Stages</span><span>Clusters</span><span>Traces</span>' in running.text
+    assert '<span>Dimensions</span><span>Status</span><span>Stages</span><span>Clusters</span><span>Traces</span>' in running.text
     assert '>1/3</span>' in running.text
     assert '<span class="rg-sub">Summarize traces</span>' in running.text
 

@@ -282,6 +282,17 @@ def _lifecycle_status(*, broken: bool, all_errored: bool = False) -> str:
     return 'error' if broken or all_errored else 'finished'
 
 
+def _manifest_lifecycle(card: library.ReportCard) -> str | None:
+    """The manifest's lifecycle for a run the overview lists without a report, else ``None``.
+
+    A run that is still running, was cancelled, or failed before saving has no report to read,
+    so its row carries only the manifest status; it adds nothing to the surface totals.
+    """
+    if card.path is None or card.status in ('running', 'cancelled'):
+        return {'completed': 'finished'}.get(card.status or 'error', card.status or 'error')
+    return None
+
+
 def _redteam_row(card: library.ReportCard, data: dict[str, object]) -> RunRow:
     summary = data.get('summary')
     summary = summary if isinstance(summary, dict) else {}
@@ -1037,13 +1048,14 @@ class SimRunRow:
     name: str  # run_name / job name
     when: datetime  # created_at (rendered relative in the view)
     targets: list[tuple[str, str]]  # (label, icon-kind) per target under test
-    status: str  # 'passed' | 'warning' | 'failed'
+    status: str  # run lifecycle: 'finished' | 'error' | 'running' | 'cancelled'
     score: float | None  # run score (mean of scorer_averages), 0..1
     cases: int  # number of simulations in the run
     cost: float | None  # saved whole-run cost, or legacy sum of result costs
     error: bool
     achieved: int = 0
     errors: int = 0
+    has_report: bool = True  # False for a row listed from its manifest alone
 
 
 @dataclass(frozen=True)
@@ -1264,7 +1276,23 @@ def _sim_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, int]
     total = 0
 
     for card in library.scan(roots):
-        if card.surface != 'sim' or card.path is None:
+        if card.surface != 'sim':
+            continue
+        if (lifecycle := _manifest_lifecycle(card)) is not None:
+            runs.append(
+                SimRunRow(
+                    rid=card.id,
+                    name=card.name,
+                    when=card.created_at,
+                    targets=[],
+                    status=lifecycle,
+                    score=None,
+                    cases=0,
+                    cost=None,
+                    error=lifecycle == 'error',
+                    has_report=False,
+                )
+            )
             continue
         stats = _cached_stats(card.path, _sim_run_stats)
         if stats is None:
@@ -1356,13 +1384,14 @@ class RedTeamRunRow:
     name: str  # run_name / description
     when: datetime  # created_at (rendered relative in the view)
     targets: list[tuple[str, str]]  # (label, icon-kind) per tested agent/model
-    status: str  # 'passed' (resisted) | 'warning' | 'failed'
+    status: str  # run lifecycle: 'finished' | 'error' | 'running' | 'cancelled'
     score: float | None  # resistance rate, 0..1
     cases: int  # number of attacks in the run
     cost: float | None  # summed cost_usd for the run; None when not recorded
     error: bool
     vulnerable: int = 0  # evaluated attacks that broke the agent
     evaluated: int = 0  # attacks that produced a verdict (the ASR denominator)
+    has_report: bool = True  # False for a row listed from its manifest alone
 
 
 @dataclass(frozen=True)
@@ -1513,7 +1542,23 @@ def _redteam_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, 
     total_attacks = 0
 
     for card in library.scan(roots):
-        if card.surface != 'redteam' or card.path is None:
+        if card.surface != 'redteam':
+            continue
+        if (lifecycle := _manifest_lifecycle(card)) is not None:
+            runs.append(
+                RedTeamRunRow(
+                    rid=card.id,
+                    name=card.name,
+                    when=card.created_at,
+                    targets=[],
+                    status=lifecycle,
+                    score=None,
+                    cases=0,
+                    cost=None,
+                    error=lifecycle == 'error',
+                    has_report=False,
+                )
+            )
             continue
         stats = _cached_stats(card.path, _redteam_run_stats)
         if stats is None:

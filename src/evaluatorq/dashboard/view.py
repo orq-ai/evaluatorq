@@ -481,15 +481,22 @@ _CHEVRON = (
 )
 
 
-# Run lifecycle → label for the solid status pill (mirrors the platform's
-# success/error spans). 'finished' reads as 'success'.
-_STATUS_LABEL: dict[str, str] = {'finished': 'success', 'error': 'error', 'running': 'running'}
+# Run lifecycle → (label, status-badge colour) for the runs tables' Status column.
+_RUN_STATUS_BADGE: dict[str, tuple[str, str]] = {
+    'finished': ('Succeeded', 'passed'),
+    'completed': ('Succeeded', 'passed'),
+    'error': ('Failed', 'failed'),
+    'running': ('Running', 'warning'),
+    'cancelled': ('Cancelled', 'cancelled'),
+    'unreadable': ('Unreadable', 'failed'),
+}
 
 
-def _run_status_pill(status: str) -> str:
-    """Solid filled status pill matching the main platform (green success /
-    red error, white lowercase text)."""
-    return f'<span class="run-status {esc(status)}">{esc(_STATUS_LABEL.get(status, status))}</span>'
+def _run_status_cell(status: str) -> tuple[str, str]:
+    """The Status column cell for a run and its plain label; an unknown status keeps its own name, uncoloured."""
+    label, cls = _RUN_STATUS_BADGE.get(status, (status.replace('_', ' ').capitalize() or 'Unknown', 'cancelled'))
+    cell = f'<span class="rg-run-status"><span class="status-badge {cls}"><span class="dot"></span>{esc(label)}</span></span>'
+    return cell, label.lower()
 
 
 _RECENT_DAYS = 7
@@ -551,13 +558,13 @@ def _sim_row(r: Any) -> str:
     rate = r.achieved / r.cases if r.cases > r.errors else None
     rate_text = '—' if rate is None else pct(rate)
     outcome = f'{r.achieved:,}/{r.cases:,}' if rate is not None else '—'
-    status = _run_status_pill(r.status) if r.status != 'finished' else ''
+    status_cell, status_label = _run_status_cell(r.status)
     error_note = f'<span class="rg-sub">{r.errors:,} errored</span>' if r.errors else ''
     outcome_class = 'rg-broke-n' if rate is not None else 'rg-broke-n is-none'
     outcome_label = f'{r.achieved} of {r.cases} achieved the goal' if rate is not None else 'no goal verdict available'
     all_targets = ', '.join(t[0] for t in r.targets) or 'unknown target'
     label = (
-        f'{r.name}, {when_text}, target {all_targets}, status {r.status}, {outcome_label}, '
+        f'{r.name}, {when_text}, target {all_targets}, status {status_label}, {outcome_label}, '
         f'{r.errors} errored, goal completion {rate_text}, cost {_fmt_spend(r.cost)}'
     )
     targets = ''.join(target_pill(*t, ellipsis=True) for t in r.targets)
@@ -566,10 +573,11 @@ def _sim_row(r: Any) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets" title="{esc(all_targets)}">{targets}</span>'
-        f'<span class="rg-status">{status}<span class="{outcome_class}">{outcome}</span>{error_note}</span>'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="{outcome_class}">{outcome}</span>{error_note}</span>'
         f'<span class="run-score rg-score {_goal_status(rate)}" '
         f'title="Goals achieved across all conversations, including errors; higher is better">{rate_text}</span>'
-        f'<span class="rg-num rg-cases">{r.cases:,}</span>'
+        f'<span class="rg-num rg-cases">{f"{r.cases:,}" if r.cases else "—"}</span>'
         f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
         f'{_CHEVRON}</a>'
     )
@@ -584,12 +592,8 @@ def _redteam_row(r: Any) -> str:
     asr = _asr(r)
     asr_text = '—' if asr is None else pct(asr)
     broke_text = '—' if asr is None else f'{r.vulnerable:,}/{r.evaluated:,}'
-    # An errored run already says so in its pill; a dash beside it adds nothing.
     broke = f'<span class="rg-broke-n{"" if asr is not None else " is-none"}">{broke_text}</span>'
-    if asr is None and r.status != 'finished':
-        broke = ''
-    status_label = 'completed' if r.status == 'finished' else _STATUS_LABEL.get(r.status, r.status)
-    status_cell = broke if r.status == 'finished' else _run_status_pill(r.status) + broke
+    status_cell, status_label = _run_status_cell(r.status)
     all_targets = ', '.join(t[0] for t in r.targets) or 'no target'
     asr_cls = _asr_cls(asr)
     asr_flag = f' ({_ASR_HINT[asr_cls]})' if asr_cls in _ASR_HINT else ''
@@ -612,9 +616,10 @@ def _redteam_row(r: Any) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets"{targets_attrs}>{targets}</span>'
-        f'<span class="rg-status">{status_cell}</span>'
+        f'{status_cell}'
+        f'<span class="rg-status">{broke}</span>'
         f'<span class="run-score rg-score {asr_cls}" title="{esc(_ASR_NOTE)}">{asr_text}{score_hint}</span>'
-        f'<span class="rg-num rg-cases">{r.cases:,}</span>'
+        f'<span class="rg-num rg-cases">{f"{r.cases:,}" if r.cases else "—"}</span>'
         f'<span class="rg-num rg-cost">{esc(cost_text)}</span>'
         f'{_CHEVRON}'
         f'</a>'
@@ -627,7 +632,7 @@ def _experiment_row(r: ExperimentRunRow) -> str:
     when_attrs = f' title="{esc(when_title)}"' if when_title else ''
     rate = r.passed / r.pass_set if r.pass_set else None
     rate_text = '—' if rate is None else pct(rate)
-    status = _run_status_pill(r.status) if r.status != 'finished' else ''
+    status_cell, status_label = _run_status_cell(r.status)
     errored = f'{r.errored:,}/{r.rows:,}' if r.rows else '—'
     errored_class = 'rg-broke-n' if r.errored else 'rg-broke-n is-none'
     jobs = ''.join(f'<span class="target-pill"><span class="target-label">{esc(job)}</span></span>' for job in r.jobs)
@@ -635,7 +640,7 @@ def _experiment_row(r: ExperimentRunRow) -> str:
         'no evaluator set pass' if rate is None else f'pass rate {rate_text}, {r.passed} of {r.pass_set} passed'
     )
     label = (
-        f'{r.name}, {when_text}, jobs {", ".join(r.jobs) or "none"}, status {r.status}, '
+        f'{r.name}, {when_text}, jobs {", ".join(r.jobs) or "none"}, status {status_label}, '
         f'{r.errored} of {r.rows} rows errored, {pass_label}, evaluator cost {_fmt_spend(r.cost)}'
     )
     err = '<span class="card-error" title="failed to load">error</span>' if r.error else ''
@@ -644,7 +649,8 @@ def _experiment_row(r: ExperimentRunRow) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets" title="{esc(", ".join(r.jobs))}">{jobs}</span>'
-        f'<span class="rg-status">{status}<span class="{errored_class}">{errored}</span></span>'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="{errored_class}">{errored}</span></span>'
         f'<span class="run-score rg-score {_goal_status(rate)}" title="{esc(_SCORE_TITLES["experiment"])}">{rate_text}</span>'
         f'<span class="rg-num rg-cases">{r.rows:,}</span>'
         f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
@@ -660,10 +666,10 @@ def _pairwise_row(r: PairwiseRunRow) -> str:
     rate = r.decided / r.comparisons if r.decided is not None and r.comparisons else None
     rate_text = '—' if rate is None else pct(rate)
     called = '—' if rate is None else f'{r.decided:,}/{r.comparisons:,}'
-    status = _run_status_pill(r.status) if r.status != 'finished' else ''
+    status_cell, status_label = _run_status_cell(r.status)
     versus = f'{r.label_a} vs {r.label_b}'
     label = (
-        f'{r.name}, {when_text}, comparing {versus}, status {r.status}, {called} called, '
+        f'{r.name}, {when_text}, comparing {versus}, status {status_label}, {called} called, '
         f'called rate {rate_text}, {r.comparisons} comparisons, cost {_fmt_spend(r.cost)}'
     )
     return (
@@ -672,7 +678,8 @@ def _pairwise_row(r: PairwiseRunRow) -> str:
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets rg-text" title="{esc(versus)}">{esc(r.label_a)}'
         f'<span class="rg-vs">vs</span>{esc(r.label_b)}</span>'
-        f'<span class="rg-status">{status}<span class="rg-broke-n{"" if rate is not None else " is-none"}">{called}</span></span>'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="rg-broke-n{"" if rate is not None else " is-none"}">{called}</span></span>'
         f'<span class="run-score rg-score {_goal_status(rate)}" title="{esc(_SCORE_TITLES["pairwise"])}">{rate_text}</span>'
         f'<span class="rg-num rg-cases">{r.comparisons:,}</span>'
         f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
@@ -689,13 +696,13 @@ def _insights_row(r: InsightsRunRow) -> str:
         when_text, when_title = 'Run file could not be read', ''
     sub = r.stage or when_text
     sub_attrs = f' title="{esc(when_title)}"' if when_title and not r.stage else ''
-    status = _run_status_pill(r.status) if r.status != 'completed' else ''
+    status_cell, status_label = _run_status_cell(r.status)
     stages = f'{r.stages_done}/{r.stages_total}' if r.stages_total else '—'
     stages_cls = 'rg-broke-n' if r.stages_total else 'rg-broke-n is-none'
     clusters = '—' if r.clusters is None else f'{r.clusters:,}'
     traces = '—' if r.traces is None else f'{r.traces:,}'
     label = (
-        f'{r.name}, {sub}, status {r.status}, dimensions {r.dimensions}, {stages} stages done, '
+        f'{r.name}, {sub}, status {status_label}, dimensions {r.dimensions}, {stages} stages done, '
         f'{clusters} clusters, {traces} traces, cost {_fmt_spend(r.cost)}'
     )
     return (
@@ -703,7 +710,8 @@ def _insights_row(r: InsightsRunRow) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}</span>'
         f'<span class="rg-sub"{sub_attrs}>{esc(sub)}</span></span>'
         f'<span class="rg-targets rg-text" title="{esc(r.dimensions)}">{esc(r.dimensions)}</span>'
-        f'<span class="rg-status">{status}<span class="{stages_cls}" title="{esc(r.stages_title or "No stages recorded")}">'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="{stages_cls}" title="{esc(r.stages_title or "No stages recorded")}">'
         f'{stages}</span></span>'
         f'<span class="run-score rg-score neutral" title="Clusters found across every dimension">{clusters}</span>'
         f'<span class="rg-num rg-cases">{traces}</span>'
@@ -741,22 +749,28 @@ INSIGHTS_HEADS: RunGridHeads = ('Dimensions', 'Stages', 'Clusters', 'Traces')
 EXPERIMENT_HEADS: RunGridHeads = ('Jobs', 'Errored', 'Pass rate', 'Rows')
 
 
+def _pickable(r: Any) -> bool:
+    """A run can be compared only when it loaded cleanly from a saved report."""
+    return not r.error and getattr(r, 'has_report', True)
+
+
 def _run_grid(rows: list[Any], *, row: Callable[[Any], str], heads: RunGridHeads, pick: bool = False) -> str:
     """Run-level table as a clickable anchor-grid — the WHOLE row links to the
     run's report. Borderless (no boxed table chrome), aligned columns.
     Shared by every run overview (Red Team, Agent Sim, Pairwise, Insights): *row*
-    renders one run into the seven grid cells and *heads* names the four
+    renders one run into the eight grid cells and *heads* names the four
     surface-specific columns.
     """
     target_head, status_head, score_head, cases_head = heads
+    score_title = f' title="{esc(_ASR_NOTE)}"' if score_head == 'ASR' else ''
     head = (
         f'<div class="runs-grid-head" aria-hidden="true"><span>Job</span><span>{esc(target_head)}</span>'
-        f'<span>{esc(status_head)}</span><span>{esc(score_head)}</span><span>{esc(cases_head)}</span>'
-        '<span>Cost</span><span></span></div>'
+        f'<span>Status</span><span>{esc(status_head)}</span><span{score_title}>{esc(score_head)}</span>'
+        f'<span>{esc(cases_head)}</span><span>Cost</span><span></span></div>'
     )
     if not pick:
         return f'<div class="runs-grid">{head}{"".join(map(row, rows))}</div>'
-    picked = ''.join(_compare_pick_row(row(r), r.rid, r.name, pickable=not r.error) for r in rows)
+    picked = ''.join(_compare_pick_row(row(r), r.rid, r.name, pickable=_pickable(r)) for r in rows)
     return f'<div class="runs-grid has-pick">{_compare_pick_row(head, "", "", pickable=False)}{picked}</div>'
 
 
@@ -1040,7 +1054,7 @@ def run_overview_body(
     checkboxes; *href* is the list's URL for one that lives outside ``/``.
     """
     pager = _run_pager(surface, data.page, data.total_runs, data.per_page, href=href)
-    pick = surface in {'sim', 'pairwise'} and sum(not r.error for r in data.recent) >= 2
+    pick = surface in {'sim', 'pairwise'} and sum(map(_pickable, data.recent)) >= 2
     panel = _panel(
         'Recent runs',
         '',
