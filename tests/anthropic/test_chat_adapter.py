@@ -304,6 +304,7 @@ def test_usage_mapping_and_extract():
     assert completion.usage.completion_tokens == 4
     assert completion.usage.total_tokens == 134
     assert completion.usage.prompt_tokens_details.cached_tokens == 100
+    assert completion.usage.prompt_tokens_details.model_dump()['cache_write_tokens'] == 20
     extracted = EqUsage.extract(completion.usage)
     assert extracted is not None
     assert extracted.input_tokens == 130

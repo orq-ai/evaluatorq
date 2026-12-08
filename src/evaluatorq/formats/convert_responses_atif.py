@@ -539,9 +539,12 @@ def _metrics_from_usage(usage: ResponseUsage | None, unset: frozenset[str]) -> A
     def count(name: str, value: int) -> int | None:
         return None if name in unset else value
 
+    # openai<3 has no `cache_write_tokens`, and a reply built without validation may leave it out.
+    cache_write = getattr(usage.input_tokens_details, 'cache_write_tokens', None)
     extra = {
         'reasoning_tokens': count('reasoning_tokens', usage.output_tokens_details.reasoning_tokens),
         'total_tokens': count('total_tokens', usage.total_tokens),
+        'cache_write_tokens': None if cache_write is None else count('cache_write_tokens', cache_write),
     }
     metrics = AtifMetrics(
         prompt_tokens=count('prompt_tokens', usage.input_tokens),
@@ -833,6 +836,7 @@ def _response(step: AtifStep, seed: str, output: list[ResponseOutputItem]) -> Re
             'cached_tokens': metrics.cached_tokens,
             'reasoning_tokens': _extra_int(metrics.extra, 'reasoning_tokens', step.step_id),
             'total_tokens': _extra_int(metrics.extra, 'total_tokens', step.step_id),
+            'cache_write_tokens': _extra_int(metrics.extra, 'cache_write_tokens', step.step_id),
         }
         prompt = counts['prompt_tokens'] or 0
         completion = counts['completion_tokens'] or 0
@@ -840,8 +844,11 @@ def _response(step: AtifStep, seed: str, output: list[ResponseOutputItem]) -> Re
             'input_tokens': prompt,
             'output_tokens': completion,
             'total_tokens': counts['total_tokens'] if counts['total_tokens'] is not None else prompt + completion,
-            # ATIF has no cache-write count; openai>=3 requires the key.
-            'input_tokens_details': {'cached_tokens': counts['cached_tokens'] or 0, 'cache_write_tokens': 0},
+            # openai>=3 requires `cache_write_tokens`; ATIF keeps it in `metrics.extra`, and an absent one is listed as unset.
+            'input_tokens_details': {
+                'cached_tokens': counts['cached_tokens'] or 0,
+                'cache_write_tokens': counts['cache_write_tokens'] or 0,
+            },
             'output_tokens_details': {'reasoning_tokens': counts['reasoning_tokens'] or 0},
         }
         unset = [name for name, value in counts.items() if value is None]
