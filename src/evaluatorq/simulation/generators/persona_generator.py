@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from evaluatorq.common.sanitize import delimit
 from evaluatorq.common.structured_output import token_budget_for_items
 from evaluatorq.contracts import LLMCallConfig  # noqa: TC001
+from evaluatorq.simulation._config import check_edge_case_percentage
 from evaluatorq.simulation._usage import UsageTracking
 from evaluatorq.simulation.contracts import CommunicationStyle, Persona
 from evaluatorq.simulation.generators._placeholders import generate_real_items
@@ -208,6 +209,7 @@ class PersonaGenerator(UsageTracking):
 
         Retry is owned by ``with_retry``; client retries are disabled.
         """
+        check_edge_case_percentage(edge_case_percentage)
         from evaluatorq.simulation.tracing import with_simulation_span
 
         async with with_simulation_span(
@@ -274,6 +276,7 @@ Return ONLY a JSON array, no other text."""
         edge_case_percentage: float = 0.2,
     ) -> list[Persona]:
         """Generate personas with guaranteed trait coverage."""
+        check_edge_case_percentage(edge_case_percentage)
         styles = ['formal', 'casual', 'terse', 'verbose']
         trait_targets = [
             {

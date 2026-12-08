@@ -58,7 +58,7 @@ def test_legacy_completed_run_is_rebuilt_with_every_stage_completed(minimal_run:
 
     assert manifest.planned_stages == ['population', 'label', 'summary', 'dimension:intent', 'dimension:failure', 'priority', 'write']
     assert _statuses(manifest) == dict.fromkeys(manifest.planned_stages, 'completed')
-    assert manifest.stage_labels['dimension:failure'] == 'Cluster and map failure'
+    assert manifest.stage_labels['dimension:failure'] == 'Cluster and map issues'
     assert manifest.stage_labels['write'] == 'Save run'
     assert manifest.status is ManifestStatus.COMPLETED
     assert manifest.error is None

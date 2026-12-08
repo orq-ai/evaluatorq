@@ -301,7 +301,7 @@ Span attributes on `Evaluatorq - Agent Simulation` / `orq.simulation.generate`:
 
 | Attribute | Value | Present on |
 |---|---|---|
-| `orq.simulation.evaluation_name` | Evaluation name passed to `simulate()` / `generate_and_simulate()` | `Evaluatorq - Agent Simulation` |
+| `orq.simulation.evaluation_name` | The run name (`run_name`) passed to `simulate()` / `generate_and_simulate()` | `Evaluatorq - Agent Simulation` |
 | `orq.simulation.max_turns` | Configured max turns | `Evaluatorq - Agent Simulation` |
 | `orq.simulation.parallelism` | Configured parallelism | `Evaluatorq - Agent Simulation` |
 | `orq.simulation.mode` | `"generate_and_simulate"` or `"generate"` | `Evaluatorq - Agent Simulation` (generate_and_simulate only), `orq.simulation.generate` |

@@ -124,7 +124,7 @@ async def main() -> None:
     )
 
     results = await simulate(
-        evaluation_name="crewai-simulation-example",
+        run_name="crewai-simulation-example",
         target=target,
         personas=[persona],
         scenarios=[scenario],

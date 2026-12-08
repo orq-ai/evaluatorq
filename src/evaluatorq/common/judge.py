@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, create_model, model_validator
 
+from evaluatorq.common.cli_oauth import DECISIONS_TIMEOUT_S
 from evaluatorq.common.llm_call import (
     execute_chat_completion,
     execute_chat_parse,
@@ -31,6 +32,7 @@ from evaluatorq.common.llm_errors import (
     CONNECTION_ERRORS,
     STATUS_ERRORS,
     TIMEOUT_ERRORS,
+    ContentFilteredError,
     error_text,
 )
 from evaluatorq.common.messages import UNKNOWN_ARGUMENTS, UNKNOWN_ARGUMENTS_TEXT, coerce_content_text
@@ -39,7 +41,12 @@ from evaluatorq.common.model_roles import role_model
 from evaluatorq.common.responses import first_responses_refusal, parse_responses_response, responses_stop_reason
 from evaluatorq.common.retry import with_retry, without_client_retries
 from evaluatorq.common.sanitize import delimit
-from evaluatorq.common.structured_output import generate_structured, usage_from_exception, warn_unread_config_fields
+from evaluatorq.common.structured_output import (
+    StructuredGenerationError,
+    generate_structured,
+    usage_from_exception,
+    warn_unread_config_fields,
+)
 from evaluatorq.common.template_engine import render_template
 from evaluatorq.common.tracing import set_span_attrs, with_llm_span
 from evaluatorq.contracts import (
@@ -58,6 +65,9 @@ if TYPE_CHECKING:
 
     from openai import AsyncOpenAI
     from pydantic import BaseModel as _BaseModel
+
+# Per-call timeout for every classify (decision-model) call.
+CLASSIFY_TIMEOUT_MS = int(DECISIONS_TIMEOUT_S * 1000)
 
 
 # Sentinel: when temperature is this object, use cfg.temperature; when None, omit the param.
@@ -233,6 +243,7 @@ class JudgeError(StrEnum):
     PARSE = 'parse'
     API_CONNECTION = 'api_connection'
     API_STATUS = 'api_status'
+    CONTENT_FILTER = 'content_filter'
     UNKNOWN = 'unknown'
 
 
@@ -944,6 +955,16 @@ async def run_classify(
         # A configuration mistake fails every call alike: re-raise it instead of recording one judge error per item.
         raise
     except Exception as exc:
+        # The structured fallback wraps a content-filtered reply in its own error. Report it under
+        # the same kind as the chat path, so a filtered judge call reads the same on both routes.
+        if isinstance(exc, StructuredGenerationError) and isinstance(exc.__cause__, ContentFilteredError):
+            logger.error('Judge [{}] classify reply was content-filtered: {}', model, exc)
+            return ClassifyOutcome(
+                error_kind=JudgeError.CONTENT_FILTER,
+                error_message=str(exc),
+                error_exc=exc,
+                token_usage=usage_from_exception(exc) or usage,
+            )
         logger.exception('Judge [{}] classify call failed (unknown): {}', model, exc)
         return ClassifyOutcome(
             error_kind=JudgeError.UNKNOWN,
@@ -1590,6 +1611,9 @@ async def run_judge(
         kind = _classify(e)
         logger.error('Judge [{}] API error ({}): {}', model, kind.value, e)
         return JudgeOutcome(error_kind=kind, error_message=str(e), error_exc=e)
+    except ContentFilteredError as e:
+        logger.error('Judge [{}] reply was content-filtered: {}', model, e)
+        return JudgeOutcome(error_kind=JudgeError.CONTENT_FILTER, error_message=str(e), error_exc=e)
     except LLMConfigurationError:
         raise
     except Exception as e:

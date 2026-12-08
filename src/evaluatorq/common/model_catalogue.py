@@ -189,13 +189,16 @@ class ModelCatalogueError(RuntimeError):
 _catalogues: dict[tuple[str, str], dict[str, ModelInfo]] = {}
 _failed_catalogues: set[tuple[str, str]] = set()
 # The same fetches unparsed, for readers that need card fields `ModelInfo` drops
-# (the benchmark scores the model garden ranks on, `enabled`, `metadata.region`).
+# (the benchmark scores the Pareto view ranks on, `enabled`, `metadata.region`).
 _raw_catalogues: dict[tuple[str, str], tuple[dict[str, object], ...]] = {}
 # OAuth card reads, kept for a minute: the session can switch workspace under the
 # same key, so they are not kept for the process, but a page that re-sorts the
 # same catalogue on every filter change must not refetch it (about 0.6 s).
 _OAUTH_CARDS_TTL_S = 60.0
 _oauth_cards: dict[tuple[str, str], tuple[float, tuple[dict[str, object], ...]]] = {}
+# The parsed table for the same OAuth reads, under the same minute, so a lookup
+# per model (the Insights run form checks two on every start) does not refetch.
+_oauth_catalogues: dict[tuple[str, str], tuple[float, dict[str, ModelInfo], tuple[dict[str, object], ...]]] = {}
 # Bumped by `forget_catalogue`, so a fetch already in flight when the catalogue
 # changed does not store the old copy (it still returns what it read).
 _generation = 0
@@ -278,6 +281,7 @@ def forget_catalogue() -> None:
     _catalogues.clear()
     _raw_catalogues.clear()
     _oauth_cards.clear()
+    _oauth_catalogues.clear()
     _failed_catalogues.clear()
     _derived.clear()
     _generation += 1
@@ -293,6 +297,7 @@ def reset_catalogue_cache() -> None:
     _catalogues.clear()
     _raw_catalogues.clear()
     _oauth_cards.clear()
+    _oauth_catalogues.clear()
     _derived.clear()
     _failed_catalogues.clear()
     _fetch_failures.clear()
@@ -678,6 +683,24 @@ def _mean(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else (a + b) / 2
 
 
+def _time_of_day_rates(flat: _Rates, raw_variants: object, *, now: float | None = None) -> tuple[_Rates, bool]:
+    """*flat* (USD per 1k) with priced date and time-of-day variants folded in, and whether a peak split was averaged.
+
+    The rule `_card_rates` documents: the currently effective dated set, at the simple mean of its
+    off-peak and peak rates when it has a peak variant. Variants that carry no prices leave *flat* as is.
+    """
+    variants = [v for v in map(_time_variant, raw_variants) if v] if isinstance(raw_variants, list) else []
+    now = time.time() if now is None else now
+    current = max((v.start for v in variants if v.start <= now), default=None)
+    if current is None or not any(rate is not None for v in variants for rate in v.rates.values()):
+        return dict(flat), False
+    off_peak = _cascade(flat, variants, now, peak=False)
+    if not any(v.peak and v.start == current for v in variants):
+        return off_peak, False
+    at_peak = _cascade(flat, variants, now, peak=True)
+    return {dim: _mean(off_peak[dim], at_peak[dim]) for dim in flat}, True
+
+
 def _card_rates(entry: dict[str, object], *, now: float | None = None) -> tuple[float | None, float | None, Pricing]:
     """A card's flat input and output rates (USD per 1k) and its `Pricing`, with time-of-day pricing folded in.
 
@@ -710,11 +733,7 @@ def _card_rates(entry: dict[str, object], *, now: float | None = None) -> tuple[
         if override is not None:
             logger.debug('{} carries variant prices; ignoring its time-of-day override', card_id)
         flat = {'input': inp, 'output': out, 'cache_read': pricing.cache_read, 'cache_write': pricing.cache_write}
-        off_peak = _cascade(flat, variants, now, peak=False)
-        rates = off_peak
-        if split:
-            at_peak = _cascade(flat, variants, now, peak=True)
-            rates = {dim: _mean(off_peak[dim], at_peak[dim]) for dim in flat}
+        rates, split = _time_of_day_rates(flat, raw_variants, now=now)
         pricing = replace(
             pricing, cache_read=rates['cache_read'], cache_write=rates['cache_write'], time_of_day_average=split
         )
@@ -809,11 +828,7 @@ def _parse_catalogue(payload: object, *, now: float | None = None) -> dict[str, 
 
 
 def _catalogue_source(client: AsyncOpenAI | None) -> tuple[str, str | None, Any, tuple[str, str]]:
-    """The host, API key, OAuth fetch and cache key one catalogue read would use.
-
-    Shared by the parsed table and the raw cards, so both read the same host
-    with the same credential and cache under the same key.
-    """
+    """The host, API key, OAuth fetch and cache key one catalogue read would use."""
     host = resolve_results_base_url(client) if client is not None else orq_base_url()
     oauth_method = inspect.getattr_static(type(client), 'get_model_catalogue', None) if client is not None else None
     oauth_fetch = (
@@ -849,6 +864,19 @@ async def _load_catalogue(client: AsyncOpenAI | None = None, *, strict: bool = F
     return (await _read_catalogue(client, strict=strict))[0]
 
 
+def _cached_catalogue(
+    cache_key: tuple[str, str], *, oauth: bool, strict: bool
+) -> tuple[dict[str, ModelInfo], tuple[dict[str, object], ...] | None] | None:
+    """The kept catalogue for *cache_key*: an OAuth read for a minute, an API-key read for the process."""
+    if oauth:
+        hit = _oauth_catalogues.get(cache_key)
+        return (hit[1], hit[2]) if hit is not None and hit[0] > time.monotonic() else None
+    cached = _catalogues.get(cache_key)
+    if cached is not None and (not strict or cache_key not in _failed_catalogues):
+        return cached, _raw_catalogues.get(cache_key)
+    return None
+
+
 async def _read_catalogue(
     client: AsyncOpenAI | None, *, strict: bool
 ) -> tuple[dict[str, ModelInfo], tuple[dict[str, object], ...] | None]:
@@ -859,15 +887,11 @@ async def _read_catalogue(
     """
     host, api_key, oauth_fetch, cache_key = _catalogue_source(client)
     cacheable = not callable(oauth_fetch)
-    if cacheable:
-        cached = _catalogues.get(cache_key)
-        if cached is not None and (not strict or cache_key not in _failed_catalogues):
-            return cached, _raw_catalogues.get(cache_key)
+    if (hit := _cached_catalogue(cache_key, oauth=not cacheable, strict=strict)) is not None:
+        return hit
     async with _catalogue_lock():
-        if cacheable:
-            cached = _catalogues.get(cache_key)
-            if cached is not None and (not strict or cache_key not in _failed_catalogues):
-                return cached, _raw_catalogues.get(cache_key)
+        if (hit := _cached_catalogue(cache_key, oauth=not cacheable, strict=strict)) is not None:
+            return hit
         if not callable(oauth_fetch) and not api_key:
             logger.debug('No ORQ_API_KEY and no client credential; model catalogue unavailable')
             if strict:
@@ -923,6 +947,10 @@ async def _read_catalogue(
         if cacheable and _generation == generation:
             _catalogues[cache_key] = parsed
             _raw_catalogues[cache_key] = cards
+        elif not malformed and _generation == generation:
+            expires = time.monotonic() + _OAUTH_CARDS_TTL_S
+            _oauth_catalogues[cache_key] = (expires, parsed, cards)
+            _oauth_cards[cache_key] = (expires, cards)
         logger.debug('Loaded catalogue for {} models from {}', len(parsed), host)
         return parsed, cards
 
@@ -935,14 +963,14 @@ def _cards(payload: object) -> tuple[dict[str, object], ...]:
 async def model_cards(client: AsyncOpenAI | None = None) -> tuple[dict[str, object], ...]:
     """The raw ``/v2/models`` cards, for readers that need fields `ModelInfo` drops.
 
-    The model garden (`common.model_frontier`) ranks on
-    ``metadata.autorouter.v2`` benchmark scores, per reasoning effort, and on
-    ``enabled``; neither belongs on `ModelInfo`, whose job is pricing and
+    The Pareto view's garden (`common.model_frontier.load_workspace_garden`)
+    reads ``metadata.autorouter.v2`` benchmark scores, per reasoning effort,
+    and ``enabled``; neither belongs on `ModelInfo`, whose job is pricing and
     routing one call. Same host, credential and process cache as the parsed
     table, so the two cannot describe different catalogues.
 
-    Always strict: a garden derived from an empty table would seat nothing and
-    report every preset as retired, so a missing key raises
+    Always strict: a garden derived from an empty table would show nothing,
+    so a missing key raises
     `MissingLLMCredentialsError` and a failed or malformed fetch raises
     `ModelCatalogueError`. OAuth reads are kept for a minute
     (`_OAUTH_CARDS_TTL_S`), not for the process.
@@ -993,7 +1021,8 @@ async def models_by_provider(
     ``kind='classify'`` lists the models that serve ``/decisions``, ``'embedding'`` the
     embedding models and ``'chat'`` the chat models. Empty when the catalogue is unavailable, so a caller can fall back to
     free text. Set ``strict=True`` to propagate request errors and raise ``ModelCatalogueError`` for malformed
-    payloads; strict calls reuse successful non-OAuth cache entries and retry failed ones. OAuth results are never cached.
+    payloads; strict calls reuse successful cache entries and retry failed ones. OAuth results are kept for a minute
+    (`_OAUTH_CARDS_TTL_S`), not for the process, and `forget_catalogue` drops them.
     """
     # `_parse_catalogue` files each entry under its bare and its qualified key with
     # the same ModelInfo object; the qualified key is the longer of the two.

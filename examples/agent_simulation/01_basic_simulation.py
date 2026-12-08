@@ -94,7 +94,7 @@ async def main() -> None:
     # evaluator_names=: scorers applied to each result (default: goal_achieved, criteria_met).
     logger.info("Running simulation...")
     results = await simulate(
-        evaluation_name="basic-simulation-example",
+        run_name="basic-simulation-example",
         target=support_agent,
         personas=[persona],
         scenarios=[scenario],

@@ -28,6 +28,7 @@ from loguru import logger
 
 from evaluatorq.common.reports.palette import SEVERITY_ORDER
 from evaluatorq.dashboard import library
+from evaluatorq.experiment_run import ExperimentRun
 from evaluatorq.simulation.metrics import is_errored_result
 
 if TYPE_CHECKING:
@@ -47,7 +48,7 @@ class RunRow:
     """One discovered run, with the fields the run lists + landing display."""
 
     id: str
-    surface: str  # 'redteam' | 'sim' | 'pairwise'
+    surface: str  # 'redteam' | 'sim' | 'pairwise' | 'experiment'
     name: str
     when: str  # preformatted 'YYYY-MM-DD HH:MM'
     headline: str  # e.g. '128 attacks'
@@ -390,6 +391,143 @@ def _pairwise_row(card: library.ReportCard, data: dict[str, object]) -> RunRow:
     )
 
 
+def _load_experiment(card: library.ReportCard) -> ExperimentRun | None:
+    """The card's saved experiment run through the cached model loader; ``None`` when unreadable or invalid."""
+    if card.path is None:
+        return None
+    try:
+        return library.load_model_cached(card.path, ExperimentRun.model_validate)
+    except (OSError, ValueError) as exc:
+        logger.warning('experiment run {} could not be read and is left out of the totals: {}', card.path, exc)
+        return None
+
+
+def _experiment_row(card: library.ReportCard) -> RunRow:
+    """Score an experiment run by its pass rate: the share of scores that set ``pass`` which passed.
+
+    Averages are on each evaluator's own scale (0-1, 1-5, a raw count), so no
+    single average reads against the shared ``>= 0.8`` threshold. A run where no
+    evaluator set ``pass`` has no score rather than an invented one. The pass
+    rate and the errored rule are `ExperimentRun`'s, so this row and the report
+    never disagree.
+    """
+    run = _load_experiment(card)
+    return RunRow(
+        id=card.id,
+        surface='experiment',
+        name=card.name,
+        when=card.created_at.strftime('%Y-%m-%d %H:%M'),
+        headline=card.headline,
+        score=run.pass_rate() if run is not None else None,
+        status=_lifecycle_status(
+            broken=bool(card.error) or run is None, all_errored=run is not None and run.row_counts().all_errored
+        ),
+        error=bool(card.error) or run is None,
+    )
+
+
+@dataclass(frozen=True)
+class ExperimentRunRow:
+    """One saved experiment run, as a row of the Experiments run list."""
+
+    rid: str
+    name: str
+    when: datetime
+    jobs: list[str]  # job names, first-seen order
+    status: str  # lifecycle: 'finished' | 'error' | 'running' | 'cancelled'
+    rows: int  # job results, plus datapoints that never reached a job
+    errored: int
+    passed: int  # scores that set pass and passed, across evaluators
+    pass_set: int  # scores that set pass
+    cost: float | None  # evaluator (judge) spend; None when none was reported
+    error: bool
+
+
+@dataclass(frozen=True)
+class ExperimentOverview:
+    """Rolled-up Experiments surface data: the KPI strip plus the run list."""
+
+    datapoints: int
+    rows: int
+    errored: int
+    passed: int
+    pass_set: int
+    total_cost: float | None
+    recent: list[ExperimentRunRow] = field(default_factory=list)  # newest run first, current page
+    total_runs: int = 0
+    page: int = 1
+    per_page: int = 8
+
+    @property
+    def pass_rate(self) -> float | None:
+        return self.passed / self.pass_set if self.pass_set else None
+
+
+def _experiment_run_row(card: library.ReportCard) -> tuple[ExperimentRunRow, int]:
+    """The run-list row for *card* and its datapoint count; an unreadable or in-flight run keeps zero counts."""
+    run = (
+        _load_experiment(card)
+        if card.path is not None and card.status not in ('running', 'error', 'cancelled')
+        else None
+    )
+    if run is None:
+        status = {'completed': 'finished'}.get(card.status or 'error', card.status or 'error')
+        row = ExperimentRunRow(
+            rid=card.id,
+            name=card.name,
+            when=card.created_at,
+            jobs=[],
+            status=status,
+            rows=0,
+            errored=0,
+            passed=0,
+            pass_set=0,
+            cost=None,
+            error=status == 'error' or card.path is not None,
+        )
+        return row, 0
+    counts = run.row_counts()
+    stats = run.evaluator_stats()
+    jobs = list(dict.fromkeys(job.job_name for result in run.results for job in result.job_results or []))
+    row = ExperimentRunRow(
+        rid=card.id,
+        name=card.name,
+        when=card.created_at,
+        jobs=jobs,
+        status=_lifecycle_status(broken=bool(card.error), all_errored=counts.all_errored),
+        rows=counts.rows,
+        errored=counts.errored,
+        passed=sum(s.passed for s in stats),
+        pass_set=sum(s.pass_set for s in stats),
+        cost=run.judge_usage()[1],
+        error=bool(card.error),
+    )
+    return row, len(run.results)
+
+
+def experiment_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> ExperimentOverview:
+    """Aggregate the experiment store into the KPI strip and a newest-first run list sliced to *page*.
+
+    The pass rate pools every score that set ``pass`` across runs, the same rule a single run uses.
+    """
+    built = [_experiment_run_row(card) for card in library.scan(roots) if card.surface == 'experiment']
+    rows = [row for row, _ in built]
+    costs = [row.cost for row in rows if row.cost is not None]
+    page = min(max(1, page), max(1, -(-len(rows) // per_page)))
+    return ExperimentOverview(
+        datapoints=sum(n for _, n in built),
+        rows=sum(r.rows for r in rows),
+        errored=sum(r.errored for r in rows),
+        passed=sum(r.passed for r in rows),
+        pass_set=sum(r.pass_set for r in rows),
+        total_cost=math.fsum(costs) if costs else None,
+        recent=rows[(page - 1) * per_page : page * per_page],
+        total_runs=len(rows),
+        page=page,
+        per_page=per_page,
+    )
+
+
 def _card_status_row(card: library.ReportCard) -> RunRow:
     """Build a RunRow straight from a manifest-backed card (no report read).
 
@@ -418,7 +556,7 @@ def run_rows(roots: list[Path] | None = None) -> list[RunRow]:
     """Return one RunRow per discovered run, newest-first (manifest-first)."""
     rows: list[RunRow] = []
     for card in library.scan(roots):
-        if card.surface not in ('redteam', 'sim', 'pairwise'):
+        if card.surface not in ('redteam', 'sim', 'pairwise', 'experiment'):
             continue
         # Derive list state from the manifest status, not ``path is None``: a
         # non-completed run (running/error/cancelled) — and a completed run whose
@@ -428,6 +566,9 @@ def run_rows(roots: list[Path] | None = None) -> list[RunRow]:
         # path) fall through to the report-read path below.
         if card.status in ('running', 'error', 'cancelled') or card.path is None:
             rows.append(_card_status_row(card))
+            continue
+        if card.surface == 'experiment':
+            rows.append(_experiment_row(card))
             continue
         try:
             data = library.read_json_cached(card.path)
@@ -574,30 +715,26 @@ def _sim_tiles(manifests: list[library.ReportCard]) -> _TileStats:
     )
 
 
+_KIND_LABELS = {'redteam': 'Red team', 'sim': 'Agent sim', 'pairwise': 'Pairwise', 'experiment': 'Experiments'}
+"""Landing chart label per surface, in display order."""
+
+
 def landing(roots: list[Path] | None = None) -> Landing:
     """Compute the Dashboard landing aggregates across all run stores."""
     rows = run_rows(roots)
-    redteam = [r for r in rows if r.surface == 'redteam']
-    sim = [r for r in rows if r.surface == 'sim']
-    pairwise = [r for r in rows if r.surface == 'pairwise']
+    runs = {surface: sum(1 for r in rows if r.surface == surface) for surface in _KIND_LABELS}
     manifests = library.scan(roots)
     redteam_tiles = _redteam_tiles([card for card in manifests if card.surface == 'redteam'])
     sim_tiles = _sim_tiles([card for card in manifests if card.surface == 'sim'])
-    pairwise_manifests = [card for card in manifests if card.surface == 'pairwise']
     rt = redteam_tiles.stats
 
     # Roll up severity counts + token usage + resistant/vulnerable from raw JSON.
     severity_counts = redteam_tiles.by_severity
-    total_tokens = rt.tokens + sim_tiles.tokens
-    rt_tokens = rt.tokens
-    sim_tokens = sim_tiles.tokens
-    rt_cost = rt.cost
-    sim_cost = sim_tiles.cost
+    tokens = {'redteam': rt.tokens, 'sim': sim_tiles.tokens, 'pairwise': 0, 'experiment': 0}
+    costs: dict[str, list[float]] = {'redteam': [rt.cost], 'sim': [sim_tiles.cost], 'pairwise': [], 'experiment': []}
     costed_runs = rt.costed_runs + sim_tiles.costed_runs
-    pw_tokens = 0
-    pw_costs: list[float] = []
-    pw_input_costs: list[float] = []
-    pw_output_costs: list[float] = []
+    judge_input_costs: list[float] = []
+    judge_output_costs: list[float] = []
     priced_calls_total = rt.priced_calls + sim_tiles.priced_calls
     cost_calls_total = rt.cost_calls + sim_tiles.cost_calls
     unknown_calls_total = rt.unknown_calls + sim_tiles.unknown_calls
@@ -605,22 +742,30 @@ def landing(roots: list[Path] | None = None) -> Landing:
     has_output_cost = rt.has_output_cost or sim_tiles.has_output_cost
     resistant = redteam_tiles.resistant
     vulnerable = redteam_tiles.vulnerable
-    for _card, data in _iter_report_data(pairwise_manifests):
-        usages = [_comparison_usage(entry) for entry in _entries(data)]
-        tok = sum(_tokens_total(u) for u in usages)
-        pw_tokens += tok
-        total_tokens += tok
-        costs = [c for c in (_cost_usd(u) for u in usages) if c is not None]
-        if costs:
-            pw_costs.extend(costs)
+    # Pairwise judge calls and experiment evaluator calls roll up the same way:
+    # one Usage-shaped dict per LLM-backed score. An experiment's spend is the
+    # evaluators' spend only: target usage a job returned is not rolled up.
+    usage_sources: list[tuple[str, list[object]]] = [
+        ('pairwise', [_comparison_usage(entry) for entry in _entries(data)])
+        for _card, data in _iter_report_data([card for card in manifests if card.surface == 'pairwise'])
+    ]
+    experiments = [_load_experiment(card) for card in manifests if card.surface == 'experiment']
+    usage_sources += [
+        ('experiment', [usage.model_dump() for usage in run.judge_usages()]) for run in experiments if run is not None
+    ]
+    for surface, usages in usage_sources:
+        tokens[surface] += sum(_tokens_total(u) for u in usages)
+        run_costs = [c for c in (_cost_usd(u) for u in usages) if c is not None]
+        costs[surface].extend(run_costs)
+        if run_costs:
             costed_runs += 1
         inputs = [c for c in (_input_cost(u) for u in usages) if c is not None]
         if inputs:
-            pw_input_costs.extend(inputs)
+            judge_input_costs.extend(inputs)
             has_input_cost = True
         outputs = [c for c in (_output_cost(u) for u in usages) if c is not None]
         if outputs:
-            pw_output_costs.extend(outputs)
+            judge_output_costs.extend(outputs)
             has_output_cost = True
         for u in usages:
             res_priced, res_calls, res_unknown = _cost_calls(u)
@@ -630,21 +775,17 @@ def landing(roots: list[Path] | None = None) -> Landing:
     # Every cost total is folded with ``math.fsum`` for the same reason the tile
     # totals are: a plain ``sum`` makes the result depend on how the per-run
     # values happen to be grouped, so two views of the same workspace disagree.
-    pw_cost = math.fsum(pw_costs)
-    input_cost_total = math.fsum([rt.input_cost, sim_tiles.input_cost, *pw_input_costs])
-    output_cost_total = math.fsum([rt.output_cost, sim_tiles.output_cost, *pw_output_costs])
+    cost = {surface: math.fsum(values) for surface, values in costs.items()}
+    input_cost_total = math.fsum([rt.input_cost, sim_tiles.input_cost, *judge_input_costs])
+    output_cost_total = math.fsum([rt.output_cost, sim_tiles.output_cost, *judge_output_costs])
 
     # Unknown sorts last, after the real scale, and only appears when non-zero.
     severity = [(sev, severity_counts[sev]) for sev in (*SEVERITY_ORDER, UNKNOWN_SEVERITY) if severity_counts.get(sev)]
     # Zero-count kinds are dropped, matching tokens_by_kind / cost_by_kind: a
     # workspace with no pairwise runs should not carry an empty 'Pairwise' bar.
-    by_kind = [
-        (k, n) for k, n in (('Red team', len(redteam)), ('Agent sim', len(sim)), ('Pairwise', len(pairwise))) if n
-    ]
-    tokens_by_kind = [
-        (k, n) for k, n in (('Red team', rt_tokens), ('Agent sim', sim_tokens), ('Pairwise', pw_tokens)) if n
-    ]
-    cost_by_kind = [(k, c) for k, c in (('Red team', rt_cost), ('Agent sim', sim_cost), ('Pairwise', pw_cost)) if c > 0]
+    by_kind = [(label, runs[surface]) for surface, label in _KIND_LABELS.items() if runs[surface]]
+    tokens_by_kind = [(label, tokens[surface]) for surface, label in _KIND_LABELS.items() if tokens[surface]]
+    cost_by_kind = [(label, cost[surface]) for surface, label in _KIND_LABELS.items() if cost[surface] > 0]
 
     # Attack-weighted resistance, so the headline stat agrees with the donut.
     # The per-run mean is misleading: runs with zero evaluated attacks default
@@ -654,16 +795,16 @@ def landing(roots: list[Path] | None = None) -> Landing:
 
     return Landing(
         total_runs=len(rows),
-        redteam_runs=len(redteam),
-        sim_runs=len(sim),
+        redteam_runs=runs['redteam'],
+        sim_runs=runs['sim'],
         resistance_rate=resistance_rate,
-        total_tokens=total_tokens,
+        total_tokens=sum(tokens.values()),
         by_kind=by_kind,
         severity=severity,
         tokens_by_kind=tokens_by_kind,
         resistant=max(resistant, 0),
         vulnerable=max(vulnerable, 0),
-        total_cost=(rt_cost + sim_cost + pw_cost) if costed_runs else None,
+        total_cost=math.fsum(cost.values()) if costed_runs else None,
         costed_runs=costed_runs,
         cost_by_kind=cost_by_kind,
         total_input_cost=input_cost_total if has_input_cost else None,
@@ -914,6 +1055,7 @@ class SimRunRow:
     error: bool
     achieved: int = 0
     errors: int = 0
+    has_report: bool = True  # False for a row listed from its manifest alone
 
 
 @dataclass(frozen=True)
@@ -1148,6 +1290,7 @@ def _sim_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, int]
                     cases=0,
                     cost=None,
                     error=lifecycle == 'error',
+                    has_report=False,
                 )
             )
             continue
@@ -1248,6 +1391,7 @@ class RedTeamRunRow:
     error: bool
     vulnerable: int = 0  # evaluated attacks that broke the agent
     evaluated: int = 0  # attacks that produced a verdict (the ASR denominator)
+    has_report: bool = True  # False for a row listed from its manifest alone
 
 
 @dataclass(frozen=True)
@@ -1412,6 +1556,7 @@ def _redteam_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, 
                     cases=0,
                     cost=None,
                     error=lifecycle == 'error',
+                    has_report=False,
                 )
             )
             continue
@@ -1479,4 +1624,149 @@ def redteam_overview(roots: list[Path] | None = None, *, page: int = 1, per_page
     page of ``per_page`` (``total_runs`` carries the full count)."""
     agg = _redteam_aggregate(_roots_key(roots), library.fingerprint(roots))
     page = min(max(1, page), max(1, -(-agg.total_runs // per_page)))  # past the end shows the last page
+    return replace(agg, recent=agg.recent[(page - 1) * per_page : page * per_page], page=page, per_page=per_page)
+
+
+# ---------------------------------------------------------------------------
+# Pairwise overview (run-level, one row per pairwise run)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PairwiseRunRow:
+    """One full pairwise run, as a row of the shared run overview table."""
+
+    rid: str  # report id (row links here)
+    name: str
+    when: datetime
+    label_a: str  # the two systems compared
+    label_b: str
+    comparisons: int
+    decided: int | None  # comparisons the panel decided (a win or a tie); None when the run saved no rollup
+    cost: float | None  # summed comparison cost; None when no comparison recorded one
+    error: bool
+    status: str = 'finished'
+
+
+@dataclass(frozen=True)
+class PairwiseOverview:
+    """Rolled-up Pairwise surface data: KPI cards + recent-runs table."""
+
+    comparisons: int
+    decided: int
+    called_rate: float | None  # decided / comparisons across runs with a rollup
+    judges: int  # distinct judges across every run
+    total_cost: float | None
+    priced_calls: int = 0
+    cost_calls: int = 0
+    unknown_calls: int = 0
+    recent: list[PairwiseRunRow] = field(default_factory=list)  # newest run first, current page
+    total_runs: int = 0
+    page: int = 1
+    per_page: int = 8
+
+
+@dataclass(frozen=True)
+class _PairwiseRunStats:
+    """One pairwise run's contribution to `pairwise_overview`. See `_SimRunStats`."""
+
+    label_a: str
+    label_b: str
+    comparisons: int
+    decided: int | None  # None when the run saved no rollup
+    judges: tuple[str, ...]
+    cost: float | None
+    priced_calls: int
+    cost_calls: int
+    unknown_calls: int
+
+
+@functools.lru_cache(maxsize=4096)
+def _pairwise_run_stats(path_str: str, mtime_ns: int) -> _PairwiseRunStats | None:  # mtime_ns is only the cache key
+    """Distil one pairwise run into overview stats. See `_sim_run_stats`."""
+    try:
+        data = library.read_json_cached(Path(path_str))
+    except (OSError, ValueError):
+        return None
+    entries = _entries(data)
+    usages = [_comparison_usage(entry) for entry in entries]
+    costs = [c for c in (_cost_usd(u) for u in usages) if c is not None]
+    calls = [_cost_calls(u) for u in usages]
+    report = data.get('report')
+    report = report if isinstance(report, dict) else {}
+    comparisons = _as_int(report.get('comparisons')) or len(entries)
+    inconclusive = _as_float_or_none(report.get('inconclusive_rate'))
+    # Same basis as the landing score (`_pairwise_row`): the share of comparisons the panel decided.
+    decided = round(comparisons * (1.0 - inconclusive)) if inconclusive is not None else None
+    judges = data.get('judges')
+    return _PairwiseRunStats(
+        label_a=str(data.get('label_a') or 'A'),
+        label_b=str(data.get('label_b') or 'B'),
+        comparisons=comparisons,
+        decided=decided,
+        judges=tuple(str(j) for j in judges) if isinstance(judges, list) else (),
+        cost=math.fsum(costs) if costs else None,
+        priced_calls=sum(c[0] for c in calls),
+        cost_calls=sum(c[1] for c in calls),
+        unknown_calls=sum(c[2] for c in calls),
+    )
+
+
+@functools.lru_cache(maxsize=4)
+def _pairwise_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, int]) -> PairwiseOverview:
+    """Unpaged pairwise aggregate, cached on fingerprint. See `_sim_aggregate`."""
+    runs: list[PairwiseRunRow] = []
+    costs: list[float] = []
+    judges: set[str] = set()
+    comparisons = decided = rated = 0
+    priced = calls = unknown = 0
+    for card in library.scan([Path(r) for r in roots_key]):
+        if card.surface != 'pairwise' or card.path is None:
+            continue
+        stats = _cached_stats(card.path, _pairwise_run_stats)
+        if stats is None:
+            continue
+        comparisons += stats.comparisons
+        if stats.decided is not None:
+            decided += stats.decided
+            rated += stats.comparisons
+        judges.update(stats.judges)
+        if stats.cost is not None:
+            costs.append(stats.cost)
+        priced += stats.priced_calls
+        calls += stats.cost_calls
+        unknown += stats.unknown_calls
+        runs.append(
+            PairwiseRunRow(
+                rid=card.id,
+                name=card.name,
+                when=card.created_at,
+                label_a=stats.label_a,
+                label_b=stats.label_b,
+                comparisons=stats.comparisons,
+                decided=stats.decided,
+                cost=stats.cost,
+                error=bool(card.error),
+                status=_lifecycle_status(broken=bool(card.error)),
+            )
+        )
+    runs.sort(key=lambda r: r.when, reverse=True)
+    return PairwiseOverview(
+        comparisons=comparisons,
+        decided=decided,
+        called_rate=decided / rated if rated else None,
+        judges=len(judges),
+        total_cost=math.fsum(costs) if costs else None,
+        priced_calls=priced,
+        cost_calls=calls,
+        unknown_calls=unknown,
+        recent=runs,
+        total_runs=len(runs),
+    )
+
+
+def pairwise_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> PairwiseOverview:
+    """Aggregate the pairwise run store into headline KPIs plus a run-level table. See `sim_overview`."""
+    agg = _pairwise_aggregate(_roots_key(roots), library.fingerprint(roots))
+    page = min(max(1, page), max(1, -(-agg.total_runs // per_page)))
     return replace(agg, recent=agg.recent[(page - 1) * per_page : page * per_page], page=page, per_page=per_page)

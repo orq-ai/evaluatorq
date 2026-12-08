@@ -75,6 +75,8 @@ cfg = LLMCallConfig(model="openai/gpt-5.6-luna", temperature=0.2)
 
 The same holds per call: a `temperature=None` argument means "leave it unset", never "send null".
 
+A direct Anthropic client on `anthropic` SDK 2.x drops `temperature` and `top_p` with a once-per-client warning, because Anthropic deprecated them, so a `temperature=0` there does not pin sampling. Calls routed through Orq (`anthropic/...` model ids with `ORQ_API_KEY`) still send them. See [Anthropic](anthropic.md) for the details.
+
 ### Where to put that config
 
 Red teaming already had a home for it: `LLMConfig(attacker=..., evaluator=...)` on `red_team()`. Simulation now has the matching one — `llm_config=` on `simulate()`, `generate_and_simulate()` and `generate()`:
@@ -101,7 +103,7 @@ Red teaming already had a home for it: `LLMConfig(attacker=..., evaluator=...)` 
 
 One config drives every simulation-side call — five roles: the user simulator, the judge, the persona / scenario / first-message generators, the recommendations pass and the executive summary. It never touches the target under test — that is the thing being measured, and it is configured where it is constructed.
 
-`llm_config` is the only place the simulation-side model is named. The `sim_model=` keyword it replaced is gone from every entry point — `LLMCallConfig(model=...)` says the same thing and can say more beside it. The CLI keeps its `--sim-model` flag, which builds exactly that config for you.
+`llm_config` is the only place the simulation-side model is named: `LLMCallConfig(model=...)` sets it, and can set other call parameters beside it. The CLI's `--sim-model` flag builds exactly that config for you.
 
 Only the fields you set take effect. `LLMCallConfig(model="...")` alone leaves `temperature` unset, so the parameter stays out of the request and a reasoning-class model keeps working.
 
@@ -211,7 +213,7 @@ Three knobs govern cost rather than reliability, because each unit is a live cal
 
 ## Provider options: `extra_kwargs` vs `extra_body`
 
-`extra_kwargs` is for provider options evaluatorq does not model — `top_p`, `store`, `truncation`, `tool_choice`. It is merged **last**, so a caller-supplied value overrides evaluatorq's computed one. That ordering is also the escape hatch for reasoning-class models that reject a lowered temperature:
+`extra_kwargs` is for provider options evaluatorq does not model — `top_p`, `store`, `truncation`, `tool_choice`. It is merged **last**, so a caller-supplied value overrides evaluatorq's computed one. A direct Anthropic client on SDK 2.x drops `top_p` (see [Temperature](#temperature)). That ordering is also the escape hatch for reasoning-class models that reject a lowered temperature:
 
 ```python
 from evaluatorq.contracts import LLMCallConfig

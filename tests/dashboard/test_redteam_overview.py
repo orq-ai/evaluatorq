@@ -169,7 +169,7 @@ class TestRedTeamOverviewScreen:
                 score=0.78, cases=4, cost=0.5, error=False, vulnerable=9, evaluated=40,
             )
         ]
-        grid = view._run_grid(rows, redteam=True)
+        grid = view._run_grid(rows, row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert (
             'aria-label="red-team, 3d ago, succeeded, target a, b, c, ASR 22% (above 10%, flagged), '
             '9/40 broke, 4 cases, cost $0.5000"'
@@ -177,7 +177,7 @@ class TestRedTeamOverviewScreen:
         assert '<span class="rg-broke-n">9/40</span>' in grid
         assert '>22%<span class="sr-only"> (above 10%, flagged)</span>' in grid
         assert 'rg-bar' not in grid
-        assert '<span>Target</span><span>Status</span><span>Broke</span><span>ASR</span>' in grid
+        assert '<span>Target</span><span>Status</span><span>Broke</span><span title="Attack success rate' in grid
         assert '<span class="status-badge passed"><span class="dot"></span>Succeeded</span>' in grid
         assert 'class="run-status ' not in grid
         assert '<span class="target-label">a</span>' in grid
@@ -189,7 +189,7 @@ class TestRedTeamOverviewScreen:
             'title="Attack success rate: share of evaluated attacks that broke the agent; '
             f'above {view._ASR_FLAG:.0%} is flagged, above {view._ASR_HIGH:.0%} is high"'
         ) in grid
-        single = view._run_grid([replace(rows[0], targets=[('solo-agent', 'agent')])], redteam=True)
+        single = view._run_grid([replace(rows[0], targets=[('solo-agent', 'agent')])], row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="rg-targets" title="solo-agent">' in single
         assert '<nav class="runs-pager" aria-label="Pagination">' in view._run_pager('redteam', 1, 20, 8)
         assert 'aria-current="true"' in view._run_pager('redteam', 1, 20, 8)
@@ -207,7 +207,7 @@ class TestRedTeamOverviewScreen:
             )
             for i, w in enumerate((now - timedelta(days=3), old, older))
         ]
-        grid = view._run_grid(rows, redteam=True)
+        grid = view._run_grid(rows, row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="rg-sub">3d ago</span>' in grid
         assert f'<span class="rg-sub" title="30d ago">{old:%b} {old.day}' in grid
         assert 'Apr 1, 2024</span>' in grid
@@ -238,7 +238,7 @@ class TestRedTeamOverviewScreen:
             )
 
         def grid(v: int, e: int) -> str:
-            return view._run_grid([row(v, e)], redteam=True)
+            return view._run_grid([row(v, e)], row=view._redteam_row, heads=view.REDTEAM_HEADS)
 
         assert 'run-score rg-score good' in grid(4, 40)  # exactly 10% is fine
         assert 'sr-only' not in grid(4, 40)
@@ -293,7 +293,7 @@ class TestRedTeamOverviewScreen:
             rid='r', name='n', when=datetime.now(), targets=[('a', 'agent')],  # noqa: DTZ005
             status='finished', score=None, cases=3, cost=None, error=False,
         )
-        grid = view._run_grid([run], redteam=True)
+        grid = view._run_grid([run], row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="rg-broke-n is-none">—</span>' in grid
         assert 'run-score rg-score none" title=' in grid
         assert '>—</span>' in grid
@@ -305,11 +305,11 @@ class TestRedTeamOverviewScreen:
             rid='r', name='n', when=datetime.now(), targets=[('a', 'agent')],  # noqa: DTZ005
             status='error', score=None, cases=40, cost=None, error=False, vulnerable=9, evaluated=40,
         )
-        grid = view._run_grid([run], redteam=True)
+        grid = view._run_grid([run], row=view._redteam_row, heads=view.REDTEAM_HEADS)
         assert '<span class="status-badge failed"><span class="dot"></span>Failed</span></span>' in grid
         assert '<span class="rg-status"><span class="rg-broke-n">9/40</span></span>' in grid
         for status, label in (('running', 'Running'), ('cancelled', 'Cancelled'), ('queued', 'Queued')):
-            assert f'<span class="dot"></span>{label}</span>' in view._run_grid([replace(run, status=status)], redteam=True)
+            assert f'<span class="dot"></span>{label}</span>' in view._run_grid([replace(run, status=status)], row=view._redteam_row, heads=view.REDTEAM_HEADS)
 
     def test_aggregate_fills_vulnerable_and_evaluated(self, tmp_path: Path) -> None:
         rt = tmp_path / 'runs'
@@ -344,10 +344,25 @@ class TestRedTeamOverviewScreen:
         by_name = {r.name: r for r in ov.recent}
         assert (by_name['live-run'].status, by_name['stopped-run'].status) == ('running', 'cancelled')
         assert ov.attacks_run == 1
-        grid = view._run_grid(ov.recent, redteam=True, pick=True)
+        grid = view._run_grid(ov.recent, row=view._redteam_row, heads=view.REDTEAM_HEADS, pick=True)
         assert '<span class="dot"></span>Running</span>' in grid
         assert '<span class="dot"></span>Cancelled</span>' in grid
         assert 'value="' + by_name['live-run'].rid + '"' not in grid
+
+    def test_a_finished_run_without_a_saved_report_has_no_compare_checkbox(self) -> None:
+        from evaluatorq.dashboard import view
+
+        run = metrics.RedTeamRunRow(
+            rid='saved', name='saved', when=datetime.now(), targets=[('a', 'agent')],  # noqa: DTZ005
+            status='finished', score=None, cases=4, cost=None, error=False,
+        )
+        grid = view._run_grid(
+            [run, replace(run, rid='lost', name='lost', has_report=False)],
+            row=view._redteam_row, heads=view.REDTEAM_HEADS, pick=True,
+        )
+        assert 'value="saved"' in grid
+        assert 'value="lost"' not in grid
+        assert f'<span title="{view.esc(view._ASR_NOTE)}">ASR</span>' in grid
 
     def test_runs_with_no_attacks_still_render_the_strip_and_grid(self) -> None:
         from evaluatorq.dashboard import view
