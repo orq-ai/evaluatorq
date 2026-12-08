@@ -11,6 +11,7 @@ import pytest
 from openai import APIStatusError, LengthFinishReasonError
 from pydantic import BaseModel
 
+from evaluatorq.common.llm_errors import ContentFilteredError
 from evaluatorq.simulation.utils.structured_output import generate_structured
 
 
@@ -438,6 +439,7 @@ def _set_response_output(response: MagicMock, text: str) -> None:
     response.output = [
         SimpleNamespace(
             type='message',
+            phase=None,
             content=[content],
             to_dict=lambda: {'type': 'message', 'content': [content.to_dict()]},
         )
@@ -1158,6 +1160,7 @@ async def test_a_client_without_an_integer_retry_budget_is_left_alone() -> None:
     client.with_options.assert_not_called()
     client.chat.completions.parse.assert_awaited_once()
 
+
 # --- skip_schema_rungs: start the ladder at the forced tool call ---
 
 
@@ -1195,7 +1198,9 @@ async def test_without_skip_schema_rungs_the_responses_answer_is_returned() -> N
 
 
 @pytest.mark.asyncio
-async def test_skip_schema_rungs_falls_through_to_json_object_and_sums_both_rungs(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_skip_schema_rungs_falls_through_to_json_object_and_sums_both_rungs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from evaluatorq.common import structured_output
     from evaluatorq.common.structured_output import StructuredResult
 
@@ -1211,7 +1216,10 @@ async def test_skip_schema_rungs_falls_through_to_json_object_and_sums_both_rung
     async def strict_rung(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError('the strict parse rung ran')
 
-    assert structured_output._SCHEMA_FORMAT_RUNGS == {structured_output._leg_strict_parse, structured_output._leg_json_schema}
+    assert structured_output._SCHEMA_FORMAT_RUNGS == {
+        structured_output._leg_strict_parse,
+        structured_output._leg_json_schema,
+    }
     monkeypatch.setattr(structured_output, '_generate_structured_via_responses', unexpected)
     monkeypatch.setattr(structured_output, '_CHAT_RUNGS', (strict_rung, unexpected, tool_rung, json_object_rung))
     monkeypatch.setattr(structured_output, '_SCHEMA_FORMAT_RUNGS', frozenset({strict_rung, unexpected}))
@@ -1230,3 +1238,28 @@ async def test_skip_schema_rungs_falls_through_to_json_object_and_sums_both_rung
     assert (result.parsed, result.raw) == (None, '[{"value": "a bare array"}]')
     assert result.usage is not None
     assert result.usage.input_tokens == 250
+
+
+@pytest.mark.asyncio
+async def test_content_filtered_parse_reply_stops_the_ladder() -> None:
+    """A filtered reply is not asked again on another rung, the same as a refusal."""
+    from openai import ContentFilterFinishReasonError
+
+    client = MagicMock()
+    client.chat.completions.parse = AsyncMock(side_effect=ContentFilterFinishReasonError())
+    client.chat.completions.create = AsyncMock()
+
+    with pytest.raises(RuntimeError, match='Sample.generate: the content filter of model') as excinfo:
+        await generate_structured(
+            client,
+            model='local-model',
+            messages=[{'role': 'user', 'content': 'return json'}],
+            response_format=SampleResponse,
+            max_tokens=64,
+            label='Sample.generate',
+        )
+
+    # run_classify reads this cause to report content_filter, so the chain must survive the wrap.
+    assert isinstance(excinfo.value.__cause__, ContentFilteredError)
+    assert client.chat.completions.parse.await_count == 1
+    client.chat.completions.create.assert_not_awaited()

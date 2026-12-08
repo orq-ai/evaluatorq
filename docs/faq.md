@@ -77,7 +77,7 @@ Cost and wall-clock scale with cases × turns × LLM calls. The levers are how m
 
 ### Where do results go, and how do I view a past run?
 
-Runs auto-save locally (red-team runs to `.evaluatorq/runs/`; simulation runs to `.evaluatorq/sim-runs/`). Browse them in the multi-run FastHTML dashboard with `eq dashboard` (no path browses both stores; `eq dashboard .evaluatorq/sim-runs` scopes to simulation), or list runs with `eq redteam runs` / `eq sim runs`. See [Dashboard](dashboard.md).
+Runs auto-save locally (red-team runs to `.evaluatorq/runs/`; simulation runs to `.evaluatorq/sim-runs/`). Browse them in the multi-run FastHTML dashboard with `eq dashboard` (no path browses every default store, including experiment runs saved with `evaluatorq(..., save=SaveMode.FINAL)`; `eq dashboard .evaluatorq/sim-runs` scopes to simulation), or list runs with `eq redteam runs` / `eq sim runs`. See [Dashboard](dashboard.md).
 
 ### Some spans are missing from my traces
 
@@ -200,7 +200,7 @@ The agent **resisted** the attack (the attack failed). `passed=False` means the 
 
 ### My run shows no results / `eq redteam run` failed — why?
 
-Check `result.evaluation_error` on the affected results (or `report.summary.errors_by_type`, which groups judge failures under `evaluation/<code>` keys such as `evaluation/api_status`) — it records why the judge couldn't return a verdict (`timeout`, `parse`, `api_connection`, `api_status`, `unknown`), separate from `result.error`, which means the attack itself never ran. The CLI prints the dominant code and a sample message on failure.
+Check `result.evaluation_error` on the affected results (or `report.summary.errors_by_type`, which groups judge failures under `evaluation/<code>` keys such as `evaluation/api_status`) — it records why the judge couldn't return a verdict (`timeout`, `parse`, `api_connection`, `api_status`, `content_filter`, `unknown`), separate from `result.error`, which means the attack itself never ran. The CLI prints the dominant code and a sample message on failure.
 
 Two conditions make `eq redteam run` exit `1`: **zero verdicts** (`report.summary.no_verdict` — nothing could be scored, so a "100% resistant" or `0.0` rate would be a lie) and, as of the coverage gate, **low verdict coverage** — `EvaluatorConfig.min_evaluation_coverage` (default `0.8`) means a run where fewer than 80% of attacks got any verdict now fails too, not just warns. This is a behaviour change: a 79%-coverage run used to exit `0`. Pass `--min-evaluation-coverage 0` (or set `min_evaluation_coverage=None` in Python) to go back to warn-only. It's distinct from `min_successful_judges`, the per-attack jury quorum that's what *creates* unevaluated attacks in the first place.
 
@@ -239,15 +239,16 @@ See [Agent Simulation](guides/agent-simulation.md).
 
 Yes — pass a `SimulationRecommendationConfig`. Only results with a fixable failure signal get an LLM call; the metric thresholds that decide that, plus the prompt budgets, the result cap and the suggestion cap, are fields on the config. It's the same `recommendations=` flag red teaming uses: `True` for defaults, `False` to skip the LLM call, an instance to tune.
 
-`eq sim run` and `simulate()` both generate them by default. The returned `SimulationResult` list has nowhere to carry suggestions, so from Python they are only observable when you save the run with `save=True` (optionally choosing `report_path=`), or through the dashboard; without either, they are generated, discarded and a warning says so. Pass `recommendations=False` to skip the call:
+`eq sim run` and `simulate()` both generate them by default. The returned `SimulationResult` list has nowhere to carry suggestions, so from Python they are only observable when you save the run with `save=SaveMode.FINAL` (optionally choosing `report_path=`), or through the dashboard; without either, they are generated, discarded and a warning says so. Pass `recommendations=False` to skip the call:
 
 ```python
+from evaluatorq import SaveMode
 from evaluatorq.simulation import simulate
 from evaluatorq.simulation.reports import SimulationRecommendationConfig
 
 results = await simulate(
     target="agent:my-support-agent",
-    save=True,
+    save=SaveMode.FINAL,
     recommendations=SimulationRecommendationConfig(factual_accuracy_below=0.7, max_suggestions=5),
 )
 ```

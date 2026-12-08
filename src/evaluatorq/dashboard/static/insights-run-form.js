@@ -622,13 +622,27 @@
     return params;
   }
 
+  // One controller for every estimate request in flight, so Start can drop them all at once.
+  function estimateSignal(ctx) {
+    if (!ctx.estimateAbort || ctx.estimateAbort.signal.aborted) ctx.estimateAbort = new AbortController();
+    return ctx.estimateAbort.signal;
+  }
+
+  function stopEstimates(ctx) {
+    clearTimeout(ctx.refreshTimer);
+    ctx.refreshTimer = null;
+    ctx.planSequence += 1;
+    ctx.compactSequence += 1;
+    if (ctx.estimateAbort) ctx.estimateAbort.abort();
+  }
+
   async function loadCompact(ctx) {
     const host = ctx.form.querySelector('#insights-run-compact');
     const sequence = ++ctx.compactSequence;
     const source = activeSource(ctx.form);
     const sourceToken = ctx.sourceToken;
     try {
-      const response = await fetch('/insights/new/plan?' + planParams(ctx.form, true).toString());
+      const response = await fetch('/insights/new/plan?' + planParams(ctx.form, true).toString(), {signal: estimateSignal(ctx)});
       const markup = await response.text();
       if (sequence === ctx.compactSequence && isCurrentSource(ctx, source, sourceToken)) host.innerHTML = markup;
     } catch (failure) {
@@ -662,7 +676,7 @@
     host.textContent = 'Working out the stages…';
     estimate.textContent = 'Working out the estimate…';
     try {
-      const response = await fetch('/insights/new/plan?' + planParams(form, false).toString());
+      const response = await fetch('/insights/new/plan?' + planParams(form, false).toString(), {signal: estimateSignal(ctx)});
       const markup = await response.text();
       if (sequence !== ctx.planSequence || !isCurrentSource(ctx, source, sourceToken)) return;
       if (!response.ok) {
@@ -896,13 +910,21 @@
       }
     }
     const start = form.querySelector('[data-irf-start]');
+    const back = form.querySelector('[data-irf-back]');
     const previousStep = ctx.step;
+    stopEstimates(ctx);
     start.disabled = true;
-    start.textContent = 'Starting…';
+    back.disabled = true;
+    start.textContent = 'Starting run…';
+    form.setAttribute('aria-busy', 'true');
     try {
-      const response = await fetch('/insights/runs', {method: 'POST', body: new URLSearchParams(formPairs(form))});
-      if (response.redirected) {
-        global.location.assign(response.url);
+      const response = await fetch('/insights/runs', {
+        method: 'POST',
+        headers: {Accept: 'application/json'},
+        body: new URLSearchParams(formPairs(form)),
+      });
+      if (response.ok && (response.headers.get('Content-Type') || '').indexOf('application/json') === 0) {
+        global.location.assign((await response.json()).url);
         return;
       }
       const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
@@ -912,7 +934,9 @@
       mountAt(replacement, previousStep, true);
     } catch (failure) {
       showError(ctx, failure.message || 'The run could not be started. Your selections are still here.');
+      form.removeAttribute('aria-busy');
       start.disabled = false;
+      back.disabled = false;
       start.textContent = 'Start run';
     }
   }
@@ -1023,7 +1047,7 @@
       tabId: randomId(), sessionsAbort: null, freezeAbort: null, uploadAbort: null, uploadSequence: 0,
       sessionsDirty: false, selectionToken: 0, sourceToken: 0, traceFileOwner: null,
       folderAbort: null, folderToken: 0,
-      planSequence: 0, compactSequence: 0, refreshTimer: null, previewTimer: null, previewSequence: 0,
+      planSequence: 0, compactSequence: 0, estimateAbort: null, refreshTimer: null, previewTimer: null, previewSequence: 0,
       fileSelectionSequence: 0, recentFilesLoaded: false, recentFilesSequence: 0,
     };
     contexts.set(form, ctx);

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from loguru import logger
 
-from evaluatorq.common.judge import ClassifyQuestion, run_judge
+from evaluatorq.common.judge import CLASSIFY_TIMEOUT_MS, ClassifyQuestion, run_judge
 from evaluatorq.common.llm_client import LLMConfigurationError, as_llm_client, resolve_llm_client
 from evaluatorq.common.redact import normalize_placeholders, scrub_known_secrets
 from evaluatorq.contracts import LLMCallConfig
@@ -135,7 +135,7 @@ async def _classify(client: AsyncOpenAI, model: str, subject: _Subject, question
         outcome = await run_judge(
             client=client,
             model=model,
-            cfg=LLMCallConfig(model=model, timeout_ms=90_000, retry_count=_RETRIES),
+            cfg=LLMCallConfig(model=model, timeout_ms=CLASSIFY_TIMEOUT_MS, retry_count=_RETRIES),
             prompt_template='',
             replacements={},
             span_attributes={'orq.llm.purpose': 'judge'},

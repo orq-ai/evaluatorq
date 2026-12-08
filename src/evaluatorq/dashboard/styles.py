@@ -552,7 +552,7 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
    row (each its own grid) resolves identical column edges and the bars align. */
 .runs-grid-head, .runs-grid-row {
     display: grid;
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 92px 56px 56px 88px 18px;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 104px 92px 56px 56px 88px 18px;
     align-items: center;
     gap: 16px;
 }
@@ -579,7 +579,7 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .rg-sub { font-size: 12px; color: var(--text-muted, #8a8a8a); }
 .rg-num { font-family: var(--font-mono); font-size: 13px; text-align: right; }
 .runs-grid-row .run-score { font-family: var(--font-mono); font-size: 13px; font-weight: 500; text-align: right; }
-.runs-grid-head span:nth-child(4) { text-align: right; }
+.runs-grid-head span:nth-child(5) { text-align: right; }
 
 /* Run-overview pager: size picker on the left; count + prev/next on the right */
 .runs-pager {
@@ -604,23 +604,6 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .runs-pager-link.is-active { color: var(--text-strong, #1a1a1a); font-weight: 600; }
 .runs-pager-link.is-disabled { opacity: 0.4; pointer-events: none; }
 
-/* Solid status pill mirroring the main platform (success green / error red) */
-.run-status {
-    display: inline-flex;
-    align-items: center;
-    padding: 3px 10px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #fff;
-    text-transform: lowercase;
-    white-space: nowrap;
-}
-.run-status.finished { background: var(--green-600); }
-.run-status.error { background: var(--red-600); }
-.run-status.running { background: var(--orange-500); }
-.run-status.cancelled { background: var(--text-muted, #8a8a8a); }
-.run-status.unreadable { background: var(--red-600); }
 /* Insights run list: dimension pills, then one dot per stage joined by a line.
    Dots: done green, running teal, failed larger red, anything not finished (pending, skipped) plain grey. */
 .rg-dims { gap:4px; }
@@ -652,6 +635,7 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .type-cell.redteam svg { color: var(--red-600); }
 .type-cell.sim svg { color: var(--teal-600); }
 .type-cell.pairwise svg { color: var(--orange-500); }
+.type-cell.experiment svg { color: var(--chart-1); }
 
 /* Landing 'Recent runs' — airy aligned columns, no table chrome */
 .recent-runs { display: flex; flex-direction: column; }
@@ -766,9 +750,9 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .run-overview .panel-title { margin-bottom: 14px; }
 .run-overview .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .run-overview .runs-grid { margin-inline: -16px; }
-.run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 72px 64px 56px 88px 18px; padding-inline: 16px; }
+.run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 104px 72px 64px 56px 88px 18px; padding-inline: 16px; }
 @media (min-width: 901px) and (max-width: 1279px) {
-    .run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 72px 64px 56px 88px 18px; }
+    .run-overview .runs-grid-head, .run-overview .runs-grid-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) 104px 72px 64px 56px 88px 18px; }
 }
 /* Same head and row treatment as the Insights trace table: small caps head over a rule, ruled rows. */
 .run-overview .runs-grid-head {
@@ -779,14 +763,16 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
 .run-overview .runs-grid-row:last-child { border-bottom: 0; }
 .run-overview .rg-job { gap: 0; }
 .run-overview .rg-name, .run-overview .rg-sub { line-height: 1.35; }
-.run-overview .runs-grid-head span:nth-child(n+3):nth-child(-n+6) { text-align: right; white-space: nowrap; }
+.run-overview .runs-grid-head span:nth-child(n+4):nth-child(-n+7) { text-align: right; white-space: nowrap; }
+.rg-run-status { display: flex; align-items: center; }
+.rg-run-status .status-badge { white-space: nowrap; }
 /* The Insights list has one more numeric column (Top clusters, Subclusters) and a wider Stages track. */
 @media (min-width: 901px) {
     .insights-overview .runs-grid-head, .insights-overview .runs-grid-row {
-        grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 124px 96px 92px 56px 84px 18px; column-gap: 16px;
+        grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 104px 124px 96px 92px 56px 84px 18px; column-gap: 16px;
     }
-    .run-overview.insights-overview .runs-grid-head span:nth-child(3) { text-align: left; }
-    .run-overview.insights-overview .runs-grid-head span:nth-child(7) { text-align: right; }
+    .run-overview.insights-overview .runs-grid-head span:nth-child(4) { text-align: left; }
+    .run-overview.insights-overview .runs-grid-head span:nth-child(8) { text-align: right; }
     .insights-overview .rg-status { align-items: flex-start; }
 }
 .run-overview .rg-status { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
@@ -822,11 +808,12 @@ html.sidebar-collapsed .sidebar-toggle .nav-icon { transform: rotate(180deg); }
     .run-overview .runs-grid-head { display: none; }
     .run-overview .runs-grid-row {
         grid-template-columns: auto auto 1fr auto;
-        grid-template-areas: "job job job job" "targets targets targets targets" "broke score cases cost";
+        grid-template-areas: "job job job job" "targets targets targets targets" "status status status status" "broke score cases cost";
         row-gap: 8px; column-gap: 16px;
     }
     .run-overview .rg-job { grid-area: job; }
     .run-overview .rg-targets { grid-area: targets; }
+    .run-overview .rg-run-status { grid-area: status; }
     .run-overview .rg-status { grid-area: broke; flex-direction: row; align-items: center; gap: 8px; }
     .run-overview .rg-score, .run-overview .rg-score:is(.good, .mid, .high) {
         grid-area: score; text-align: left; justify-self: start; display: inline-flex; align-items: center; gap: 4px; padding: 0 7px;
@@ -1607,6 +1594,9 @@ _SIM_REPORT_CSS = """
 .report-aligned table tbody td:not(:first-child) {
     text-align: right; font-variant-numeric: tabular-nums;
 }
+.report-aligned .rt-models table thead th,
+.report-aligned .rt-models table tbody td { text-align: left; vertical-align: top; }
+.report-aligned .rt-models code { white-space: nowrap; }
 
 /* ---- Turn quality tab (spec §Turn) ---- */
 /* Line chart legend (report_kit.line_chart) */
@@ -1674,7 +1664,7 @@ _SIM_REPORT_CSS = """
     letter-spacing: 0.04em; color: var(--text-faint);
 }
 .report-aligned .rk-meta-value {
-    font-size: 13.5px; color: var(--text-body); margin-top: 4px;
+    font-size: 13.5px; color: var(--text-body); margin-top: 4px; overflow-wrap: anywhere;
 }
 /* Personas panel — grid so name · tone · trait bars align under column headers */
 .sim-report .sim-config-persona-head,
@@ -3892,6 +3882,10 @@ _INSIGHTS_CSS = """
 .insights-run-form .irf-btn.start { border-color:var(--orange-700); background:var(--orange-700); color:#fff; }
 .insights-run-form .irf-btn:hover:not(:disabled) { filter:brightness(.93); }
 .insights-run-form .irf-btn:disabled { opacity:.55; cursor:wait; }
+.insights-run-form[aria-busy="true"] .irf-btn.start { display:inline-flex; align-items:center; gap:8px; opacity:1; }
+.insights-run-form[aria-busy="true"] .irf-btn.start::before { content:""; width:12px; height:12px; border:2px solid rgb(255 255 255 / .45); border-top-color:#fff; border-radius:50%; animation:irf-spin .8s linear infinite; }
+@keyframes irf-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .insights-run-form[aria-busy="true"] .irf-btn.start::before { animation:none; } }
 .insights-run-form [role="alert"] { max-width:100%; line-height:1.45; }
 .insights-run-form :is(input,select,textarea,button):focus-visible { outline:2px solid var(--teal-600); outline-offset:2px; }
 .insights-run-form[data-mount="dialog"] .irf-step { padding:14px; }
@@ -4352,6 +4346,37 @@ _PAIRWISE_COMPARISONS_CSS = """
 .pw-report .pw-filtered > .pw-filtered-text, .pw-report .pw-filtered > span { flex: 1 1 240px; min-width: 0; max-width: 72ch; text-wrap: pretty; }
 """
 
+_EXPERIMENT_REPORT_CSS = """
+/* Status line, headlines, score tracks and the filter bar are the shared cmp-* and rk-* pieces; the track colour is set here because --cmp-a is otherwise scoped to the sim comparison. */
+.exp-report{--cmp-a:var(--teal-600)}
+.exp-report .cmp-status a{color:var(--teal-600);font-weight:500}
+.exp-report .exp-table-wrap{overflow-x:auto}
+.exp-report table.exp-rows td{vertical-align:top}
+/* .report-aligned right-aligns every column after the first; the row table is text. */
+.exp-report table.exp-rows thead th:not(:first-child),.exp-report table.exp-rows tbody td:not(:first-child){text-align:left}
+.exp-report table.exp-rows td{max-width:420px;overflow-wrap:break-word}
+.exp-report .exp-row--error td{background:var(--red-50)}
+.exp-report .exp-clip summary{cursor:pointer;list-style:none;color:inherit;font-weight:inherit}
+.exp-report .exp-job{white-space:nowrap}
+.exp-report .rk-meta-value{overflow-wrap:anywhere}
+.exp-report .exp-clip summary::-webkit-details-marker{display:none}
+.exp-report .exp-full{white-space:pre-wrap;word-break:break-word;background:var(--surface-sunken);padding:8px 10px;border-radius:6px;margin:6px 0 0;font:inherit;line-height:1.6}
+.exp-report .exp-error{color:var(--red-700)}
+.exp-report .exp-output-after-error{margin-top:4px;color:var(--text-muted)}
+.exp-report .exp-score{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.exp-report .exp-score-value{font-variant-numeric:tabular-nums;font-weight:600}
+.exp-report .exp-none,.exp-report .exp-empty{color:var(--text-faint)}
+.exp-report details.exp-clip{margin:0}
+.exp-report .rk-panel-body > table:last-child,.exp-report .exp-table-wrap:last-child > table{margin-bottom:0}
+.exp-report .exp-clip summary{padding:0}
+.exp-report .exp-toggle{display:inline-block;margin-left:6px;font-size:12px;font-weight:500;color:var(--teal-600);text-decoration:underline;text-decoration-color:transparent;text-underline-offset:2px;transition:text-decoration-color .15s ease-out}
+.exp-report .exp-clip summary:hover .exp-toggle{text-decoration-color:currentColor}
+.exp-report .exp-clip summary:focus-visible{outline:2px solid var(--teal-600);outline-offset:2px;border-radius:2px}
+.exp-report .exp-clip .exp-toggle--less,.exp-report .exp-clip[open] .exp-toggle--more,.exp-report .exp-clip[open] .exp-preview{display:none}
+.exp-report .exp-clip[open] .exp-toggle--less{display:inline-block;margin-left:0}
+.exp-report .exp-clip[open] .exp-full{margin:0 0 6px}
+"""
+
 _PAIRWISE_COMPARE_CSS = """
 .pw-compare .pw-cmp-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0;align-items:start}
 .pw-compare .pw-cmp-cols>.rk-panel{margin:0}
@@ -4484,6 +4509,7 @@ DASHBOARD_CSS = (
     + _PAIRWISE_REPORT_CSS
     + _PAIRWISE_COMPARISONS_CSS
     + _PAIRWISE_COMPARE_CSS
+    + _EXPERIMENT_REPORT_CSS
     + _MODELS_CSS
 )
 
@@ -4496,4 +4522,6 @@ REPORT_CSS = (
     + _SIM_REPORT_OVERRIDES_CSS
     + _SIM_TRANSCRIPT_OVERRIDES_CSS
     + _RT_REPORT_CSS
+    + _SIM_COMPARE_CSS
+    + _EXPERIMENT_REPORT_CSS
 )

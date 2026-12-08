@@ -164,7 +164,7 @@ def test_input_that_starts_with_an_assistant_turn_gets_a_user_turn_first():
     assert [block['text'] for block in sent['messages'][1]['content']] == ['Hi, I need help.', 'With my order.']
 
 
-def test_params_map():
+def test_params_map_into_the_built_request():
     _, sent = respond(
         max_output_tokens=500,
         temperature=0.3,

@@ -664,10 +664,11 @@ def test_insights_overview_shows_saved_stage_progress(tmp_path, monkeypatch):
     assert 'Load traces: completed' in running.text
     assert 'Summarize traces: running' in running.text
     assert 'Save run: pending' in running.text
-    # The shared run overview: one dot per stage in the status cell, no status pill; the current stage under the name.
+    # The shared run overview: the Status badge, one dot per stage in the Stages cell; the current stage under the name.
     assert 'class="dash-wrap run-overview insights-overview"' in running.text
-    assert '<span>Dimensions</span><span>Stages</span><span>Top clusters</span><span>Subclusters</span><span>Traces</span>' in running.text
+    assert '<span>Dimensions</span><span>Status</span><span>Stages</span><span>Top clusters</span><span>Subclusters</span><span>Traces</span>' in running.text
     assert '<li class="completed" title="Load traces: completed"></li><li class="running"' in running.text
+    assert '<span class="status-badge warning"><span class="dot"></span>Running</span>' in running.text
     assert 'class="run-status' not in running.text
     assert '<span class="rg-sub">Summarize traces</span>' in running.text
 
@@ -677,7 +678,7 @@ def test_insights_overview_shows_saved_stage_progress(tmp_path, monkeypatch):
     assert 'Save run: skipped' in failed.text
     # Failure is stated in words under the name, not only by the red dot.
     assert '<span class="rg-sub is-failed"' in failed.text and 'Failed at Summarize traces</span>' in failed.text
-    assert 'Stage run, Failed at Summarize traces, status error' in failed.text
+    assert 'Stage run, Failed at Summarize traces, status failed' in failed.text
 
 
 def test_overview_rebuilds_stages_for_a_run_without_a_sidecar_manifest(tmp_path, minimal_run, monkeypatch):

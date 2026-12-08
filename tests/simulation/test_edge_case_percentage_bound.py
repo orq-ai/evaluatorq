@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from evaluatorq import SaveMode
 from evaluatorq.simulation import api
 
 
@@ -39,7 +40,7 @@ async def test_generate_and_simulate_rejects_out_of_range_value_before_saving_an
             target=object(),  # ty: ignore[invalid-argument-type]
             agent_description="A helpful bot",
             edge_case_percentage=1.5,
-            save=True,
+            save=SaveMode.FINAL,
             report_path=report,
         )
 
@@ -91,7 +92,7 @@ async def test_generate_and_simulate_rejects_bad_repetitions_before_the_model_av
             target=object(),  # ty: ignore[invalid-argument-type]
             agent_description="A helpful bot",
             repetitions=0,
-            save=False,
+            save=SaveMode.NONE,
         )
 
     served.assert_not_called()

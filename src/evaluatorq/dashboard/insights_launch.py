@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
+import functools
 import hashlib
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -15,7 +18,7 @@ import tempfile
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NamedTuple
@@ -26,7 +29,7 @@ from typing_extensions import Self
 
 from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL
 from evaluatorq.common.private_files import ensure_private_directory, write_private_atomic
-from evaluatorq.common.run_manifest import fail_if_running, start_manifest
+from evaluatorq.common.run_manifest import fail_if_running, start_manifest, update_manifest
 from evaluatorq.common.run_store_dir import get_store_dir
 from evaluatorq.contracts import ManifestStatus, RunManifest
 from evaluatorq.dashboard.insights_uploads import (
@@ -197,6 +200,13 @@ def reconcile_stale_worker(runs_dir: Path, run_id: str) -> bool:
         return False
     if persisted.status == ManifestStatus.RUNNING:
         return False
+    _release_worker_artifacts(runs_dir, run_id, state)
+    return True
+
+
+def _release_worker_artifacts(runs_dir: Path, run_id: str, state: dict[str, object]) -> None:
+    """Remove the private snapshot, Finder reference and lease of a worker that is gone."""
+    state_path = worker_state_path(runs_dir, run_id)
     snapshot = state.get('snapshot_path')
     if isinstance(snapshot, str):
         # Reuse the worker's strict private-temp ownership and mode checks.
@@ -218,6 +228,66 @@ def reconcile_stale_worker(runs_dir: Path, run_id: str) -> bool:
         state_path.unlink(missing_ok=True)
     except OSError as exc:
         logger.warning('Could not remove stale Insights worker state {}: {}', state_path, exc)
+
+
+INSIGHTS_CANCEL_GRACE_SECONDS = 3.0
+
+
+def _signal_worker(pid: int, signum: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, 'killpg'):
+            os.killpg(pid, signum)
+        else:
+            os.kill(pid, signum)
+
+
+def cancel_insights_run(runs_dir: Path, run_id: str) -> bool:
+    """Stop a running Insights worker and mark its run cancelled.
+
+    The worker is signalled only when its recorded PID still carries the recorded process
+    identity, so a reused PID is never killed. The manifest is cancelled either way: a run
+    whose worker is already gone or unverifiable still needs a way out of `running`.
+    Returns False when the run is not running.
+    """
+    state_path = worker_state_path(runs_dir, run_id)
+    manifest_path = runs_dir / '.manifests' / f'{run_id}.json'
+    try:
+        state = json.loads(state_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    pid = state.get('pid')
+    identity = state.get('process_identity')
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and isinstance(identity, str):
+        observed = _read_worker_process_identity(pid)
+        if observed is not None and observed[0] == identity and not observed[1]:
+            # The worker kills its own `orq` call groups on SIGTERM; its group holds everything else.
+            _signal_worker(pid, signal.SIGTERM)
+            # Release the lease only once the worker is gone, or its heartbeat could write it back.
+            deadline = time.monotonic() + INSIGHTS_CANCEL_GRACE_SECONDS
+            while _worker_process_is_alive(pid, identity) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if _worker_process_is_alive(pid, identity):
+                _signal_worker(pid, getattr(signal, 'SIGKILL', signal.SIGTERM))
+    cancelled = False
+
+    def apply(manifest: RunManifest) -> None:
+        nonlocal cancelled
+        # Other dashboard surfaces share this manifest directory; only Insights runs are ours.
+        if manifest.status == ManifestStatus.RUNNING and manifest.surface.value == 'insights':
+            now = datetime.now(tz=timezone.utc)
+            for stage in manifest.stages:
+                if stage.ended_at is None:
+                    stage.status = ManifestStatus.CANCELLED
+                    stage.ended_at = now
+            manifest.status = ManifestStatus.CANCELLED
+            manifest.ended_at = now
+            cancelled = True
+
+    if update_manifest(manifest_path, apply) is None or not cancelled:
+        return False
+    _release_worker_artifacts(runs_dir, run_id, state)
     return True
 
 
@@ -911,16 +981,12 @@ class InsightsLaunchSpec(BaseModel):
         if not self.snapshot_path.strip():
             raise ValueError('Browse to choose a trace file first.')
         path = Path(self.snapshot_path).expanduser()
+        runs_dir = get_insights_runs_dir()
         try:
-            if is_uploaded_source(get_insights_runs_dir(), path):
-                raw_snapshot = read_uploaded_source(get_insights_runs_dir(), path, 'snapshot')
-                snapshot = Snapshot.model_validate_json(raw_snapshot)
-            else:
-                snapshot = Snapshot.model_validate_json(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError) as exc:
+            found = path.stat()
+            _check_snapshot_file(str(path), str(runs_dir), found.st_ino, found.st_size, found.st_mtime_ns)
+        except OSError as exc:
             raise ValueError(f'Could not read a valid local trace snapshot: {exc}') from exc
-        if snapshot.is_empty:
-            raise ValueError('The local trace snapshot contains no traces.')
 
     @model_validator(mode='after')
     def validate_source(self) -> Self:  # noqa: C901
@@ -1038,6 +1104,24 @@ class InsightsLaunchPayload(BaseModel):
     finder_export_snapshot_sha256: str | None = None
     auth_method: str | None = None
     auth_identity: str | None = None
+
+
+# ponytail: keyed by inode, size and mtime so an unchanged file is read once per process; the
+# worker reads and validates the file again before it uses it. Failures raise and are not cached.
+@functools.lru_cache(maxsize=16)
+def _check_snapshot_file(path: str, runs_dir: str, inode: int, size: int, mtime_ns: int) -> None:
+    """Raise `ValueError` unless *path* holds a non-empty `Snapshot`; the stat fields only key the cache."""
+    del inode, size, mtime_ns
+    source, directory = Path(path), Path(runs_dir)
+    try:
+        if is_uploaded_source(directory, source):
+            snapshot = Snapshot.model_validate_json(read_uploaded_source(directory, source, 'snapshot'))
+        else:
+            snapshot = Snapshot.model_validate_json(source.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f'Could not read a valid local trace snapshot: {exc}') from exc
+    if snapshot.is_empty:
+        raise ValueError('The local trace snapshot contains no traces.')
 
 
 def _population_for_launch_plan(spec: InsightsLaunchSpec) -> tuple[InsightsPopulation, str | None]:

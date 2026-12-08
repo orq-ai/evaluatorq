@@ -304,6 +304,7 @@ def test_usage_mapping_and_extract():
     assert completion.usage.completion_tokens == 4
     assert completion.usage.total_tokens == 134
     assert completion.usage.prompt_tokens_details.cached_tokens == 100
+    assert completion.usage.prompt_tokens_details.model_dump()['cache_write_tokens'] == 20
     extracted = EqUsage.extract(completion.usage)
     assert extracted is not None
     assert extracted.input_tokens == 130
@@ -344,7 +345,7 @@ def test_other_provider_prefix_raises_naming_the_role_variable_that_resolves_to_
         assert not_named not in str(caught.value)
 
 
-def test_sampling_and_max_tokens_defaults():
+def test_built_request_sampling_and_max_tokens_defaults():
     _, sent = call()
     assert 'temperature' not in sent
     assert 'top_p' not in sent

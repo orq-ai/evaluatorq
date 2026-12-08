@@ -63,6 +63,8 @@ if TYPE_CHECKING:
     from evaluatorq.dashboard.insights_views import InsightsOverview, InsightsRunRow
     from evaluatorq.dashboard.library import ReportCard
     from evaluatorq.dashboard.metrics import (
+        ExperimentOverview,
+        ExperimentRunRow,
         Landing,
         PairwiseOverview,
         PairwiseRunRow,
@@ -73,7 +75,12 @@ if TYPE_CHECKING:
     from evaluatorq.dashboard.orq_scope import OAuthScopes
 
 # Surface key → display label, used for run-list titles + kind badges.
-SURFACE_LABELS: dict[str, str] = {'redteam': 'Red Team', 'sim': 'Agent Sim', 'pairwise': 'Pairwise'}
+SURFACE_LABELS: dict[str, str] = {
+    'redteam': 'Red Team',
+    'sim': 'Agent Sim',
+    'pairwise': 'Pairwise',
+    'experiment': 'Experiments',
+}
 
 # The run lists remember the page size (and the Insights show-all choice) this browser picked last. Cookies on
 # localhost are shared across ports, so every dashboard on this machine starts from the same choice.
@@ -209,6 +216,7 @@ _SCORE_TITLES: dict[str, str] = {
     'redteam': 'Resistance rate: attacks the target withstood',
     'sim': 'Mean scorer average across this run',
     'pairwise': 'Called rate: comparisons ending in a win or tie (not inconclusive)',
+    'experiment': 'Pass rate: evaluator scores that set pass and passed',
 }
 
 
@@ -267,6 +275,11 @@ def _run_row(row: RunRow, *, show_badge: bool = True) -> str:
 
 # Surface → inline glyph (lucide: shield-alert / messages-square / columns-2) for the Type column.
 PAIRWISE_ICON_PATH = '<path d="M4 6h6v12H4z"/><path d="M14 6h6v12h-6z"/><path d="M12 4v16"/>'
+# lucide: flask-conical
+EXPERIMENT_ICON_PATH = (
+    '<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45'
+    'l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/>'
+)
 _SURFACE_ICONS: dict[str, str] = {
     'redteam': (
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
@@ -282,6 +295,10 @@ _SURFACE_ICONS: dict[str, str] = {
     'pairwise': (
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
         f'stroke-linecap="round" stroke-linejoin="round">{PAIRWISE_ICON_PATH}</svg>'
+    ),
+    'experiment': (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+        f'stroke-linecap="round" stroke-linejoin="round">{EXPERIMENT_ICON_PATH}</svg>'
     ),
 }
 
@@ -374,6 +391,7 @@ _KIND_COLORS = {
     'Red team': 'var(--chart-1)',
     'Agent sim': 'var(--chart-2)',
     'Pairwise': 'var(--chart-3)',
+    'Experiments': 'var(--chart-4)',
 }
 
 
@@ -393,7 +411,7 @@ def landing_body(data: Landing) -> str:
     if data.total_runs == 0:
         return (
             '<section class="dash-wrap"><div class="runs-empty">'
-            'No reports found. Run a red team, simulation, or pairwise job to generate reports.'
+            'No reports found. Run a red team, simulation, pairwise or saved evaluatorq() job to generate reports.'
             '</div></section>'
         )
 
@@ -447,14 +465,18 @@ def landing_body(data: Landing) -> str:
         if data.cost_by_kind
         else '<p class="rt-panel-loading">No cost recorded.</p>'
     )
-    spend_panel = _panel('Spend by job type', 'Real cost across runs', spend_inner)
+    # An experiment's tokens and spend are its evaluators' calls only; say so wherever its bar shows.
+    judge_only = ' · experiments: evaluator calls only'
+    spend_sub = 'Real cost across runs' + (judge_only if any(k == 'Experiments' for k, _ in data.cost_by_kind) else '')
+    spend_panel = _panel('Spend by job type', spend_sub, spend_inner)
 
     tok_inner = (
         _bars(data.tokens_by_kind, _kind_colors(data.tokens_by_kind), fmt='{:,}')
         if data.tokens_by_kind
         else '<p class="rt-panel-loading">No token usage recorded.</p>'
     )
-    tokens_panel = _panel('Token usage', 'By job type', tok_inner)
+    tokens_sub = 'By job type' + (judge_only if any(k == 'Experiments' for k, _ in data.tokens_by_kind) else '')
+    tokens_panel = _panel('Token usage', tokens_sub, tok_inner)
 
     # 2x2 grid of the four remaining panels.
     grid = (
@@ -493,15 +515,22 @@ _CHEVRON = (
 )
 
 
-# Run lifecycle → label for the solid status pill (mirrors the platform's
-# success/error spans). 'finished' reads as 'success'.
-_STATUS_LABEL: dict[str, str] = {'finished': 'success', 'error': 'error', 'running': 'running'}
+# Run lifecycle → (label, status-badge colour) for the runs tables' Status column.
+_RUN_STATUS_BADGE: dict[str, tuple[str, str]] = {
+    'finished': ('Succeeded', 'passed'),
+    'completed': ('Succeeded', 'passed'),
+    'error': ('Failed', 'failed'),
+    'running': ('Running', 'warning'),
+    'cancelled': ('Cancelled', 'cancelled'),
+    'unreadable': ('Unreadable', 'failed'),
+}
 
 
-def _run_status_pill(status: str) -> str:
-    """Solid filled status pill matching the main platform (green success /
-    red error, white lowercase text)."""
-    return f'<span class="run-status {esc(status)}">{esc(_STATUS_LABEL.get(status, status))}</span>'
+def _run_status_cell(status: str) -> tuple[str, str]:
+    """The Status column cell for a run and its plain label; an unknown status keeps its own name, uncoloured."""
+    label, cls = _RUN_STATUS_BADGE.get(status, (status.replace('_', ' ').capitalize() or 'Unknown', 'cancelled'))
+    cell = f'<span class="rg-run-status"><span class="status-badge {cls}"><span class="dot"></span>{esc(label)}</span></span>'
+    return cell, label.lower()
 
 
 _RECENT_DAYS = 7
@@ -563,13 +592,13 @@ def _sim_row(r: Any) -> str:
     rate = r.achieved / r.cases if r.cases > r.errors else None
     rate_text = '—' if rate is None else pct(rate)
     outcome = f'{r.achieved:,}/{r.cases:,}' if rate is not None else '—'
-    status = _run_status_pill(r.status) if r.status != 'finished' else ''
+    status_cell, status_label = _run_status_cell(r.status)
     error_note = f'<span class="rg-sub">{r.errors:,} errored</span>' if r.errors else ''
     outcome_class = 'rg-broke-n' if rate is not None else 'rg-broke-n is-none'
     outcome_label = f'{r.achieved} of {r.cases} achieved the goal' if rate is not None else 'no goal verdict available'
     all_targets = ', '.join(t[0] for t in r.targets) or 'unknown target'
     label = (
-        f'{r.name}, {when_text}, target {all_targets}, status {r.status}, {outcome_label}, '
+        f'{r.name}, {when_text}, target {all_targets}, status {status_label}, {outcome_label}, '
         f'{r.errors} errored, goal completion {rate_text}, cost {_fmt_spend(r.cost)}'
     )
     targets = ''.join(target_pill(*t, ellipsis=True) for t in r.targets)
@@ -578,10 +607,11 @@ def _sim_row(r: Any) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets" title="{esc(all_targets)}">{targets}</span>'
-        f'<span class="rg-status">{status}<span class="{outcome_class}">{outcome}</span>{error_note}</span>'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="{outcome_class}">{outcome}</span>{error_note}</span>'
         f'<span class="run-score rg-score {_goal_status(rate)}" '
         f'title="Goals achieved across all conversations, including errors; higher is better">{rate_text}</span>'
-        f'<span class="rg-num rg-cases">{r.cases:,}</span>'
+        f'<span class="rg-num rg-cases">{f"{r.cases:,}" if r.cases else "—"}</span>'
         f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
         f'{_CHEVRON}</a>'
     )
@@ -596,12 +626,8 @@ def _redteam_row(r: Any) -> str:
     asr = _asr(r)
     asr_text = '—' if asr is None else pct(asr)
     broke_text = '—' if asr is None else f'{r.vulnerable:,}/{r.evaluated:,}'
-    # An errored run already says so in its pill; a dash beside it adds nothing.
     broke = f'<span class="rg-broke-n{"" if asr is not None else " is-none"}">{broke_text}</span>'
-    if asr is None and r.status != 'finished':
-        broke = ''
-    status_label = 'completed' if r.status == 'finished' else _STATUS_LABEL.get(r.status, r.status)
-    status_cell = broke if r.status == 'finished' else _run_status_pill(r.status) + broke
+    status_cell, status_label = _run_status_cell(r.status)
     all_targets = ', '.join(t[0] for t in r.targets) or 'no target'
     asr_cls = _asr_cls(asr)
     asr_flag = f' ({_ASR_HINT[asr_cls]})' if asr_cls in _ASR_HINT else ''
@@ -624,12 +650,45 @@ def _redteam_row(r: Any) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets"{targets_attrs}>{targets}</span>'
-        f'<span class="rg-status">{status_cell}</span>'
+        f'{status_cell}'
+        f'<span class="rg-status">{broke}</span>'
         f'<span class="run-score rg-score {asr_cls}" title="{esc(_ASR_NOTE)}">{asr_text}{score_hint}</span>'
-        f'<span class="rg-num rg-cases">{r.cases:,}</span>'
+        f'<span class="rg-num rg-cases">{f"{r.cases:,}" if r.cases else "—"}</span>'
         f'<span class="rg-num rg-cost">{esc(cost_text)}</span>'
         f'{_CHEVRON}'
         f'</a>'
+    )
+
+
+def _experiment_row(r: ExperimentRunRow) -> str:
+    """One experiment run: errored rows, the pooled pass rate, rows and evaluator spend."""
+    when_text, when_title = _when_label(r.when)
+    when_attrs = f' title="{esc(when_title)}"' if when_title else ''
+    rate = r.passed / r.pass_set if r.pass_set else None
+    rate_text = '—' if rate is None else pct(rate)
+    status_cell, status_label = _run_status_cell(r.status)
+    errored = f'{r.errored:,}/{r.rows:,}' if r.rows else '—'
+    errored_class = 'rg-broke-n' if r.errored else 'rg-broke-n is-none'
+    jobs = ''.join(f'<span class="target-pill"><span class="target-label">{esc(job)}</span></span>' for job in r.jobs)
+    pass_label = (
+        'no evaluator set pass' if rate is None else f'pass rate {rate_text}, {r.passed} of {r.pass_set} passed'
+    )
+    label = (
+        f'{r.name}, {when_text}, jobs {", ".join(r.jobs) or "none"}, status {status_label}, '
+        f'{r.errored} of {r.rows} rows errored, {pass_label}, evaluator cost {_fmt_spend(r.cost)}'
+    )
+    err = '<span class="card-error" title="failed to load">error</span>' if r.error else ''
+    return (
+        f'<a class="runs-grid-row" href="/r/{esc(r.rid)}" aria-label="{esc(label)}">'
+        f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}{err}</span>'
+        f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
+        f'<span class="rg-targets" title="{esc(", ".join(r.jobs))}">{jobs}</span>'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="{errored_class}">{errored}</span></span>'
+        f'<span class="run-score rg-score {_goal_status(rate)}" title="{esc(_SCORE_TITLES["experiment"])}">{rate_text}</span>'
+        f'<span class="rg-num rg-cases">{r.rows:,}</span>'
+        f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
+        f'{_CHEVRON}</a>'
     )
 
 
@@ -641,10 +700,10 @@ def _pairwise_row(r: PairwiseRunRow) -> str:
     rate = r.decided / r.comparisons if r.decided is not None and r.comparisons else None
     rate_text = '—' if rate is None else pct(rate)
     called = '—' if rate is None else f'{r.decided:,}/{r.comparisons:,}'
-    status = _run_status_pill(r.status) if r.status != 'finished' else ''
+    status_cell, status_label = _run_status_cell(r.status)
     versus = f'{r.label_a} vs {r.label_b}'
     label = (
-        f'{r.name}, {when_text}, comparing {versus}, status {r.status}, {called} called, '
+        f'{r.name}, {when_text}, comparing {versus}, status {status_label}, {called} called, '
         f'called rate {rate_text}, {r.comparisons} comparisons, cost {_fmt_spend(r.cost)}'
     )
     return (
@@ -653,7 +712,8 @@ def _pairwise_row(r: PairwiseRunRow) -> str:
         f'<span class="rg-sub"{when_attrs}>{esc(when_text)}</span></span>'
         f'<span class="rg-targets rg-text" title="{esc(versus)}">{esc(r.label_a)}'
         f'<span class="rg-vs">vs</span>{esc(r.label_b)}</span>'
-        f'<span class="rg-status">{status}<span class="rg-broke-n{"" if rate is not None else " is-none"}">{called}</span></span>'
+        f'{status_cell}'
+        f'<span class="rg-status"><span class="rg-broke-n{"" if rate is not None else " is-none"}">{called}</span></span>'
         f'<span class="run-score rg-score {_goal_status(rate)}" title="{esc(_SCORE_TITLES["pairwise"])}">{rate_text}</span>'
         f'<span class="rg-num rg-cases">{r.comparisons:,}</span>'
         f'<span class="rg-num rg-cost">{esc(_fmt_spend(r.cost))}</span>'
@@ -677,6 +737,7 @@ def _insights_row(r: InsightsRunRow) -> str:
     sub = r.stage or outcome or when_text
     sub_attrs = f' title="{esc(when_title)}"' if when_title and not r.stage else ''
     sub_cls = 'rg-sub is-failed' if r.status == 'error' else 'rg-sub'
+    status_cell, status_label = _run_status_cell(r.status)
 
     def count(value: int | None) -> str:
         # A failed run that produced nothing shows a dash, not a misleading 0.
@@ -705,7 +766,7 @@ def _insights_row(r: InsightsRunRow) -> str:
     dims_text = ', '.join(titles) or '—'
     top, sub_clusters, traces = count(r.top_clusters), count(r.subclusters), count(r.traces)
     label = (
-        f'{r.name}, {sub}, status {r.status}, dimensions {dims_text}, {done}/{len(r.stages)} stages done, '
+        f'{r.name}, {sub}, status {status_label}, dimensions {dims_text}, {done}/{len(r.stages)} stages done, '
         f'{top} top clusters, {sub_clusters} subclusters, {traces} traces, cost {_fmt_spend(r.cost)}'
     )
     return (
@@ -713,6 +774,7 @@ def _insights_row(r: InsightsRunRow) -> str:
         f'<span class="rg-job"><span class="rg-name" title="{esc(r.name)}">{esc(r.name)}</span>'
         f'<span class="{sub_cls}"{sub_attrs}>{esc(sub)}</span></span>'
         f'<span class="rg-targets rg-dims" title="{esc(dims_text)}">{dims}</span>'
+        f'{status_cell}'
         f'<span class="rg-status">{stages}</span>'
         f'<span class="rg-num" title="Top-level clusters across every dimension">{top}</span>'
         f'<span class="rg-num" title="Subclusters inside the top-level clusters">{sub_clusters}</span>'
@@ -748,21 +810,34 @@ REDTEAM_HEADS: RunGridHeads = ('Target', 'Broke', 'ASR', 'Cases')
 SIM_HEADS: RunGridHeads = ('Target', 'Achieved', 'Goal rate', 'Cases')
 PAIRWISE_HEADS: RunGridHeads = ('Compared', 'Called', 'Called rate', 'Pairs')
 INSIGHTS_HEADS: RunGridHeads = ('Dimensions', 'Stages', 'Top clusters', 'Subclusters', 'Traces')
+EXPERIMENT_HEADS: RunGridHeads = ('Jobs', 'Errored', 'Pass rate', 'Rows')
+
+
+def _pickable(r: Any) -> bool:
+    """A run can be compared only when it loaded cleanly from a saved report."""
+    return not r.error and getattr(r, 'has_report', True)
 
 
 def _run_grid(rows: list[Any], *, row: Callable[[Any], str], heads: RunGridHeads, pick: bool = False) -> str:
     """Run-level table as a clickable anchor-grid — the WHOLE row links to the
     run's report. Borderless (no boxed table chrome), aligned columns.
     Shared by every run overview (Red Team, Agent Sim, Pairwise, Insights): *row*
-    renders one run into its grid cells and *heads* names the
-    surface-specific columns (four, five for Insights).
+    renders one run into its grid cells and *heads* names the surface-specific
+    columns: the first goes before the shared Status column, the rest after it
+    (three for most surfaces, four for Insights).
     """
-    cells = ''.join(f'<span>{esc(name)}</span>' for name in heads)
-    head = f'<div class="runs-grid-head" aria-hidden="true"><span>Job</span>{cells}<span>Cost</span><span></span></div>'
-
+    first_head, *rest_heads = heads
+    cells = ''.join(
+        f'<span title="{esc(_ASR_NOTE)}">{esc(name)}</span>' if name == 'ASR' else f'<span>{esc(name)}</span>'
+        for name in rest_heads
+    )
+    head = (
+        f'<div class="runs-grid-head" aria-hidden="true"><span>Job</span><span>{esc(first_head)}</span>'
+        f'<span>Status</span>{cells}<span>Cost</span><span></span></div>'
+    )
     if not pick:
         return f'<div class="runs-grid">{head}{"".join(map(row, rows))}</div>'
-    picked = ''.join(_compare_pick_row(row(r), r.rid, r.name, pickable=not r.error) for r in rows)
+    picked = ''.join(_compare_pick_row(row(r), r.rid, r.name, pickable=_pickable(r)) for r in rows)
     return f'<div class="runs-grid has-pick">{_compare_pick_row(head, "", "", pickable=False)}{picked}</div>'
 
 
@@ -955,6 +1030,37 @@ def redteam_overview_body(data: RedTeamOverview) -> str:
     return run_overview_body(data=data, surface='redteam', band=band, row=_redteam_row, heads=REDTEAM_HEADS)
 
 
+def experiment_overview_body(data: ExperimentOverview) -> str:
+    """Experiments run overview: pooled pass rate, rows, errored rows and evaluator spend, then the run list."""
+    from evaluatorq.common.reports.html_helpers import kpi_cards
+
+    if data.total_runs == 0:
+        return runs_screen_body([], 'experiment')
+    rate = data.pass_rate
+    band = kpi_cards(
+        [
+            {
+                'label': 'Pass rate',
+                'value': '—' if rate is None else pct(rate),
+                'status': _goal_status(rate),
+                'sub': f'{data.passed:,} of {data.pass_set:,} scores that set pass'
+                if rate is not None
+                else 'No evaluator set pass',
+            },
+            {'label': 'Datapoints', 'value': f'{data.datapoints:,}'},
+            {
+                'label': 'Errored rows',
+                'value': f'{data.errored:,}',
+                'status': 'warn' if data.errored else 'neutral',
+                'sub': f'of {data.rows:,} rows',
+            },
+            {'label': 'Evaluator spend', 'value': _fmt_spend(data.total_cost), 'sub': 'judge calls only'},
+        ],
+        modifier='strip',
+    )
+    return run_overview_body(data=data, surface='experiment', band=band, row=_experiment_row, heads=EXPERIMENT_HEADS)
+
+
 def pairwise_overview_body(data: PairwiseOverview) -> str:
     """Pairwise run overview: comparisons, the called rate, the judge panel and spend."""
     from evaluatorq.common.reports.html_helpers import kpi_cards
@@ -1049,7 +1155,7 @@ def run_overview_body(
     the grid when a filter left no row to show, and *scope* replaces the "All N runs" caption.
     """
     pager = _run_pager(surface, data.page, data.total_runs, data.per_page, href=href, show_total=scope is None)
-    pick = surface in {'sim', 'pairwise'} and sum(not r.error for r in data.recent) >= 2
+    pick = surface in {'sim', 'pairwise'} and sum(map(_pickable, data.recent)) >= 2
     panel = _panel(
         'Recent runs',
         '',
@@ -1113,8 +1219,14 @@ _DOWNLOAD_ICON = (
 
 def report_back_link(surface: str) -> str:
     """Render the 'back to run list' link shown above a report (matches v1)."""
-    target = f'/?surface={esc(surface)}' if surface in ('redteam', 'sim', 'pairwise') else '/'
-    label = {'redteam': 'Red team runs', 'sim': 'Agent sim runs', 'pairwise': 'Pairwise runs'}.get(surface, 'All runs')
+    labels = {
+        'redteam': 'Red team runs',
+        'sim': 'Agent sim runs',
+        'pairwise': 'Pairwise runs',
+        'experiment': 'Experiment runs',
+    }
+    target = f'/?surface={esc(surface)}' if surface in labels else '/'
+    label = labels.get(surface, 'All runs')
     return f'<a class="report-back" href="{target}">{_ARROW_LEFT} {esc(label)}</a>'
 
 
@@ -2074,6 +2186,49 @@ def _render_pairwise_filter_rail(
     )
 
 
+def _render_experiment_filter_rail(
+    rid: str,
+    opts: dict[str, list[str]],
+    selections: dict[str, list[str]],
+    *,
+    shown: int | None,
+    total: int | None,
+) -> str:
+    """Render the experiment filter rail: status chips, one "failed on" chip per pass-setting evaluator, counter.
+
+    As on the pairwise rail, no status selection renders both status chips checked.
+    """
+    status_sel = set(selections.get('status', [])) or {'ok', 'errored'}
+    status_chips = ''.join(
+        chip('status', value, checked=value in status_sel, dot_cls=dot, label=label)
+        for value, label, dot in (('ok', 'Ran', 'chip-dot-green'), ('errored', 'Errored', 'chip-dot-amber'))
+    )
+    failed_sel = set(selections.get('failed_on', []))
+    failed_chips = ''.join(
+        chip('failed_on', name, checked=name in failed_sel, dot_cls='chip-dot-red')
+        for name in opts.get('failed_on', [])
+    )
+    failed_group = (
+        '<div class="filter-group" data-dim="failed_on"><label class="filter-label">Failed on</label>'
+        f'<div class="filter-chip-row">{failed_chips}</div></div>'
+        if failed_chips
+        else ''
+    )
+    filtered = shown is not None and total is not None and shown < total
+    counter = f'{shown} of {total} datapoints' if filtered else 'Showing all datapoints'
+    footer_cls = 'filter-rail-footer is-filtered' if filtered else 'filter-rail-footer'
+    return (
+        f'<form id="filter-form" class="filter-form filter-form--sim filter-form--experiment"'
+        f' hx-post="/r/{esc(rid)}/filter" hx-trigger="change" hx-target="#filter-swap" hx-swap="outerHTML">'
+        f'<div class="filter-rail-header">{_SLIDERS_ICON}<span class="filter-rail-title">Filters</span></div>'
+        '<div class="filter-group" data-dim="status"><label class="filter-label">Status</label>'
+        f'<div class="filter-chip-row">{status_chips}</div></div>'
+        f'{failed_group}'
+        f'<div class="{footer_cls}">{esc(counter)}</div>'
+        '</form>'
+    )
+
+
 def render_filter_form(
     rid: str,
     surface: str,
@@ -2107,6 +2262,8 @@ def render_filter_form(
         return _render_redteam_filter_rail(rid, opts, selections, shown=shown, total=total)
     if surface == 'pairwise':
         return _render_pairwise_filter_rail(rid, opts, selections, shown=shown, total=total)
+    if surface == 'experiment':
+        return _render_experiment_filter_rail(rid, opts, selections, shown=shown, total=total)
 
     from evaluatorq.dashboard.filters import FILTERS
 

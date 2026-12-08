@@ -9,11 +9,13 @@
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from evaluatorq.common import run_store_dir
 from evaluatorq.simulation.utils.run_store import auto_save_run, build_simulation_run
 
 # ---------------------------------------------------------------------------
@@ -70,12 +72,12 @@ def test_auto_save_run_raises_runtime_error_after_1000_collisions(
 
     call_count = 0
 
-    def always_collide(self: Path, *args: Any, **kwargs: Any) -> Any:
+    def always_collide(path: Any, *args: Any, **kwargs: Any) -> int:
         nonlocal call_count
         call_count += 1
-        raise FileExistsError(17, "File exists", str(self))
+        raise FileExistsError(17, "File exists", str(path))
 
-    monkeypatch.setattr(Path, "open", always_collide)
+    monkeypatch.setattr(run_store_dir.os, "open", always_collide)
 
     run = _make_run("exhausted")
 
@@ -102,15 +104,23 @@ def test_auto_save_run_unlinks_partial_file_on_write_oserror(
         lambda: runs_dir,
     )
 
-    original_open = Path.open
+    original_open = os.open
+    original_fdopen = os.fdopen
     created_paths: list[Path] = []
+    created_fds: set[int] = set()
 
-    def open_then_fail_write(self: Path, *args: Any, **kwargs: Any) -> Any:
+    def open_and_record(path: Any, *args: Any, **kwargs: Any) -> int:
         # Let the real exclusive-create happen so the file actually lands on
-        # disk (mirrors "disk full after create" scenarios), then sabotage
-        # the returned handle's write() to raise OSError.
-        fh = original_open(self, *args, **kwargs)
-        created_paths.append(self)
+        # disk (mirrors "disk full after create" scenarios).
+        fd = original_open(path, *args, **kwargs)
+        created_paths.append(Path(path))
+        created_fds.add(fd)
+        return fd
+
+    def fdopen_then_fail_write(fd: int, *args: Any, **kwargs: Any) -> Any:
+        fh = original_fdopen(fd, *args, **kwargs)
+        if fd not in created_fds:
+            return fh
 
         def bad_write(_data: str) -> int:
             raise OSError("disk full")
@@ -118,7 +128,8 @@ def test_auto_save_run_unlinks_partial_file_on_write_oserror(
         fh.write = bad_write
         return fh
 
-    monkeypatch.setattr(Path, "open", open_then_fail_write)
+    monkeypatch.setattr(run_store_dir.os, "open", open_and_record)
+    monkeypatch.setattr(run_store_dir.os, "fdopen", fdopen_then_fail_write)
 
     run = _make_run("orphan")
 

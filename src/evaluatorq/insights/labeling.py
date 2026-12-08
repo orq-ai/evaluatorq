@@ -79,7 +79,8 @@ def _default_cfg(model: str) -> LLMCallConfig:
     """Default classify config: a healthy `/decisions` call answers in under a second.
 
     A call that hangs without reaching the router (seen in bursts at stage start)
-    is retried after 15s instead of 90s; the retry then answers in milliseconds.
+    is retried after 15s instead of the shared `CLASSIFY_TIMEOUT_MS`; the retry then
+    answers in milliseconds.
     """
     return LLMCallConfig(model=model, timeout_ms=15_000)
 

@@ -8,7 +8,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 
 from evaluatorq.anthropic import AnthropicLLMClient
@@ -147,7 +147,7 @@ async def _noop_span_cm(*args: object, **kwargs: object):  # noqa: RUF029
 def test_an_anthropic_target_labels_its_errors_and_context_as_anthropic() -> None:
     target = OpenAIModelTarget(model='claude-sonnet-5-5', client=cast('Any', as_llm_client(RawAnthropic())))
     error = anthropic.InternalServerError(
-        'boom', response=httpx.Response(500, request=httpx.Request('POST', 'https://x')), body=None
+        'boom', response=httpx2.Response(500, request=httpx2.Request('POST', 'https://x')), body=None
     )
     code, message = target.map_error(error)
     assert code == 'anthropic.http.500'
