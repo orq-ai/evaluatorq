@@ -1641,7 +1641,7 @@ _SIM_REPORT_CSS = """
     letter-spacing: 0.04em; color: var(--text-faint);
 }
 .report-aligned .rk-meta-value {
-    font-size: 13.5px; color: var(--text-body); margin-top: 4px;
+    font-size: 13.5px; color: var(--text-body); margin-top: 4px; overflow-wrap: anywhere;
 }
 /* Personas panel — grid so name · tone · trait bars align under column headers */
 .sim-report .sim-config-persona-head,
