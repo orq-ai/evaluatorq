@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,7 @@ from loguru import logger
 from evaluatorq.anthropic.convert import build_messages_request, to_chat_completion, to_parsed_chat_completion
 from evaluatorq.anthropic.responses import build_responses_request, to_parsed_response, to_response
 from evaluatorq.common.llm_client import LLMConfigurationError
+from evaluatorq.tracing.setup import is_tracing_enabled
 
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 _PLATFORMS_WITHOUT_FALLBACKS = ('Bedrock', 'Vertex', 'Foundry')
@@ -33,6 +35,41 @@ def _accepts_keyword(fn: Any, *, name: str) -> bool:
     except (TypeError, ValueError):
         return True
     return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _sdk_records_its_own_spans(client: Any) -> bool:
+    """True when ``client`` is an SDK 2.x client whose own OpenTelemetry spans are on; SDK 0.x has no such spans."""
+    options = getattr(client, 'open_telemetry', None)
+    if not isinstance(options, dict):
+        return False
+    traces = options.get('traces')
+    return isinstance(traces, dict) and traces.get('enabled') is True
+
+
+_SPAN_WARNED: weakref.WeakSet[Any] = weakref.WeakSet()
+"""SDK clients already warned about, so wrapping the same client again does not repeat the warning."""
+
+
+def _warn_if_sdk_records_its_own_spans(client: Any) -> None:
+    """Warn once per SDK client when evaluatorq traces and the client records a second LLM span of its own.
+
+    Without evaluatorq tracing there is no ``chat <model>`` span for the SDK's span to duplicate, so nothing is logged.
+    """
+    if not is_tracing_enabled() or not _sdk_records_its_own_spans(client):
+        return
+    try:
+        if client in _SPAN_WARNED:
+            return
+        _SPAN_WARNED.add(client)
+    except TypeError:  # not weak-referenceable: warn without remembering it
+        pass
+    logger.warning(
+        'This {} records its own OpenTelemetry span with token usage for every call, and evaluatorq already records '
+        "the same usage on its own 'chat <model>' span, so traces show a second LLM span and count those tokens "
+        'twice. Build the client with open_telemetry=False, or set ANTHROPIC_OPEN_TELEMETRY=false before creating it. '
+        'Shown once per client.',
+        type(client).__name__,
+    )
 
 
 class _Sender:
@@ -153,7 +190,7 @@ class AnthropicLLMClient:
     evaluatorq_provider = 'anthropic'
     api_key = None
 
-    def __init__(self, client: Any, *, _refusal_log: _RefusalLog | None = None) -> None:
+    def __init__(self, client: Any, *, _refusal_log: _RefusalLog | None = None, _warn_sdk_spans: bool = True) -> None:
         if not hasattr(getattr(client, 'messages', None), 'create'):
             raise TypeError(
                 f'AnthropicLLMClient needs an Anthropic SDK client with messages.create, got {type(client).__name__}.'
@@ -164,6 +201,9 @@ class AnthropicLLMClient:
                 'Use AsyncAnthropic, AsyncAnthropicBedrock, AsyncAnthropicVertex or AsyncAnthropicFoundry.'
             )
         self._client = client
+        if _refusal_log is None and _warn_sdk_spans:
+            # A `with_options` clone shares its parent's log; only a newly wrapped client is checked.
+            _warn_if_sdk_records_its_own_spans(client)
         self._refusal_log = _refusal_log if _refusal_log is not None else _RefusalLog()
         sender = _Sender(client, self._refusal_log)
         self.chat = _Chat(sender)

@@ -135,7 +135,19 @@ The adapter translates only what Anthropic's Messages API can express, and it ra
 
 A conversation whose first turn is an assistant turn gets a short user turn, `(The conversation starts here.)`, in front of it, because the Messages API needs the first message to be a user turn. The simulated user meets this from its second turn on: its request is the transcript with the roles swapped, so it opens with its own first line.
 
-Sampling settings are sent only when you set them: `temperature` and `top_p` are omitted otherwise, and the `anthropic` SDK 2.0 and later no longer accepts them because Anthropic deprecated them, so on those versions they are left out and the model uses its own sampling defaults. A warning naming the model and the dropped values is logged once per client, so a run that sets `temperature=0` for a Claude model no longer runs at temperature 0. `max_tokens` defaults to 16000 when you pass none of `max_tokens`, `max_completion_tokens` or `max_output_tokens`. A `reasoning_effort` becomes Anthropic's `output_config.effort`. The span evaluatorq records for such a call still shows the `temperature` you requested, not the one sent, so read the warning in the log for what was dropped. On SDK 2.x, a client evaluatorq builds from `ANTHROPIC_API_KEY` has the SDK's own OpenTelemetry spans turned off, because evaluatorq's `chat <model>` span already carries the token usage, unless any `ANTHROPIC_OPEN_TELEMETRY*` variable is set, in which case the SDK's spans stay on and count the same tokens a second time; a client you pass in keeps the SDK's default, so set `ANTHROPIC_OPEN_TELEMETRY=false` (or pass `open_telemetry=False`) on it to avoid a second LLM span and a second count of the same tokens.
+Sampling settings are sent only when you set them: `temperature` and `top_p` are omitted otherwise, and the `anthropic` SDK 2.0 and later no longer accepts them because Anthropic deprecated them, so on those versions they are left out and the model uses its own sampling defaults. A warning naming the model and the dropped values is logged once per client, so a run that sets `temperature=0` for a Claude model no longer runs at temperature 0. `max_tokens` defaults to 16000 when you pass none of `max_tokens`, `max_completion_tokens` or `max_output_tokens`. A `reasoning_effort` becomes Anthropic's `output_config.effort`. The span evaluatorq records for such a call still shows the `temperature` you requested, not the one sent, so read the warning in the log for what was dropped.
+
+On SDK 2.x, a client evaluatorq builds from `ANTHROPIC_API_KEY` has the SDK's own OpenTelemetry spans turned off, because evaluatorq's `chat <model>` span already carries the token usage. If any `ANTHROPIC_OPEN_TELEMETRY*` variable is set, evaluatorq leaves the SDK's spans as that variable configures them. A client you pass in keeps whatever you built it with, and the SDK's default is spans on.
+
+When evaluatorq is tracing (`ORQ_API_KEY` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set and `ORQ_DISABLE_TRACING` is not) and a client you pass in has the SDK's spans on, evaluatorq logs one warning for that client: traces then show a second LLM span under each `chat <model>` span, and anything that sums token usage across spans counts those tokens twice. Without evaluatorq tracing there is no `chat <model>` span to duplicate, so there is no warning. A client evaluatorq builds never warns, because its spans are on only when you set an `ANTHROPIC_OPEN_TELEMETRY*` variable yourself. Turn the SDK's spans off when you build the client:
+
+```python
+from anthropic import AsyncAnthropic
+
+client = AsyncAnthropic(open_telemetry=False)
+```
+
+Setting `ANTHROPIC_OPEN_TELEMETRY=false` before the client is created does the same for every client that is not given an `open_telemetry` option.
 
 ## Refusals
 
