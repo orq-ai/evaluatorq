@@ -396,9 +396,13 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
     async def no_summary(*_args: Any, **_kwargs: Any) -> ExecutiveSummary:
         return ExecutiveSummary(None)
 
+    async def no_recommendations(*_args: Any, **_kwargs: Any) -> tuple[list[Any], None]:
+        return [], None
+
     with (
         _patches(mock_backend_bundle),
         patch('evaluatorq.common.reports.executive_summary.generate_executive_summary', no_summary),
+        patch('evaluatorq.redteam.runner.generate_focus_area_recommendations', no_recommendations),
     ):
         await red_team(
             'agent:e2e-test-agent',
@@ -430,6 +434,7 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
     assert settings['generate_strategies'] is False
     assert settings['datapoint_parallelism'] == 2
     assert settings['executive_summary'] is False, 'a summary call that returned no text produced nothing'
+    assert settings['recommendations'] is False, 'a recommendations call that returned nothing produced nothing'
     assert settings['evaluatorq_version']
     assert settings['dataset']['source'] == str(static_dataset_path)
     assert settings['dataset']['revision'] == hashlib.sha256(static_dataset_path.read_bytes()).hexdigest()
