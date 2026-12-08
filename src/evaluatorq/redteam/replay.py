@@ -165,18 +165,13 @@ def load_redteam_replay(reference: str, runs_dir: Path) -> RedTeamReplay:
 
     categories = list(dict.fromkeys(str(c) for dp in datapoints if (c := dp.inputs.get('category'))))
     settings = _stored_settings(payload, path.name)
-    if settings is not None:
-        max_turns, instructions, max_backtracks = (
-            settings.max_turns,
-            settings.attacker_instructions,
-            settings.max_backtracks,
-        )
-    else:
-        stored_config = payload.get(RUN_CONFIG_KEY)
-        config = stored_config if isinstance(stored_config, dict) else {}
-        max_turns = config.get('max_turns')
-        instructions = config.get('attacker_instructions')
-        max_backtracks = config.get('max_backtracks')
+    # Read from the raw block, so a run_settings that no longer parses as a whole still keeps these three.
+    raw_settings = payload.get('run_settings')
+    stored_config = raw_settings if isinstance(raw_settings, dict) else payload.get(RUN_CONFIG_KEY)
+    config = stored_config if isinstance(stored_config, dict) else {}
+    max_turns = config.get('max_turns')
+    instructions = config.get('attacker_instructions')
+    max_backtracks = config.get('max_backtracks')
 
     return RedTeamReplay(
         datapoints=datapoints,
@@ -199,5 +194,8 @@ def _stored_settings(payload: dict[str, Any], file_name: str) -> RunSettings | N
     try:
         return RunSettings.model_validate(raw)
     except ValidationError as exc:
-        logger.warning(f'{file_name}: stored run_settings do not parse, so the replay uses the current models: {exc}')
+        logger.warning(
+            f'{file_name}: stored run_settings do not parse, so the replay uses the current models and panel '
+            f'settings (the turn budget, attacker instructions and backtracks are still restored): {exc}'
+        )
         return None

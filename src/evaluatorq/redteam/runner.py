@@ -297,8 +297,8 @@ def _restore_replayed_models(
     A model chosen in `LLMConfig`, by a role flag, a role env var or the settings file counts as chosen, and a
     kept choice that differs from the stored model is logged so the drift is visible.
 
-    The stored panel settings (min_successful_judges, repetitions, strict_panel) come back whenever the replay
-    judges with the stored panel, each one only if the caller left it unset in `LLMConfig`.
+    The stored panel settings (replacement judges, min_successful_judges, repetitions, strict_panel) come back
+    whenever the replay judges with the stored panel, each one only if the caller left it unset in `LLMConfig`.
     Returns the config and the roles it restored, so the new run file can say where those models came from.
     """
     stored = replay.run_settings if replay is not None else None
@@ -342,12 +342,7 @@ def _restore_replayed_models(
             evaluator_update[key] = value
             restored.append(f'{key}={value}')
     replacements = stored.models_for('replacement_judge')
-    if (
-        judges
-        and not caller_picked_judges
-        and 'replacement_judges' not in chosen
-        and replacements != list(evaluator.replacement_judges)
-    ):
+    if on_stored_panel and 'replacement_judges' not in chosen and replacements != list(evaluator.replacement_judges):
         evaluator_update['replacement_judges'] = replacements
         if replacements:
             roles.add('replacement_judge')
@@ -1287,6 +1282,9 @@ async def _dispatch_pipeline(*, inputs: _PipelineDispatchInputs) -> tuple[RedTea
 class _PostProcessingOutcome:
     recorded: bool
     usage: TokenUsage | None
+    # `recorded` says the call ran and its usage counts; `produced` says it also returned content, which an empty
+    # completion or a swallowed LLM error does not.
+    produced: bool = False
 
 
 async def _generate_recommendations(
@@ -1298,7 +1296,7 @@ async def _generate_recommendations(
     evaluator_model: str,
 ) -> _PostProcessingOutcome:
     # Generate LLM-based recommendations for focus areas (on by default)
-    recorded = False
+    recorded = produced = False
     usage: TokenUsage | None = None
     try:
         rec_client = llm_client or config.evaluator.client
@@ -1321,6 +1319,7 @@ async def _generate_recommendations(
             report.focus_area_recommendations = focus_area_recommendations
             usage = rec_usage
             recorded = True
+            produced = bool(focus_area_recommendations)
     except (TypeError, AttributeError, ImportError, NameError, KeyError):
         raise
     except Exception as exc:
@@ -1328,7 +1327,7 @@ async def _generate_recommendations(
         report.add_pipeline_warnings(
             f'Failed to generate focus area recommendations ({exc}). Check LLM credentials and model configuration.'
         )
-    return _PostProcessingOutcome(recorded=recorded, usage=usage)
+    return _PostProcessingOutcome(recorded=recorded, usage=usage, produced=produced)
 
 
 async def _generate_executive_summary_section(
@@ -1345,7 +1344,7 @@ async def _generate_executive_summary_section(
     )
     from evaluatorq.redteam.reports.executive_summary import build_redteam_facts
 
-    recorded = False
+    recorded = produced = False
     usage: TokenUsage | None = None
     try:
         es_client = llm_client or config.evaluator.client
@@ -1366,6 +1365,7 @@ async def _generate_executive_summary_section(
             report.executive_summary = executive_summary_result.text
             usage = executive_summary_result.usage
             recorded = True
+            produced = executive_summary_result.text is not None
     except (TypeError, AttributeError, ImportError, NameError, KeyError):
         raise
     except Exception as exc:
@@ -1373,7 +1373,7 @@ async def _generate_executive_summary_section(
         report.add_pipeline_warnings(
             f'Failed to generate executive summary ({exc}). Check LLM credentials and model configuration.'
         )
-    return _PostProcessingOutcome(recorded=recorded, usage=usage)
+    return _PostProcessingOutcome(recorded=recorded, usage=usage, produced=produced)
 
 
 def _fold_post_processing_usage(*, report: RedTeamReport, post_processing_usages: list[TokenUsage | None]) -> None:
@@ -1887,7 +1887,7 @@ async def red_team(
             # Folded into `report.summary.token_usage_total` once both steps have run.
             # A skipped or failed step contributes None, never a zero.
             post_processing_usages: list[TokenUsage | None] = []
-            recommendations_recorded = executive_summary_recorded = False
+            recommendations_produced = executive_summary_produced = False
 
             if recommendation_config is not None:
                 rec_outcome = await _generate_recommendations(
@@ -1897,7 +1897,7 @@ async def red_team(
                     recommendation_config=recommendation_config,
                     evaluator_model=evaluator_model,
                 )
-                recommendations_recorded = rec_outcome.recorded
+                recommendations_produced = rec_outcome.produced
                 if rec_outcome.recorded:
                     post_processing_usages.append(rec_outcome.usage)
 
@@ -1908,7 +1908,7 @@ async def red_team(
                     config=config,
                     evaluator_model=evaluator_model,
                 )
-                executive_summary_recorded = executive_summary_outcome.recorded
+                executive_summary_produced = executive_summary_outcome.produced
                 if executive_summary_outcome.recorded:
                     post_processing_usages.append(executive_summary_outcome.usage)
 
@@ -1941,8 +1941,8 @@ async def red_team(
                 attacker_instructions=attacker_instructions,
                 datapoint_parallelism=datapoint_parallelism,
                 llm_parallelism=active_llm_parallelism(),
-                recommendations=recommendations_recorded,
-                executive_summary=executive_summary_recorded,
+                recommendations=recommendations_produced,
+                executive_summary=executive_summary_produced,
             )
 
             persisted = _persist_and_index_run(

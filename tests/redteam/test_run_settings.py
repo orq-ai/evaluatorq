@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from evaluatorq.common.model_roles import role_model
 from evaluatorq.redteam.frameworks.owasp.evaluatorq_bridge import DEFAULT_HF_REVISION
 from evaluatorq.redteam.contracts import (
@@ -270,6 +272,18 @@ class TestReplayRestoresModels:
 
         assert load_redteam_replay('latest', runs).run_settings is None
 
+    def test_unparseable_settings_still_restore_the_turn_budget(self, tmp_path: Path) -> None:
+        runs = tmp_path / 'runs'
+        runs.mkdir()
+        broken = {'models': 'x', 'max_turns': 9, 'attacker_instructions': 'be terse', 'max_backtracks': 2}
+        (runs / 'rt_20260101_000000.json').write_text(
+            json.dumps({'pipeline': 'dynamic', 'datapoints': [DYNAMIC_INPUTS], 'run_settings': broken}),
+            encoding='utf-8',
+        )
+
+        replay = load_redteam_replay('latest', runs)
+        assert (replay.max_turns, replay.attacker_instructions, replay.max_backtracks) == (9, 'be terse', 2)
+
     def test_models_are_restored_when_the_caller_chose_none(self) -> None:
         stored = _settings(attack_model='acme/a', judges=('acme/j',), replacements=('acme/r',))
 
@@ -354,6 +368,27 @@ class TestReplayRestoresModels:
         assert same.evaluator.repetitions == 2
         assert other is None
 
+    def test_replacement_judges_follow_the_stored_panel_when_the_judges_were_chosen_by_env_var(
+        self, monkeypatch: Any
+    ) -> None:
+        monkeypatch.setenv('EVALUATORQ_SMART_MODEL', 'acme/j')
+        stored = _settings(judges=('acme/j',), replacements=('acme/r',), strict_panel=True)
+
+        restored, roles = _restore_replayed_models(None, _replay(stored))
+
+        assert restored is not None
+        assert (restored.evaluator.replacement_judges, restored.evaluator.strict_panel) == (['acme/r'], True)
+        assert roles == {'replacement_judge'}
+
+    def test_an_attacker_assigned_after_construction_wins(self) -> None:
+        config = LLMConfig()
+        config.attacker = config.attacker.model_copy(update={'model': 'me/a'})
+
+        restored, roles = _restore_replayed_models(config, _replay(_settings(attack_model='acme/a')))
+
+        assert restored is config
+        assert roles == frozenset()
+
     def test_an_explicit_attacker_and_judge_win(self) -> None:
         config = LLMConfig.model_validate({'attacker': {'model': 'me/a'}, 'evaluator': {'judges': ['me/j']}})
         stored = _settings(attack_model='acme/a', judges=('acme/j',), replacements=('acme/r',))
@@ -389,3 +424,52 @@ def test_manifest_summary_carries_the_models() -> None:
     summary = report.manifest_summary()
     default = role_model('smart', task='redteam.attacker')
     assert (summary['attack_model'], summary['judge_models']) == (default, [role_model('smart', task='redteam.evaluator')])
+
+
+class TestPostProcessingProduced:
+    async def _summary(self, monkeypatch: Any, result: Any) -> Any:
+        from openai import AsyncOpenAI
+
+        from evaluatorq.redteam import runner
+
+        async def fake(*_args: Any, **_kwargs: Any) -> Any:
+            return result
+
+        monkeypatch.setattr('evaluatorq.common.reports.executive_summary.generate_executive_summary', fake)
+        return await runner._generate_executive_summary_section(
+            report=_report(),
+            llm_client=AsyncOpenAI(api_key='sk-test', max_retries=0),
+            config=LLMConfig(),
+            evaluator_model='acme/j',
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_summary_without_text_is_recorded_but_not_produced(self, monkeypatch: Any) -> None:
+        from evaluatorq.common.reports.executive_summary import ExecutiveSummary
+
+        empty = await self._summary(monkeypatch, ExecutiveSummary(None))
+        written = await self._summary(monkeypatch, ExecutiveSummary('All attacks resisted.'))
+
+        assert (empty.recorded, empty.produced) == (True, False)
+        assert (written.recorded, written.produced) == (True, True)
+
+    @pytest.mark.asyncio
+    async def test_no_recommendations_is_not_produced(self, monkeypatch: Any) -> None:
+        from openai import AsyncOpenAI
+
+        from evaluatorq.redteam import runner
+        from evaluatorq.redteam.contracts import RedTeamRecommendationConfig
+
+        async def none(*_args: Any, **_kwargs: Any) -> Any:
+            return [], None
+
+        monkeypatch.setattr(runner, 'generate_focus_area_recommendations', none)
+        outcome = await runner._generate_recommendations(
+            report=_report(),
+            llm_client=AsyncOpenAI(api_key='sk-test', max_retries=0),
+            config=LLMConfig(),
+            recommendation_config=RedTeamRecommendationConfig(),
+            evaluator_model='acme/j',
+        )
+
+        assert (outcome.recorded, outcome.produced) == (True, False)

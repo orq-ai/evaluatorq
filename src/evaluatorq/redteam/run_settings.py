@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from evaluatorq.common.model_roles import model_source, role_source
+from evaluatorq.common.model_roles import model_source, role_model, role_source
 from evaluatorq.redteam.contracts import (
     AttackSource,
     DatasetIdentity,
@@ -28,9 +28,14 @@ if TYPE_CHECKING:
 _DYNAMIC_SOURCES = (AttackSource.TEMPLATE_DYNAMIC, AttackSource.GENERATED_DYNAMIC)
 
 
+def _attacker_set_in_config(config: LLMConfig) -> bool:
+    """The validator flag misses an attacker assigned after construction, so a non-default model counts too."""
+    return config.attacker_model_chosen or config.attacker.model != role_model('smart', task='redteam.attacker')
+
+
 def attacker_chosen(config: LLMConfig) -> bool:
     """True when the caller picked the attack model: in `LLMConfig`, by flag, env var or the settings file."""
-    return config.attacker_model_chosen or role_source('smart', task='redteam.attacker') != 'default'
+    return _attacker_set_in_config(config) or role_source('smart', task='redteam.attacker') != 'default'
 
 
 def judges_chosen(config: LLMConfig) -> bool:
@@ -49,7 +54,7 @@ def model_entries(config: LLMConfig, *, mode: Pipeline) -> list[tuple[ModelRole,
     if mode is not Pipeline.STATIC:
         label = (
             'LLMConfig.attacker.model (--attack-model)'
-            if config.attacker_model_chosen
+            if _attacker_set_in_config(config)
             else model_source('smart', 'redteam.attacker')[1]
         )
         entries.append(('attacker', label, config.attacker.model))

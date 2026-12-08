@@ -10,6 +10,8 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
+
+from evaluatorq.common.reports.executive_summary import ExecutiveSummary
 from openai import AsyncOpenAI
 
 from evaluatorq.redteam import red_team
@@ -391,7 +393,13 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
         'evaluator': {'judges': ['acme/judge-y']},
     })
 
-    with _patches(mock_backend_bundle):
+    async def no_summary(*_args: Any, **_kwargs: Any) -> ExecutiveSummary:
+        return ExecutiveSummary(None)
+
+    with (
+        _patches(mock_backend_bundle),
+        patch('evaluatorq.common.reports.executive_summary.generate_executive_summary', no_summary),
+    ):
         await red_team(
             'agent:e2e-test-agent',
             mode='hybrid',
@@ -421,6 +429,7 @@ async def test_saved_run_records_models_and_settings_and_replay_reuses_them(
     assert settings['max_per_category'] == 3
     assert settings['generate_strategies'] is False
     assert settings['datapoint_parallelism'] == 2
+    assert settings['executive_summary'] is False, 'a summary call that returned no text produced nothing'
     assert settings['evaluatorq_version']
     assert settings['dataset']['source'] == str(static_dataset_path)
     assert settings['dataset']['revision'] == hashlib.sha256(static_dataset_path.read_bytes()).hexdigest()
