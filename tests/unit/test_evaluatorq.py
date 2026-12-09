@@ -651,8 +651,74 @@ def test_check_pass_failures_counts_evaluator_errors():
         ),
     ]
 
-    assert check_pass_failures(results) is False
-    assert check_pass_failures(results, treat_errors_as_failure=True) is True
+    assert check_pass_failures(results) is True
+    assert check_pass_failures(results, treat_errors_as_failure=False) is False
+
+
+def _gate_row(
+    *,
+    scores: list[EvaluatorScore] | None = None,
+    job_error: str | None = None,
+    row_error: str | None = None,
+) -> DataPointResult:
+    job = JobResult(job_name='job1', output='out', evaluator_scores=scores, error=job_error)
+    return DataPointResult(data_point=DataPoint(inputs={'text': 'x'}), job_results=[job], error=row_error)
+
+
+def _verdict(name: str, *, passed: bool) -> EvaluatorScore:
+    return EvaluatorScore(evaluator_name=name, score=EvaluationResult(value=1 if passed else 0, pass_=passed))
+
+
+@pytest.mark.parametrize(
+    ('results', 'failed'),
+    [
+        pytest.param([_gate_row(scores=[_verdict('judge', passed=True)])], False, id='healthy pass'),
+        pytest.param([_gate_row(scores=[_verdict('judge', passed=False)])], True, id='failed verdict'),
+        pytest.param([_gate_row(job_error='target raised')], True, id='job error'),
+        pytest.param([_gate_row(row_error='datapoint failed')], True, id='datapoint error'),
+        pytest.param(
+            [
+                _gate_row(
+                    scores=[EvaluatorScore(evaluator_name='judge', score=EvaluationResult(value=''), error='boom')]
+                )
+            ],
+            True,
+            id='evaluator error',
+        ),
+        pytest.param([], True, id='empty results'),
+    ],
+)
+def test_check_pass_failures_default_is_a_strict_ci_gate(results: list[DataPointResult], failed: bool):
+    """The README gate, `check_pass_failures(results)`, fails on anything that is not a clean pass."""
+    assert check_pass_failures(results) is failed
+
+
+def test_check_pass_failures_counts_an_error_with_an_empty_message():
+    """``str(AssertionError())`` is ``''``, and that is still an error."""
+    assert check_pass_failures([_gate_row(job_error='')]) is True
+    assert check_pass_failures([_gate_row(row_error='')]) is True
+    empty = EvaluatorScore(evaluator_name='judge', score=EvaluationResult(value=''), error='')
+    assert check_pass_failures([_gate_row(scores=[empty])]) is True
+    assert check_pass_failures([_gate_row(scores=[empty])], required_evaluators=['judge'], treat_errors_as_failure=False) is True
+
+
+def test_check_pass_failures_lenient_mode_keeps_the_old_behaviour():
+    assert check_pass_failures([], treat_errors_as_failure=False) is False
+    assert check_pass_failures([_gate_row(job_error='target raised')], treat_errors_as_failure=False) is False
+    assert check_pass_failures([_gate_row(scores=[_verdict('judge', passed=False)])], treat_errors_as_failure=False)
+
+
+def test_check_pass_failures_fails_a_row_missing_a_required_evaluator():
+    rows = [_gate_row(scores=[_verdict('judge', passed=True)]), _gate_row(scores=[_verdict('other', passed=True)])]
+    assert check_pass_failures(rows) is False
+    assert check_pass_failures(rows, required_evaluators=['judge']) is True
+    assert check_pass_failures(rows, required_evaluators=['judge'], treat_errors_as_failure=False) is True
+    assert check_pass_failures(rows[:1], required_evaluators=['judge']) is False
+    assert check_pass_failures([], required_evaluators=['judge'], treat_errors_as_failure=False) is True
+    no_jobs = [DataPointResult(data_point=DataPoint(inputs={'text': 'x'}), job_results=None)]
+    assert check_pass_failures(no_jobs, required_evaluators=['judge'], treat_errors_as_failure=False) is True
+    errored = [_gate_row(scores=[EvaluatorScore(evaluator_name='judge', score=EvaluationResult(value=''), error='boom')])]
+    assert check_pass_failures(errored, required_evaluators=['judge'], treat_errors_as_failure=False) is True
 
 
 @pytest.mark.asyncio

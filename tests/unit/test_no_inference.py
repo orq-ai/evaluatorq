@@ -125,9 +125,9 @@ async def test_no_inference_missing_response_errors_clearly():
     assert "messages" in job_result.error
 
     # Fail-loud at the run level: a missing recorded response leaves no evaluator
-    # score, so only treat_errors_as_failure surfaces it (the run must not exit 0).
-    assert check_pass_failures(results) is False
-    assert check_pass_failures(results, treat_errors_as_failure=True) is True
+    # score, so only the error check surfaces it (the run must not exit 0).
+    assert check_pass_failures(results) is True
+    assert check_pass_failures(results, treat_errors_as_failure=False) is False
 
 
 @pytest.mark.asyncio

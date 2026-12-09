@@ -3,7 +3,7 @@ import contextlib
 import inspect
 import stat
 import uuid
-from collections.abc import Awaitable, Callable, Generator, Sequence
+from collections.abc import Awaitable, Callable, Collection, Generator, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -91,38 +91,53 @@ async def _notify_datapoint_complete(
             logger.opt(exception=True).error('on_datapoint_complete raised; the run continues')
 
 
-def check_pass_failures(results: EvaluatorqResult, *, treat_errors_as_failure: bool = False) -> bool:
+def check_pass_failures(
+    results: EvaluatorqResult,
+    *,
+    treat_errors_as_failure: bool = True,
+    required_evaluators: Collection[str] = (),
+) -> bool:
     """
-    Check if any evaluator returned pass_=False.
+    Check whether a run should fail a CI gate.
 
     Args:
         results: The evaluation results to check
-        treat_errors_as_failure: When True, a row whose datapoint or job errored (e.g. a
-            missing recorded response in no-inference mode), or whose evaluator errored
-            (e.g. every judge call raised), also counts as a failure. Without this, an
-            errored job has no evaluator scores and an errored evaluator leaves ``pass_``
-            unset, so both would be invisible here, letting a run with no usable
-            responses or no usable scores exit successfully. Neither errored path is scored:
-            a job that raised has no output to score, and one that reported its own
-            failure through a top-level ``error`` key keeps its output but skips its
-            evaluators — so this flag is the only thing that fails such a row.
+        treat_errors_as_failure: On by default. A row whose datapoint or job errored
+            (e.g. a missing recorded response in no-inference mode), or whose evaluator
+            errored (e.g. every judge call raised), counts as a failure, and so does an
+            empty result set. Neither errored path is scored: a job that raised has no
+            output to score, and one that reported its own failure through a top-level
+            ``error`` key keeps its output but skips its evaluators, so without this a
+            run with no usable responses or no usable scores would pass. ``False`` turns
+            off the error and empty-result checks; ``required_evaluators`` still applies.
+            An error is any non-``None`` ``error``, including ``''`` from an exception
+            with no message.
+        required_evaluators: Evaluator names every job result must have a score from.
+            A job result without one, or whose score from it errored, counts as a
+            failure, and so does an empty result set.
 
     Returns:
-        True if any evaluator failed (pass_=False), False otherwise
+        True if the run should fail the gate, False otherwise
     """
+    if not results and (treat_errors_as_failure or required_evaluators):
+        return True
+    required = set(required_evaluators)
     for data_point_result in results:
-        if treat_errors_as_failure and data_point_result.error:
+        if treat_errors_as_failure and data_point_result.error is not None:
             return True
-        if data_point_result.job_results:
-            for job_result in data_point_result.job_results:
-                if treat_errors_as_failure and job_result.error:
+        if required and not data_point_result.job_results:
+            return True
+        for job_result in data_point_result.job_results or []:
+            if treat_errors_as_failure and job_result.error is not None:
+                return True
+            scores = job_result.evaluator_scores or []
+            if required - {score.evaluator_name for score in scores if score.error is None}:
+                return True
+            for evaluator_score in scores:
+                if treat_errors_as_failure and evaluator_score.error is not None:
                     return True
-                if job_result.evaluator_scores:
-                    for evaluator_score in job_result.evaluator_scores:
-                        if treat_errors_as_failure and evaluator_score.error:
-                            return True
-                        if evaluator_score.score.pass_ is False:
-                            return True
+                if evaluator_score.score.pass_ is False:
+                    return True
     return False
 
 
