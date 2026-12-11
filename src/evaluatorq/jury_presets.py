@@ -488,6 +488,27 @@ REVIEWED_SUCCESSORS: dict[str, str] = {
     'claude-mythos-5-2': '$8/$40 per 1M, the Fable 5.2 rate, with no AA index on the public card (2026-11-17). Review for strong-jury once scored.',
     'glm-5.3-fast': 'AA v5 index 31.7 at $2.10/$6.60 per 1M against the seated wafer/GLM-5.3-Flash at 27.8 for $0.05/$0.20: stronger, far pricier. 2026-11-17.',
     'glm-5.3-flashx': 'Same 27.8 AA v5 index as the seated wafer/GLM-5.3-Flash at $0.37/$1.25 against $0.05/$0.20: same score, seven times the price. 2026-11-17.',
+    'qwen4-max': (
+        'Alibaba Model Studio lists Qwen4 Max at $1.50/$4.50 per 1M tokens, so it is not an upgrade to the '
+        'price-selected Portable reserve. Keep the reserve role cost-focused; revisit if that selection rule changes. '
+        '(verified 2026-11-30: https://www.alibabacloud.com/help/en/model-studio/model-pricing)'
+    ),
+    'gemini-3.8-flash-tts': (
+        'Google classifies Gemini 3.8 Flash TTS as a text-to-speech model for voice fidelity and voice design, '
+        'not a general text judge. (verified 2026-11-30: https://ai.google.dev/gemini-api/docs/models)'
+    ),
+    'gemini-3.8-flash-lite-tts': (
+        'Google classifies Gemini 3.8 Flash-Lite TTS as a text-to-speech model for voice applications, not a '
+        'general text judge. (verified 2026-11-30: https://ai.google.dev/gemini-api/docs/models)'
+    ),
+    'gemini-decision-1': (
+        'Google documents Gemini Decision 1 as a specialized yes/no, choice, and score endpoint using the '
+        'Decisions API, not a general text judge. (verified 2026-11-30: https://ai.google.dev/gemini-api/docs/models)'
+    ),
+    'gpt-live-1.1': (
+        'OpenAI categorizes GPT-Live-1.1 under voice and speech models and describes it as a full-duplex voice '
+        'model, not a general text judge. (verified 2026-11-30: https://platform.openai.com/docs/models)'
+    ),
 }
 
 
