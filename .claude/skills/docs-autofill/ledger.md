@@ -20,3 +20,6 @@ Outcomes: `prepared` (work committed, PR not yet created) · `opened` · `blocke
 | 2026-11-09 | `entry point (red_team()) × data source (local attack dataset file)` | docs/autofill-redteam-dataset-file | opened |
 | 2026-11-16 | `tier 1: CLI flag + config field (eq insights --parallelism; insights() parallelism)` | docs/autofill-insights-parallelism | opened |
 | 2026-11-16 | `tier 1: insights() config fields (coding_labels, run_name, runs_dir) [remainder]` | docs/autofill-insights-parallelism | follow-up BACK-2425 |
+| 2026-12-07 | `tier 1: insights --label / LabelSpec score kind, noul_threshold, saved label values` | docs/autofill-insights-label-kinds | opened |
+| 2026-12-07 | `tier 1: built-in Insights label presets (sentiment, customer_satisfaction, made_errors, user_frustration) kind and scale [remainder]` | docs/autofill-insights-label-kinds | follow-up BACK-2492 |
+| 2026-12-07 | `entry point (insights()) × surface (Python API) for reading label answers back [remainder]` | docs/autofill-insights-label-kinds | follow-up BACK-2493 |
