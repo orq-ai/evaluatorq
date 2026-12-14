@@ -11,7 +11,7 @@ import typer.main
 
 from evaluatorq.common.cli_config import Flag
 from evaluatorq.redteam import cli as redteam_cli
-from evaluatorq.redteam.run_config import RedTeamCliConfig, RedTeamRunConfig
+from evaluatorq.redteam.run_config import REPORT_FIELDS, RedTeamCliConfig, RedTeamRunConfig
 from evaluatorq.redteam.runner import red_team
 from evaluatorq.simulation import cli as sim_cli
 from evaluatorq.simulation.api import generate_and_simulate, simulate
@@ -91,12 +91,15 @@ _CLI_DIFFERS_FROM_SDK_ONLY_IN: list[tuple[type[BaseModel], type[BaseModel], set[
 def test_cli_model_differs_from_sdk_model_only_where_named(
     cli_model: type[BaseModel], sdk_model: type[BaseModel], overridden: set[str]
 ) -> None:
-    assert set(cli_model.model_fields) == set(sdk_model.model_fields)
+    cli_only = REPORT_FIELDS if cli_model is RedTeamCliConfig else frozenset()
+    assert set(cli_model.model_fields) - set(sdk_model.model_fields) == cli_only
+    assert set(sdk_model.model_fields) <= set(cli_model.model_fields)
 
     differing = {
         name
         for name, field in cli_model.model_fields.items()
-        if field.get_default(call_default_factory=True)
+        if name not in cli_only
+        and field.get_default(call_default_factory=True)
         != sdk_model.model_fields[name].get_default(call_default_factory=True)
     }
     assert differing == overridden

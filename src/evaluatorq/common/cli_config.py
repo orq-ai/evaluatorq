@@ -39,7 +39,8 @@ _IMPLICIT_SOURCES = frozenset({'DEFAULT', 'DEFAULT_MAP'})
 def config_option_help(function: str, schema_command: str) -> str:
     """Help text for a ``--config`` option that carries ``function``'s keyword arguments."""
     return (
-        f'Inline JSON object, path to a JSON file, or "-" for stdin, holding {function} keyword arguments. '
+        f'Inline JSON object, path to a JSON or YAML file, or "-" for JSON on stdin, holding {function} keyword '
+        f'arguments. '
         f'Flags passed on the command line override it, field by field. Unknown keys are rejected; '
         f'print the accepted shape with `{schema_command}`.'
     )
@@ -156,6 +157,25 @@ def parse_json_config(raw: str, model: type[BaseModel], *, flag: str, origin: st
         data = json.loads(raw)
     except ValueError as exc:
         raise typer.BadParameter(f'{where}{exc}', param_hint=flag) from exc
+    return _validated(data, model, flag=flag, where=where)
+
+
+def _parse_yaml_config(raw: str, model: type[BaseModel], *, flag: str, origin: str) -> dict[str, Any]:
+    """`parse_json_config` for a YAML document."""
+    try:
+        import yaml
+    except ImportError as exc:
+        raise typer.BadParameter(
+            f'reading {origin} needs PyYAML: pip install pyyaml, or use a .json file.', param_hint=flag
+        ) from exc
+    try:
+        data = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise typer.BadParameter(f'{origin}: {exc}', param_hint=flag) from exc
+    return _validated(data, model, flag=flag, where=f'{origin}: ')
+
+
+def _validated(data: Any, model: type[BaseModel], *, flag: str, where: str) -> dict[str, Any]:
     try:
         model.model_validate(data, extra='forbid')
     except ValidationError as exc:
@@ -164,10 +184,15 @@ def parse_json_config(raw: str, model: type[BaseModel], *, flag: str, origin: st
 
 
 def load_config(source: str, model: type[BaseModel], *, flag: str = '--config') -> dict[str, Any]:
-    """Read inline JSON, a path or ``-`` for stdin; validate the JSON and return its parsed object."""
+    """Read inline JSON, a path or ``-`` for stdin; validate the document and return its parsed object.
+
+    A ``.yaml`` or ``.yml`` path is read as YAML; everything else is JSON.
+    """
     if source.lstrip().startswith('{'):
         return parse_json_config(source, model, flag=flag, origin='inline JSON')
     raw, origin = _read_source(source, flag=flag)
+    if Path(source).suffix.lower() in {'.yaml', '.yml'}:
+        return _parse_yaml_config(raw, model, flag=flag, origin=origin)
     return parse_json_config(raw, model, flag=flag, origin=origin)
 
 

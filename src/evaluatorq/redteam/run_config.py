@@ -73,8 +73,16 @@ class RedTeamRunConfig(BaseModel):
 class RedTeamCliConfig(RedTeamRunConfig):
     """What ``eq redteam run --config`` accepts, with the CLI's defaults.
 
-    One differs from `red_team`: ``verbosity`` is 1, a summary progress bar, because a terminal user is
-    watching. ``-v`` raises it, ``-q`` sets it to 0.
+    One default differs from `red_team`: ``verbosity`` is 1, a summary progress bar, because a terminal user is
+    watching. ``-v`` raises it, ``-q`` sets it to 0. The ``report`` fields are the CLI's own: they hold what the
+    flags of the same name take, and the command writes those files after the run.
     """
 
     verbosity: int = 1
+    report: Path | None = None
+    report_md: Path | None = None
+    report_html: Path | None = None
+
+
+REPORT_FIELDS = frozenset(RedTeamCliConfig.model_fields) - frozenset(RedTeamRunConfig.model_fields)
+"""`RedTeamCliConfig` fields that `red_team` does not take."""

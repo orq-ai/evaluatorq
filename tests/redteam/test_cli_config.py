@@ -6,7 +6,8 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -23,8 +24,7 @@ from evaluatorq.redteam.contracts import (
     TargetConfig,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
+EXAMPLE = Path(__file__).resolve().parents[2] / 'examples' / 'redteam' / 'redteam.yaml'
 
 runner = CliRunner()
 
@@ -401,3 +401,95 @@ def test_schema_output_describes_the_report() -> None:
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)['title'] == 'RedTeamReport'
+
+
+def _write_text(tmp_path: Path, name: str, text: str) -> str:
+    path = tmp_path / name
+    path.write_text(text, encoding='utf-8')
+    return str(path)
+
+
+@pytest.mark.parametrize('name', ['run.yaml', 'run.YML'])
+def test_a_yaml_config_reaches_red_team_and_flags_win(tmp_path: Path, name: str) -> None:
+    config = _write_text(
+        tmp_path,
+        name,
+        'target: agent:x\nmax_turns: 3\nsave: none\nllm_config:\n  attacker:\n    model: a/b\n    temperature: 0.9\n',
+    )
+
+    result, fake = _invoke(['--config', config, '--max-turns', '5', '--attack-model', 'c/d'])
+
+    assert result.exit_code == 0, result.output
+    kwargs = fake.call_args.kwargs
+    assert kwargs['target'] == 'agent:x'
+    assert kwargs['max_turns'] == 5
+    assert kwargs['save'] is SaveMode.NONE
+    assert kwargs['llm_config'].attacker.model == 'c/d'
+    assert kwargs['llm_config'].attacker.temperature == 0.9
+
+
+@pytest.mark.parametrize(
+    ('text', 'message'),
+    [
+        ('target: [agent:x', 'run.yaml: while parsing a flow sequence'),
+        ('target: agent:x\nllm_config:\n  attacker:\n    temprature: 1\n', 'unknown key(s): llm_config.attacker.temprature'),
+        ('', 'run.yaml: 1 validation error for RedTeamCliConfig'),
+        ('!!python/object/apply:os.getcwd []', 'could not determine a constructor'),
+    ],
+    ids=['malformed', 'unknown-key', 'empty', 'python-tag'],
+)
+def test_a_bad_yaml_config_is_a_usage_error_before_anything_runs(tmp_path: Path, text: str, message: str) -> None:
+    result, fake = _invoke(['--config', _write_text(tmp_path, 'run.yaml', text)])
+
+    assert result.exit_code == 2
+    assert message in _flat(result.output).replace(f'{tmp_path}/', '')
+    fake.assert_not_called()
+
+
+def test_a_yaml_config_without_pyyaml_names_the_package(tmp_path: Path) -> None:
+    config = _write_text(tmp_path, 'run.yaml', 'target: agent:x\n')
+
+    with patch.dict('sys.modules', {'yaml': None}):
+        result, fake = _invoke(['--config', config])
+
+    assert result.exit_code == 2
+    assert 'pip install pyyaml' in _flat(result.output)
+    fake.assert_not_called()
+
+
+def test_the_config_says_where_the_reports_go_and_a_flag_wins(tmp_path: Path) -> None:
+    config = _write(
+        tmp_path,
+        {
+            'target': 'agent:x',
+            'report': str(tmp_path / 'out' / 'report.json'),
+            'report_md': str(tmp_path / 'md'),
+            'report_html': str(tmp_path / 'html'),
+        },
+    )
+
+    result, fake = _invoke(['--config', config, '--report-html', str(tmp_path / 'flag')])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads((tmp_path / 'out' / 'report.json').read_text(encoding='utf-8'))['tested_agents'] == ['agent:x']
+    assert len(list((tmp_path / 'md').glob('*.md'))) == 1
+    assert len(list((tmp_path / 'flag').glob('*.html'))) == 1
+    assert not (tmp_path / 'html').exists()
+    assert not {'report', 'report_md', 'report_html'} & set(fake.call_args.kwargs)
+
+
+def test_the_shipped_example_config_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    result, fake = _invoke(['--config', str(EXAMPLE)])
+
+    assert result.exit_code == 0, result.output
+    assert 'Warning' not in result.output
+    assert fake.call_args.kwargs['vulnerabilities'] == ['goal_hijacking', 'prompt_injection']
+    assert len(list((tmp_path / 'reports').glob('*.html'))) == 1
+
+
+def test_the_docs_show_the_shipped_example_config() -> None:
+    page = EXAMPLE.parents[2] / 'docs' / 'cli-reference' / 'redteam.md'
+    body = ''.join(EXAMPLE.read_text(encoding='utf-8').splitlines(keepends=True)[2:])
+    assert f'```yaml\n{body}```' in page.read_text(encoding='utf-8')
