@@ -438,11 +438,16 @@ def test_a_yaml_config_reaches_red_team_and_flags_win(tmp_path: Path, name: str)
     ],
     ids=['malformed', 'unknown-key', 'empty', 'python-tag'],
 )
-def test_a_bad_yaml_config_is_a_usage_error_before_anything_runs(tmp_path: Path, text: str, message: str) -> None:
-    result, fake = _invoke(['--config', _write_text(tmp_path, 'run.yaml', text)])
+def test_a_bad_yaml_config_is_a_usage_error_before_anything_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, message: str
+) -> None:
+    _write_text(tmp_path, 'run.yaml', text)
+    monkeypatch.chdir(tmp_path)  # a long absolute path would be split across lines in the error box
+
+    result, fake = _invoke(['--config', 'run.yaml'])
 
     assert result.exit_code == 2
-    assert message in _flat(result.output).replace(f'{tmp_path}/', '')
+    assert message in _flat(result.output)
     fake.assert_not_called()
 
 
