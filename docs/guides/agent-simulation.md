@@ -293,7 +293,9 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-A persona needs all of its traits: `name`, the four dials, `communication_style` and `background`. A scenario needs only `name` and `goal`; criteria are optional, and a scenario without them is judged on its goal alone.
+A persona needs all of its traits: `name`, the four dials, `communication_style` — one of `formal`, `casual`, `terse` or `verbose` — and `background`. A scenario needs only `name` and `goal`; criteria are optional, and a scenario without them is judged on its goal alone.
+
+Both also take optional fields that decide *how* the simulated user behaves rather than what it wants — an emotional arc that escalates, a conversation strategy that switches topics, messages shaped like a filled-in form. They are all unset above, which is why this user is calm and cooperative. See [Behaviour fields](simulation-behaviour.md).
 
 Between "generate everything" and "write everything" there is a middle step: name an archetype and let evaluatorq fill in the rest. `await generate_persona("angry customer", agent_description=...)` and `await generate_scenario("disputes a refund denial")` return a `Persona` and a `Scenario` you can inspect and edit before passing them to `simulate()`. On the CLI, the same seeds are `--persona-seed` and `--scenario-seed` on `uv run eq sim run`.
 
@@ -370,6 +372,7 @@ Each recording runs one framework's example end to end: the simulated user drive
 | [Reuse and replay cases](simulation-replay.md) | You want to compare two agent versions on the same cases. |
 | [Cases from production traces](simulation-from-traces.md) | Your agent has real traffic to learn test cases from. |
 | [Advanced case generation and run control](simulation-advanced.md) | You need repetitions, a fit check, noisy opening messages or hooks. |
+| [Behaviour fields](simulation-behaviour.md) | Your simulated users are too agreeable, and you want them to escalate, switch topics or stonewall. |
 | [In an evaluatorq Run](simulation-in-evaluatorq.md) | You want simulation as a job inside `evaluatorq()`, scored by your own evaluators. |
 | [Output reference](agent-simulation-output.md) | You read results or saved run files from code. |
 | [`eq sim` reference](../cli-reference/simulation.md) | You drive simulation from the command line or CI. |

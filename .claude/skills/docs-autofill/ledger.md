@@ -20,3 +20,4 @@ Outcomes: `prepared` (work committed, PR not yet created) · `opened` · `blocke
 | 2026-11-09 | `entry point (red_team()) × data source (local attack dataset file)` | docs/autofill-redteam-dataset-file | opened |
 | 2026-11-16 | `tier 1: CLI flag + config field (eq insights --parallelism; insights() parallelism)` | docs/autofill-insights-parallelism | opened |
 | 2026-11-16 | `tier 1: insights() config fields (coding_labels, run_name, runs_dir) [remainder]` | docs/autofill-insights-parallelism | follow-up BACK-2425 |
+| 2026-12-14 | `tier 1: Persona / Scenario behaviour fields (emotional_arc, cultural_context, starting_emotion, conversation_strategy, input_format)` | docs/autofill-simulation-behaviour | opened |
