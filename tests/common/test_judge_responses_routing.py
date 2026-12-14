@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import httpx
 import typing
 from types import SimpleNamespace
 from typing import Any, cast
@@ -51,6 +52,7 @@ def _responses_reply(parsed: BaseModel | None = None) -> Any:
     )
     output = SimpleNamespace(
         type='message',
+        phase=None,
         id='msg_test',
         status='completed',
         role='assistant',
@@ -121,7 +123,7 @@ class _Client:
 def _bad_request(message: str) -> BadRequestError:
     return BadRequestError(
         message,
-        response=typing.cast(typing.Any, SimpleNamespace(status_code=400, headers={}, request=None)),
+        response=httpx.Response(400, request=httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': message}},
     )
 
@@ -344,7 +346,7 @@ async def test_a_retry_does_not_re_pay_the_rejected_endpoint():
         client.models.append(kwargs['model'])
         attempts['n'] += 1
         if attempts['n'] == 1:
-            raise APIConnectionError(request=typing.cast(typing.Any, None))
+            raise APIConnectionError(request=httpx.Request('POST', 'https://llm.test/v1'))
         return _chat_reply()
 
     client.chat = SimpleNamespace(completions=SimpleNamespace(parse=chat_parse))

@@ -312,7 +312,7 @@ def _resolve_anthropic_client(max_retries: int | None) -> ResolvedClient:
     try:
         from anthropic import DEFAULT_MAX_RETRIES, AsyncAnthropic
 
-        from evaluatorq.anthropic.client import wrap_anthropic_client
+        from evaluatorq.anthropic.client import AnthropicLLMClient
     except ModuleNotFoundError as exc:
         if exc.name != 'anthropic':
             raise
@@ -341,7 +341,8 @@ def _resolve_anthropic_client(max_retries: int | None) -> ResolvedClient:
     return ResolvedClient(
         client=cast(
             'AsyncOpenAI',
-            wrap_anthropic_client(AsyncAnthropic(**client_kwargs)),
+            # Spans still on here are the user's own ANTHROPIC_OPEN_TELEMETRY* choice: no warning.
+            AnthropicLLMClient(AsyncAnthropic(**client_kwargs), _warn_sdk_spans=False),
         ),
         owned=True,
         routes_through_orq=False,

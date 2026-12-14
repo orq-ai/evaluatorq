@@ -78,7 +78,7 @@ def _parsed_response(suggestions: list[str]) -> Any:
     output_text = _SuggestionsLLMResponse(suggestions=suggestions).model_dump_json()
     content = SimpleNamespace(type='output_text', text=output_text, annotations=[])
     content.to_dict = lambda: {'type': content.type, 'text': content.text, 'annotations': content.annotations}
-    output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed')
+    output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed', phase=None)
     output.to_dict = lambda: {
         'type': output.type,
         'role': output.role,

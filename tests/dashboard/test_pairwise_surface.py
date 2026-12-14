@@ -591,7 +591,7 @@ def test_run_list_uses_the_shared_run_overview(client: tuple[TestClient, str]) -
     c, rid = client
     html = c.get('/?surface=pairwise').text
     assert 'class="dash-wrap run-overview pairwise-overview"' in html
-    assert '<span>Compared</span><span>Called</span><span>Called rate</span><span>Pairs</span>' in html
+    assert '<span>Compared</span><span>Status</span><span>Called</span><span>Called rate</span><span>Pairs</span>' in html
     assert f'href="/r/{rid}"' in html
     assert 'prompt-v2<span class="rg-vs">vs</span>prompt-v3' in html
     assert '>3/4</span>' in html  # one of the four comparisons was inconclusive

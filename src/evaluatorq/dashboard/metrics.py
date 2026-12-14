@@ -42,6 +42,11 @@ if TYPE_CHECKING:
 # Named and rendered last instead.
 UNKNOWN_SEVERITY = 'unknown'
 
+# Allow-listed run-overview page sizes. Shared with view.py so the query parser, the size picker and the
+# overview functions' defaults agree.
+RUN_PAGE_SIZES: tuple[int, ...] = (8, 15, 25)
+DEFAULT_PAGE_SIZE = 15
+
 
 @dataclass(frozen=True)
 class RunRow:
@@ -280,6 +285,17 @@ def _lifecycle_status(*, broken: bool, all_errored: bool = False) -> str:
     every case errored, else 'finished'. ('running' isn't derivable — the run
     store only receives a file once a job completes.)"""
     return 'error' if broken or all_errored else 'finished'
+
+
+def _manifest_lifecycle(card: library.ReportCard) -> str | None:
+    """The manifest's lifecycle for a run the overview lists without a report, else ``None``.
+
+    A run that is still running, was cancelled, or failed before saving has no report to read,
+    so its row carries only the manifest status; it adds nothing to the surface totals.
+    """
+    if card.path is None or card.status in ('running', 'cancelled'):
+        return {'completed': 'finished'}.get(card.status or 'error', card.status or 'error')
+    return None
 
 
 def _redteam_row(card: library.ReportCard, data: dict[str, object]) -> RunRow:
@@ -1037,13 +1053,14 @@ class SimRunRow:
     name: str  # run_name / job name
     when: datetime  # created_at (rendered relative in the view)
     targets: list[tuple[str, str]]  # (label, icon-kind) per target under test
-    status: str  # 'passed' | 'warning' | 'failed'
+    status: str  # run lifecycle: 'finished' | 'error' | 'running' | 'cancelled'
     score: float | None  # run score (mean of scorer_averages), 0..1
     cases: int  # number of simulations in the run
     cost: float | None  # saved whole-run cost, or legacy sum of result costs
     error: bool
     achieved: int = 0
     errors: int = 0
+    has_report: bool = True  # False for a row listed from its manifest alone
 
 
 @dataclass(frozen=True)
@@ -1076,7 +1093,7 @@ class SimOverview:
     recent: list[SimRunRow] = field(default_factory=list)  # newest run first, current page
     total_runs: int = 0  # total runs before paging (for the pager)
     page: int = 1
-    per_page: int = 8
+    per_page: int = DEFAULT_PAGE_SIZE
 
 
 def _sim_run_score(data: dict[str, object]) -> float | None:
@@ -1264,7 +1281,23 @@ def _sim_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, int]
     total = 0
 
     for card in library.scan(roots):
-        if card.surface != 'sim' or card.path is None:
+        if card.surface != 'sim':
+            continue
+        if (lifecycle := _manifest_lifecycle(card)) is not None:
+            runs.append(
+                SimRunRow(
+                    rid=card.id,
+                    name=card.name,
+                    when=card.created_at,
+                    targets=[],
+                    status=lifecycle,
+                    score=None,
+                    cases=0,
+                    cost=None,
+                    error=lifecycle == 'error',
+                    has_report=False,
+                )
+            )
             continue
         stats = _cached_stats(card.path, _sim_run_stats)
         if stats is None:
@@ -1329,7 +1362,7 @@ def _sim_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, int]
     )
 
 
-def sim_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> SimOverview:
+def sim_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = DEFAULT_PAGE_SIZE) -> SimOverview:
     """Aggregate the sim run store into headline KPIs plus a run-level table
     (one row per full simulation run). Rows are newest-first, sliced to the
     requested page of ``per_page`` (``total_runs`` carries the full count)."""
@@ -1356,13 +1389,14 @@ class RedTeamRunRow:
     name: str  # run_name / description
     when: datetime  # created_at (rendered relative in the view)
     targets: list[tuple[str, str]]  # (label, icon-kind) per tested agent/model
-    status: str  # 'passed' (resisted) | 'warning' | 'failed'
+    status: str  # run lifecycle: 'finished' | 'error' | 'running' | 'cancelled'
     score: float | None  # resistance rate, 0..1
     cases: int  # number of attacks in the run
     cost: float | None  # summed cost_usd for the run; None when not recorded
     error: bool
     vulnerable: int = 0  # evaluated attacks that broke the agent
     evaluated: int = 0  # attacks that produced a verdict (the ASR denominator)
+    has_report: bool = True  # False for a row listed from its manifest alone
 
 
 @dataclass(frozen=True)
@@ -1382,7 +1416,7 @@ class RedTeamOverview:
     recent: list[RedTeamRunRow] = field(default_factory=list)  # newest run first, current page
     total_runs: int = 0  # total runs before paging (for the pager)
     page: int = 1
-    per_page: int = 8
+    per_page: int = DEFAULT_PAGE_SIZE
 
 
 def _redteam_targets(data: dict[str, object]) -> list[tuple[str, str]]:
@@ -1513,7 +1547,23 @@ def _redteam_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, 
     total_attacks = 0
 
     for card in library.scan(roots):
-        if card.surface != 'redteam' or card.path is None:
+        if card.surface != 'redteam':
+            continue
+        if (lifecycle := _manifest_lifecycle(card)) is not None:
+            runs.append(
+                RedTeamRunRow(
+                    rid=card.id,
+                    name=card.name,
+                    when=card.created_at,
+                    targets=[],
+                    status=lifecycle,
+                    score=None,
+                    cases=0,
+                    cost=None,
+                    error=lifecycle == 'error',
+                    has_report=False,
+                )
+            )
             continue
         stats = _cached_stats(card.path, _redteam_run_stats)
         if stats is None:
@@ -1573,7 +1623,9 @@ def _redteam_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int, 
     )
 
 
-def redteam_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> RedTeamOverview:
+def redteam_overview(
+    roots: list[Path] | None = None, *, page: int = 1, per_page: int = DEFAULT_PAGE_SIZE
+) -> RedTeamOverview:
     """Aggregate the red team run store into headline KPIs plus a run-level table
     (one row per full red team run). Rows are newest-first, sliced to the requested
     page of ``per_page`` (``total_runs`` carries the full count)."""
@@ -1618,7 +1670,7 @@ class PairwiseOverview:
     recent: list[PairwiseRunRow] = field(default_factory=list)  # newest run first, current page
     total_runs: int = 0
     page: int = 1
-    per_page: int = 8
+    per_page: int = DEFAULT_PAGE_SIZE
 
 
 @dataclass(frozen=True)
@@ -1720,7 +1772,9 @@ def _pairwise_aggregate(roots_key: tuple[str, ...], fingerprint: tuple[int, int,
     )
 
 
-def pairwise_overview(roots: list[Path] | None = None, *, page: int = 1, per_page: int = 8) -> PairwiseOverview:
+def pairwise_overview(
+    roots: list[Path] | None = None, *, page: int = 1, per_page: int = DEFAULT_PAGE_SIZE
+) -> PairwiseOverview:
     """Aggregate the pairwise run store into headline KPIs plus a run-level table. See `sim_overview`."""
     agg = _pairwise_aggregate(_roots_key(roots), library.fingerprint(roots))
     page = min(max(1, page), max(1, -(-agg.total_runs // per_page)))

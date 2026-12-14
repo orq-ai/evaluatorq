@@ -761,7 +761,10 @@ class TestCli:
     def test_non_finite_min_score_is_a_usage_error(self, fake_catalogue: list[ScoredModel], floor: str) -> None:
         result = self._run('--min-score', floor)
         assert result.exit_code == 2
-        assert 'must be a finite number' in _flat(result.output)
+        text = _flat(result.output)
+        assert '--min-score' in text
+        # typer>=0.29 rejects nan with the option's own min=0 bound before the finite check runs.
+        assert 'must be a finite number' in text or (floor == 'nan' and 'greater than or equal to 0' in text)
 
     def test_table_goes_to_stdout_with_the_axis_label(self, monkeypatch: pytest.MonkeyPatch) -> None:
         timed = model('a/t', 30.0, 1.0, 1.0, time_to_first_token_seconds=0.75)

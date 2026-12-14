@@ -241,7 +241,7 @@ def test_all_error_row_label_names_missing_verdict_target_and_lifecycle() -> Non
 
     html = view._sim_row(row)
 
-    assert 'target Agent A, status error, no goal verdict available' in html
+    assert 'target Agent A, status failed, no goal verdict available' in html
     assert '<span class="rg-broke-n is-none">—</span>' in html
 
 

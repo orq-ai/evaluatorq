@@ -20,7 +20,7 @@ from evaluatorq.dashboard.security import csrf_token
 from evaluatorq.dashboard.shell import page
 from evaluatorq.dashboard.trace_links import trace_link_button, trace_span_url
 from evaluatorq.dashboard.ui_components import component_assets, script_asset, stylesheet_asset
-from evaluatorq.dashboard.view import RUN_PAGE_SIZES, insights_overview_body
+from evaluatorq.dashboard.view import DEFAULT_PAGE_SIZE, insights_overview_body
 from evaluatorq.insights.models import dimension_title, label_key, label_order
 from evaluatorq.insights.population import describe_projection_coverage
 
@@ -47,18 +47,26 @@ def _stage_name(manifest: RunManifest) -> str:
 
 
 def _stage_rows(manifest: RunManifest) -> list[tuple[str, str, str]]:
+    """Every stage with its status, in the order a reader follows the run left to right.
+
+    ``setup`` runs before the planned stages, so it comes first, then any other recorded stage that was not planned,
+    then the plan. Statuses are the recorded ones; the run list softens what follows a failure (``_after_failure``).
+    """
     records = {stage.name: stage for stage in manifest.stages}
-    planned = [*manifest.planned_stages, *(name for name in records if name not in manifest.planned_stages)]
-    if manifest.status == 'error' and manifest.stage and manifest.stage not in planned:
-        planned.append(manifest.stage)
+    unplanned = [name for name in records if name not in manifest.planned_stages]
+    failing = manifest.stage if manifest.status == 'error' else None
+    if failing and failing not in manifest.planned_stages and failing not in unplanned:
+        unplanned.append(failing)
+    unplanned.sort(key=lambda name: name != 'setup')  # stable: setup first, the others in record order
+    failed = manifest.status == 'error'
     rows = []
-    for name in planned:
+    for name in [*unplanned, *manifest.planned_stages]:
         record = records.get(name)
         status = (
             record.status.value
             if record is not None
             else 'error'
-            if manifest.status == 'error' and name == manifest.stage
+            if failed and name == manifest.stage
             else 'skipped'
             if manifest.status != 'running'
             else 'pending'
@@ -77,14 +85,17 @@ class InsightsRunRow:
     when: datetime | None  # None when neither the run file nor its manifest could be read
     stage: str  # the current stage while running, else ''
     status: str  # running | completed | error | cancelled | unreadable
-    stages_done: int
-    stages_total: int
-    stages_title: str  # every stage with its status, for the tooltip
-    dimensions: str
-    clusters: int | None
+    stages: tuple[tuple[str, str], ...]  # (label, status) per stage, drawn as dots
+    dimensions: tuple[str, ...] | None  # stored keys; None when the run file could not be read
+    top_clusters: int | None
+    subclusters: int | None
     traces: int | None
     cost: float | None
     error: bool
+
+
+# ponytail: fixed threshold; make it a query param if 10 turns out wrong for someone
+MIN_TRACES = 10
 
 
 @dataclass(frozen=True)
@@ -92,7 +103,7 @@ class InsightsOverview:
     """Rolled-up Insights runs: KPI cards plus one page of rows (same shape as the other overviews)."""
 
     traces: int
-    clusters: int
+    top_clusters: int
     total_cost: float | None
     priced_calls: int
     cost_calls: int
@@ -101,27 +112,56 @@ class InsightsOverview:
     total_runs: int
     page: int
     per_page: int
+    all_runs: int  # every run, whatever the filter hides: the KPI strip counts these
+    small: int  # completed runs that analysed fewer than `min_traces` traces, shown or not
+    show_all: bool
+    min_traces: int = MIN_TRACES
+
+
+def _count_clusters(run: InsightsRun | None, *, level: str) -> int | None:
+    """Clusters of one level summed across every dimension; None when the run file could not be read."""
+    if run is None:
+        return None
+    return sum(cluster.level == level for dimension in run.dimensions.values() for cluster in dimension.clusters)
+
+
+def _after_failure(stages: list[tuple[str, str, str]], run: InsightsRun | None) -> list[tuple[str, str, str]]:
+    """Soften what follows a failed run's first error on the run list: it reads done, failed, skipped.
+
+    A dimension stage that finished and produced its result stays done; ``write`` (which still runs after a
+    failure), a priority stage and anything else after the error reads skipped.
+    """
+    saved = set(run.dimensions) if run is not None else set()
+    out = []
+    failed = False
+    for name, label, status in stages:
+        kept = status == 'completed' and name.startswith('dimension:') and name.removeprefix('dimension:') in saved
+        if failed and not kept:
+            status = 'skipped'
+        failed = failed or status == 'error'
+        out.append((name, label, status))
+    return out
 
 
 def _run_row(
     run_id: str, label: str, status: str, run: InsightsRun | None, manifest: RunManifest | None
 ) -> tuple[InsightsRunRow, Usage | None]:
     stages = _stage_rows(manifest) if manifest is not None else []
+    if status == 'error':
+        stages = _after_failure(stages, run)
     usage = sum_structured_usage(list(run.cost_by_stage.values())) if run is not None else None
-    dimensions = '—'
-    if run is not None:
-        dimensions = ', '.join(dimension_title(name) for name in run.dimensions) or 'None'
+    # The requested dimensions: a failed run saved only the ones that finished.
+    dimensions = tuple(run.config.dimensions) if run is not None else None
     row = InsightsRunRow(
         rid=run_id,
         name=label,
         when=run.created_at if run is not None else manifest.started_at if manifest is not None else None,
         stage=_stage_name(manifest) if manifest is not None and status == 'running' else '',
         status=status,
-        stages_done=sum(stage_status == 'completed' for _, _, stage_status in stages),
-        stages_total=len(stages),
-        stages_title=' · '.join(f'{label}: {stage_status}' for _, label, stage_status in stages),
+        stages=tuple((stage_label, stage_status) for _, stage_label, stage_status in stages),
         dimensions=dimensions,
-        clusters=sum(len(d.clusters) for d in run.dimensions.values()) if run is not None else None,
+        top_clusters=_count_clusters(run, level='top'),
+        subclusters=_count_clusters(run, level='base'),
         traces=run.counts.get('n_traces', len(run.traces)) if run is not None else None,
         cost=usage.total_cost if usage is not None else None,
         error=status in {'error', 'unreadable'},
@@ -135,9 +175,14 @@ def run_overview(
     manifests: dict[str, RunManifest],
     *,
     page: int = 1,
-    per_page: int = RUN_PAGE_SIZES[0],
+    per_page: int = DEFAULT_PAGE_SIZE,
+    show_all: bool = False,
 ) -> str:
-    """Render the saved runs on the dashboard's shared run overview."""
+    """Render the saved runs on the dashboard's shared run overview.
+
+    Unless *show_all*, a completed run that analysed fewer than ``MIN_TRACES`` traces is left out of the list, though
+    the KPIs still count it. A running, failed, cancelled or unreadable run always shows: a failure must stay visible.
+    """
     if not entries:
         return (
             '<section class="insights-overview-empty"><h2>No Insights runs yet</h2>'
@@ -147,8 +192,10 @@ def run_overview(
     built = [
         _run_row(run_id, label, status, runs.get(run_id), manifests.get(run_id)) for run_id, label, status in entries
     ]
-    rows = [row for row, _ in built]
-    usages = [usage for _, usage in built if usage is not None]
+    all_rows = [row for row, _ in built]
+    small = [row.status == 'completed' and row.traces is not None and row.traces < MIN_TRACES for row in all_rows]
+    usages = [usage for _, usage in built if usage is not None]  # the KPIs cover every run, shown or not
+    rows = [row for row, is_small in zip(all_rows, small, strict=True) if show_all or not is_small]
     costs = [usage.total_cost for usage in usages if usage.total_cost is not None]
     # A known cost with priced_calls 0 comes from a run saved before priced_calls existed: its coverage is
     # unknown, not complete. Same split as `metrics._cost_calls`, so all four run lists label spend alike.
@@ -156,8 +203,8 @@ def run_overview(
     tracked = [u for u in usages if not (u.total_cost is not None and u.priced_calls == 0)]
     page = min(max(1, page), max(1, -(-len(rows) // per_page)))
     data = InsightsOverview(
-        traces=sum(row.traces or 0 for row in rows),
-        clusters=sum(row.clusters or 0 for row in rows),
+        traces=sum(row.traces or 0 for row in all_rows),
+        top_clusters=sum(row.top_clusters or 0 for row in all_rows),
         total_cost=math.fsum(costs) if costs else None,
         priced_calls=sum(usage.priced_calls for usage in tracked),
         cost_calls=sum(usage.calls for usage in tracked),
@@ -166,6 +213,9 @@ def run_overview(
         total_runs=len(rows),
         page=page,
         per_page=per_page,
+        all_runs=len(all_rows),
+        small=sum(small),
+        show_all=show_all,
     )
     return insights_overview_body(data)
 
@@ -1334,9 +1384,11 @@ def overview_page(
     manifests: dict[str, RunManifest],
     *,
     run_page: int = 1,
-    per_page: int = RUN_PAGE_SIZES[0],
+    per_page: int = DEFAULT_PAGE_SIZE,
+    show_all: bool = False,
 ) -> str:
-    body = f'<div class="insights-layout">{overview_live(entries, runs, manifests, run_page=run_page, per_page=per_page)}</div>'
+    live = overview_live(entries, runs, manifests, run_page=run_page, per_page=per_page, show_all=show_all)
+    body = f'<div class="insights-layout">{live}</div>'
     return page(
         'Insights',
         body,
@@ -1360,12 +1412,14 @@ def overview_live(
     manifests: dict[str, RunManifest],
     *,
     run_page: int = 1,
-    per_page: int = RUN_PAGE_SIZES[0],
+    per_page: int = DEFAULT_PAGE_SIZE,
+    show_all: bool = False,
 ) -> str:
     """The run list, polling itself (same page of runs) while any run is still running."""
     running = any(row[2] == 'running' for row in entries)
-    inner = run_overview(entries, runs, manifests, page=run_page, per_page=per_page)
-    return _live(f'/insights?{urlencode({"page": run_page, "per_page": per_page})}', inner, running=running)
+    inner = run_overview(entries, runs, manifests, page=run_page, per_page=per_page, show_all=show_all)
+    query = {'page': run_page, 'per_page': per_page, 'all': int(show_all)}
+    return _live(f'/insights?{urlencode(query)}', inner, running=running)
 
 
 def run_progress_live(run_id: str, label: str, manifest: RunManifest) -> str:

@@ -172,24 +172,41 @@ async def test_previous_run_reports_an_unresolvable_reference(tmp_path: Path, mo
         await red_team(target='agent:demo', previous_run='nope')
 
 
-def test_run_config_is_persisted_and_restored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """max_turns / attacker_instructions aren't in the datapoints, so they're stored."""
+def test_run_settings_knobs_are_persisted_and_restored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """max_turns / attacker_instructions aren't in the datapoints, so run_settings carries them."""
     from evaluatorq.redteam import runner as runner_mod
+    from evaluatorq.redteam.contracts import RunSettings
 
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path / '.evaluatorq'))
-
-    path = runner_mod._auto_save_run(
-        _minimal_report(),
-        name='rt',
-        datapoints=[DYNAMIC_INPUTS],
-        run_config={'max_turns': 9, 'attacker_instructions': 'financial agent', 'max_backtracks': 4},
+    report = _minimal_report()
+    report.run_settings = RunSettings(
+        evaluatorq_version='0', max_turns=9, attacker_instructions='financial agent', max_backtracks=4
     )
+
+    path = runner_mod._auto_save_run(report, name='rt', datapoints=[DYNAMIC_INPUTS])
     assert path is not None
+    assert 'run_config' not in json.loads(path.read_text())
 
     replay = load_redteam_replay('latest', runner_mod.get_runs_dir())
     assert replay.max_turns == 9
     assert replay.attacker_instructions == 'financial agent'
     assert replay.max_backtracks == 4
+
+
+def test_runs_saved_before_run_settings_restore_from_run_config(tmp_path: Path) -> None:
+    runs = tmp_path / 'runs'
+    _save_run(
+        runs,
+        'rt_20260101_000000',
+        {
+            'pipeline': 'dynamic',
+            'datapoints': [DYNAMIC_INPUTS],
+            'run_config': {'max_turns': 9, 'attacker_instructions': 'financial agent', 'max_backtracks': 4},
+        },
+    )
+
+    replay = load_redteam_replay('latest', runs)
+    assert (replay.max_turns, replay.attacker_instructions, replay.max_backtracks) == (9, 'financial agent', 4)
 
 
 def test_run_config_absent_leaves_the_defaults_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,8 +313,8 @@ def test_a_saved_run_stamps_the_replay_format_version(tmp_path, monkeypatch) -> 
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path / '.evaluatorq'))
     report = _minimal_report()
 
-    with_cases = runner_mod._auto_save_run(report, 'stamped', [{'id': 'a', 'strategy': {}}], {})
-    without_cases = runner_mod._auto_save_run(report, 'bare', [], None)
+    with_cases = runner_mod._auto_save_run(report, name='stamped', datapoints=[{'id': 'a', 'strategy': {}}])
+    without_cases = runner_mod._auto_save_run(report, name='bare', datapoints=[])
 
     assert with_cases is not None and without_cases is not None
     assert json.loads(with_cases.read_text())['replay_version'] == REPLAY_VERSION
