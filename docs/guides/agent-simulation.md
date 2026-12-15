@@ -295,7 +295,7 @@ if __name__ == "__main__":
 
 A persona needs all of its traits: `name`, the four dials, `communication_style` — one of `formal`, `casual`, `terse` or `verbose` — and `background`. A scenario needs only `name` and `goal`; criteria are optional, and a scenario without them is judged on its goal alone.
 
-Both also take optional fields that decide *how* the simulated user behaves rather than what it wants — an emotional arc that escalates, a conversation strategy that switches topics, messages shaped like a filled-in form. They are all unset above, which is why this user is calm and cooperative. See [Behaviour fields](simulation-behaviour.md).
+Both also take optional fields that decide *how* the simulated user behaves rather than what it wants — an emotional arc that escalates, a conversation strategy that switches topics, messages shaped like a filled-in form. They are all unset above, so this user's mood holds steady and it pursues its goal directly; its impatience comes from the dials alone. See [Behaviour fields](simulation-behaviour.md).
 
 Between "generate everything" and "write everything" there is a middle step: name an archetype and let evaluatorq fill in the rest. `await generate_persona("angry customer", agent_description=...)` and `await generate_scenario("disputes a refund denial")` return a `Persona` and a `Scenario` you can inspect and edit before passing them to `simulate()`. On the CLI, the same seeds are `--persona-seed` and `--scenario-seed` on `uv run eq sim run`.
 

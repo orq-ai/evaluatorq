@@ -20,7 +20,7 @@ All five fields default to `None` in Python, and four of the five then send an *
 
 A persona is a person and carries the traits that person has everywhere; a scenario is one conversation and carries what is true of this conversation only. The same impatient reseller can open calm about a late invoice and urgent about a short shipment, which is why `starting_emotion` sits on the scenario and `emotional_arc` on the persona.
 
-**Generation hands back the no-op value for four of the five.** `starting_emotion` is the only one a generator prompt asks for; `--persona-seed` adds `emotional_arc` to what the persona prompt asks for, and nothing asks for `cultural_context`, `conversation_strategy` or `input_format` at all. All five are in the structured-output schema the generator parses into, so the model fills them anyway — with the benign value. Generate a case and read them back:
+**Generation hands back the no-op value for four of the five.** `starting_emotion` is the only one a generator prompt asks for; `--persona-seed` adds `emotional_arc` to what the persona prompt asks for, and neither `eq sim generate` nor `simulate()` asks for `cultural_context`, `conversation_strategy` or `input_format` at all (only the security-scenario generator, `DatapointGenerator.generate(include_security=True)`, asks for `conversation_strategy`). All five are in the structured-output schema the generator parses into, so the model fills them anyway — with the benign value. Generate a case and read them back:
 
 ```bash
 eq sim generate --quiet --datapoints generated.jsonl --num-personas 1 --num-scenarios 1 \
@@ -49,7 +49,7 @@ scenario.conversation_strategy = 'cooperative'
 scenario.input_format = 'plain_text'
 ```
 
-Four no-op values and one real mood. A generated set is a set of calm, cooperative, plain-text users whose only real variation is how they open, and nothing warns you. Set the other four yourself afterwards. [`generation_instructions`](simulation-advanced.md#steer-the-whole-generated-set) steers the whole batch in free text, and naming the fields in it works: `--generation-instructions "the persona's emotional_arc must be escalating and the scenario's conversation_strategy must be contradictory"` comes back with both set. Nothing guarantees it, so read the fields back as above.
+Four no-op values and one real mood. A generated set is a set of calm, cooperative, plain-text users whose only variation in these five fields is how they open, and nothing warns you. Set the other four yourself afterwards. [`generation_instructions`](simulation-advanced.md#steer-the-whole-generated-set) steers the whole batch in free text, and naming the fields in it works: `--generation-instructions "the persona's emotional_arc must be escalating and the scenario's conversation_strategy must be contradictory"` comes back with both set. Nothing guarantees it, so read the fields back as above.
 
 ## Read what a field added
 
@@ -159,7 +159,7 @@ On `Persona`. Values are `CulturalContext` members.
 | `low_context` | Spells everything out, repeats details and assumes the agent remembers nothing |
 | `hierarchical` | Expects formal address, asks for a manager, and is uncomfortable contradicting the agent |
 
-Read the shipped prompt before you use these in anything a customer will see. Four of the six values name regions — `direct` says "typical of Northern European or North American cultures", `indirect` and `hierarchical` name East, Southeast, South Asian and Middle Eastern ones — so the instruction the model receives ties a communication style to a place. Print it with the snippet above and decide whether that is the test you want.
+Read the shipped prompt before you use these in anything a customer will see. `direct`, `indirect` and `hierarchical` name regions — `direct` says "typical of Northern European or North American cultures", `indirect` and `hierarchical` name East, Southeast, South Asian and Middle Eastern ones — so the instruction the model receives ties a communication style to a place. Print it with the snippet above and decide whether that is the test you want.
 
 `indirect` and `high_context` are the two whose instructions tell the user not to state the need outright, so they are the ones to try against an agent that answers by matching the words in the question.
 
@@ -283,7 +283,7 @@ user: I checked my email. The order was placed six weeks ago and never arrived. 
 user: I already checked my email. Repeating that doesn’t help—I need you to escalate the missing order and arrange my refund.
 ```
 
-Turn one asks; the later turns push back on the same answer and start asking for someone else. A model writes the wording, so it differs run to run — what repeats is the direction.
+Turn one asks; the later turns push back on the same answer and start asking for someone else. A model writes the wording, so it differs run to run — what repeats is the direction. The criterion pushes the same way: `must_happen` criteria also reach the simulated user's own prompt as `You expect the agent to: <criterion>`, so part of the ask for escalation comes from the criterion, not the fields.
 
 The behaviour fields stack on the four dials rather than replacing them. Run this same case with `emotional_arc` and `conversation_strategy` removed and the persona still presses, because `patience=0.2` and `assertiveness=0.8` already say so; what the two fields add is the shape of the pressure over the three turns.
 
