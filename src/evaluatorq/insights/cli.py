@@ -28,7 +28,15 @@ from evaluatorq.trace_finder.models import NumericFilters
 from evaluatorq.trace_finder.settings import effective_settings
 
 from . import presets
-from .models import DimensionName, InsightsPopulation, InsightsRun, LabelSpec, default_insights_models, dimension_title
+from .models import (
+    DimensionName,
+    InsightsPopulation,
+    InsightsRun,
+    LabelSpec,
+    default_insights_models,
+    dimension_title,
+    label_level_text,
+)
 from .population import PopulationError, describe_local_send, describe_projection_coverage, preview_snapshot
 
 _DIMENSIONS: tuple[DimensionName, ...] = ('intent', 'failure', 'sentiment')
@@ -248,11 +256,10 @@ def _print_run(run: InsightsRun, run_path: Path | None, *, projection_already_sh
         table.add_column('Traces', justify='right')
         for value, count in sorted(label.counts.items(), key=lambda item: (-item[1], item[0])):
             display_value = value
-            if label.spec.kind == 'score' and isinstance(label.spec.criteria, list) and value.isdigit():
-                index = int(value)
-                if index < len(label.spec.criteria):
-                    criterion = label.spec.criteria[index].split(':', 1)[0]
-                    display_value = f'{value} · {criterion.removeprefix(f"{value} ")}'
+            level = label_level_text(label.spec, value)
+            if level is not None:
+                criterion = level.split(':', 1)[0]
+                display_value = f'{value} · {criterion.removeprefix(f"{value} ")}'
             table.add_row(display_value, f'{count:,}')
         if label.n_failed:
             table.add_row('Failed / unclassified', f'{label.n_failed:,}')

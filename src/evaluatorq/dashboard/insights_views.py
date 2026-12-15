@@ -21,7 +21,7 @@ from evaluatorq.dashboard.shell import page
 from evaluatorq.dashboard.trace_links import trace_link_button, trace_span_url
 from evaluatorq.dashboard.ui_components import component_assets, script_asset, stylesheet_asset
 from evaluatorq.dashboard.view import DEFAULT_PAGE_SIZE, insights_overview_body
-from evaluatorq.insights.models import dimension_title, label_key, label_order
+from evaluatorq.insights.models import dimension_title, label_key, label_level_text, label_order
 from evaluatorq.insights.population import describe_projection_coverage
 
 if TYPE_CHECKING:
@@ -558,12 +558,12 @@ def cluster_detail(run: InsightsRun, cluster_id: str) -> str:
         for trace in members:
             answer = trace.labels.get(label_name)
             if answer is not None and answer.error is None and answer.value is not None:
-                key = _label_value_key(run, label_name, answer.value)
+                key = _label_key(run, label_name, answer.value)
                 values[key] = values.get(key, 0) + 1
         if values:
             summary = ', '.join(
-                f'{esc(_label_value_name(run, label_name, value))} {count}/{len(members)}'
-                for value, count in sorted(values.items())
+                f'{esc(_label_value_name(run, label_name, value))} {values[value]}/{len(members)}'
+                for value in _ordered(run, label_name, values)
             )
             label_rows.append(
                 f'<div class="insights-label-summary"><b>{esc(label_name)}</b><span>{summary}</span></div>'
@@ -640,27 +640,11 @@ def labels(run: InsightsRun) -> str:
     return f'<div class="insights-label-grid">{"".join(cards)}</div>'
 
 
-def _label_value_key(run: InsightsRun, label_name: str, value: bool | float | str) -> str:  # noqa: FBT001
-    result = run.labels.get(label_name)
-    if result is None or result.spec.kind != 'score' or not isinstance(result.spec.criteria, list):
-        return str(value)
-    levels = len(result.spec.criteria)
-    if levels < 2:
-        return str(value)
-    return str(round(float(value) * (levels - 1)))
-
-
 def _label_value_name(run: InsightsRun, label_name: str, value: str) -> str:
+    """Name a `_label_key` value: a score key shows its own level's text, anything else shows as is."""
     result = run.labels.get(label_name)
-    if result is None or result.spec.kind != 'score' or not isinstance(result.spec.criteria, list):
-        return value
-    try:
-        index = int(value)
-    except ValueError:
-        return value
-    if 0 <= index < len(result.spec.criteria):
-        return result.spec.criteria[index]
-    return value
+    level = label_level_text(result.spec, value) if result is not None else None
+    return value if level is None else level
 
 
 def _trace_row(run: InsightsRun, trace: TraceInsight) -> str:
@@ -893,7 +877,7 @@ def traces(
             if (answer := trace.labels.get(label)) is not None
             and answer.error is None
             and answer.value is not None
-            and (value is None or _label_value_key(run, label, answer.value) == value)
+            and (value is None or _label_key(run, label, answer.value) == value)
         ]
     if row and row_value is not None:
         filtered = [trace for trace in filtered if _cross_value(run, trace, row) == row_value]

@@ -272,6 +272,18 @@ def label_order(spec: LabelSpec) -> list[str]:
     return list(spec.criteria) if isinstance(spec.criteria, dict) else []
 
 
+def label_level_text(spec: LabelSpec, key: str) -> str | None:
+    """The score level text a `label_key` result counts under, or `None` for other kinds and unknown keys.
+
+    Looks the key up by its position in `label_order`, so a numbered level ("1 calm")
+    and an unnumbered one (index `0`) both resolve to their own level.
+    """
+    if spec.kind != 'score' or not isinstance(spec.criteria, list):
+        return None
+    order = label_order(spec)
+    return spec.criteria[order.index(key)] if key in order else None
+
+
 class LabelAnswer(BaseModel):
     """One label's answer for one trace. `error` set means the value could not be read — never guess a default."""
 
