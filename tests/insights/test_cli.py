@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from evaluatorq import cli as cli_root
 from evaluatorq.common.orq_client import OrqProfile
 from evaluatorq.insights import cli as cli_module
-from evaluatorq.insights.models import LabelResult, LabelSpec
+from evaluatorq.insights.models import LabelResult, LabelSpec, label_order
 from evaluatorq.insights.presets import CONCERNING, FAILURE_TAXONOMY, USER_FRUSTRATION
 from evaluatorq.trace_finder.export import (
     ExportCounts,
@@ -69,16 +69,42 @@ def test_help_lists_population_session_and_clustering_options() -> None:
 
 @pytest.mark.parametrize('spec', [CONCERNING, USER_FRUSTRATION])
 def test_score_preset_display_does_not_repeat_level_index(minimal_run: Any, capsys: pytest.CaptureFixture[str], spec: LabelSpec) -> None:
-    result = LabelResult(spec=spec, counts={'0': 1}, mean_confidence=None, n_low_confidence=0, n_failed=0)
+    first = label_order(spec)[0]
+    result = LabelResult(spec=spec, counts={first: 1}, mean_confidence=None, n_low_confidence=0, n_failed=0)
     run = minimal_run.model_copy(update={'labels': {spec.name: result}})
 
     cli_module._print_run(run, None)
 
     output = unstyle(capsys.readouterr().out)
     assert isinstance(spec.criteria, list)
-    description = spec.criteria[0].split(':', 1)[0].removeprefix('0 ')
-    assert f'0 · {description}' in output
-    assert '0 · 0 ' not in output
+    description = spec.criteria[0].split(':', 1)[0].removeprefix(f'{first} ')
+    assert f'{first} · {description}' in output
+    assert f'{first} · {first} ' not in output
+
+
+@pytest.mark.parametrize(
+    'criteria',
+    [
+        ['1 calm: fine', '2 mild: a little', '3 annoyed: clearly', '4 angry: very', '5 furious: hostile'],
+        ['calm: fine', 'mild: a little', 'annoyed: clearly', 'angry: very', 'furious: hostile'],
+        [' 0 calm: fine', ' 5 mild: a little', ' 10 annoyed: clearly', ' 15 angry: very', ' 20 furious: hostile'],
+    ],
+    ids=['numbered', 'unnumbered', 'two-digit-with-leading-space'],
+)
+def test_score_count_rows_name_their_own_level(
+    minimal_run: Any, capsys: pytest.CaptureFixture[str], criteria: list[str]
+) -> None:
+    spec = LabelSpec(name='frustration', kind='score', instructions='Rate frustration.', criteria=criteria)
+    keys = label_order(spec)
+    result = LabelResult(
+        spec=spec, counts={key: 1 for key in keys}, mean_confidence=None, n_low_confidence=0, n_failed=0
+    )
+
+    cli_module._print_run(minimal_run.model_copy(update={'labels': {spec.name: result}}), None)
+
+    output = unstyle(capsys.readouterr().out)
+    for key, name in zip(keys, ['calm', 'mild', 'annoyed', 'angry', 'furious'], strict=True):
+        assert f'{key} · {name}' in output
 
 
 def test_print_run_shows_legacy_failure_taxonomy_counts_warning(minimal_run: Any, capsys: pytest.CaptureFixture[str]) -> None:
