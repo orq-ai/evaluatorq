@@ -45,6 +45,7 @@ from evaluatorq.insights.models import (
     label_key,
     reads_orq,
     real_assistant_errors,
+    score_level_clash,
 )
 from evaluatorq.insights.population import PopulationError, resolve_population
 from evaluatorq.insights.presets import (
@@ -94,6 +95,9 @@ def _label_specs(labels: Sequence[LabelSpec | str], dimensions: Sequence[Dimensi
         raise ValueError('Insights labels must have unique names')
     if clash := sorted(set(names) & {spec.name for spec in CODING_LABELS}):
         raise ValueError(f'Insights label names are reserved for coding analysis: {", ".join(clash)}')
+    for spec in resolved:
+        if problem := score_level_clash(spec):
+            raise ValueError(f'Insights {problem}')
     return resolved
 
 

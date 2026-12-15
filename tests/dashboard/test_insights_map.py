@@ -525,7 +525,7 @@ def test_dimensions_has_no_map_and_map_tab_shows_missing_coordinate_state():
     assert "aspectmode: 'cube'" in script.read_text(encoding='utf-8')
 
 
-def test_label_card_rows_filter_to_their_traces_for_yes_no_and_score_labels():
+def test_label_card_rows_filter_to_their_traces_for_choice_labels():
     from evaluatorq.insights.models import LabelAnswer, label_key
     from evaluatorq.insights.presets import RISKY_ACTION, USER_FRUSTRATION
 
@@ -539,6 +539,63 @@ def test_label_card_rows_filter_to_their_traces_for_yes_no_and_score_labels():
 
     assert 'value=deleted' in insights_views.labels(run)
     assert trace.trace_id in insights_views.traces(run, label='risky_action', value='deleted')
+
+
+@pytest.mark.parametrize(
+    'criteria',
+    [
+        ['1 calm: fine', '2 mild: a little', '3 annoyed: clearly', '4 angry: very', '5 furious: hostile'],
+        ['calm: fine', 'mild: a little', 'annoyed: clearly', 'angry: very', 'furious: hostile'],
+        ['0 calm: fine', '5 mild: a little', '10 annoyed: clearly', '15 angry: very', '20 furious: hostile'],
+    ],
+    ids=['numbered', 'unnumbered', 'two-digit'],
+)
+def test_score_label_rows_name_and_filter_to_their_own_level(criteria: list[str]):
+    from evaluatorq.insights.models import label_key, label_order
+
+    spec = LabelSpec(name='frustration', kind='score', instructions='Rate frustration.', criteria=criteria)
+    run = _map_run()
+    for index, trace in enumerate(run.traces[:5]):
+        trace.labels['frustration'] = LabelAnswer(value=index / 4, confidence=None, probabilities=None, error=None)
+    run.labels['frustration'] = LabelResult(
+        spec=spec,
+        counts={label_key(spec, index / 4): 1 for index in range(5)},
+        mean_confidence=None,
+        n_low_confidence=0,
+        n_failed=0,
+    )
+
+    card = unescape(insights_views.labels(run))
+    for index, key in enumerate(label_order(spec)):
+        assert f'value={key}"' in card
+        row = card[card.index(f'value={key}"') :]
+        assert row[row.index('<span>') + 6 : row.index('</span>')] == criteria[index]
+        listed = insights_views.traces(run, label='frustration', value=key)
+        assert run.traces[index].trace_id in listed
+        assert all(other.trace_id not in listed for other in run.traces[:5] if other is not run.traces[index])
+    detail = unescape(insights_views.cluster_detail(run, 'top-1'))
+    summary = detail[detail.index('<b>frustration</b><span>') :]
+    summary = summary[: summary.index('</span>')]
+    # Every level is named after itself, once, in the scale's own order (not text order: '10' after '5').
+    positions = [summary.index(f'{criterion} 1/') for criterion in criteria]
+    assert positions == sorted(positions)
+
+
+def test_yes_no_label_rows_filter_to_their_traces():
+    spec = LabelSpec(name='resolved', kind='noul', instructions='Was it resolved?')
+    run = _map_run()
+    yes, no = run.traces[0], run.traces[1]
+    yes.labels['resolved'] = LabelAnswer(value=True, confidence=None, probabilities=None, error=None)
+    no.labels['resolved'] = LabelAnswer(value=False, confidence=None, probabilities=None, error=None)
+    run.labels['resolved'] = LabelResult(
+        spec=spec, counts={'yes': 1, 'no': 1}, mean_confidence=None, n_low_confidence=0, n_failed=0
+    )
+
+    assert 'value=yes' in insights_views.labels(run)
+    listed_yes = insights_views.traces(run, label='resolved', value='yes')
+    listed_no = insights_views.traces(run, label='resolved', value='no')
+    assert yes.trace_id in listed_yes and no.trace_id not in listed_yes
+    assert no.trace_id in listed_no and yes.trace_id not in listed_no
 
 
 def test_label_values_are_listed_in_the_labels_own_order():

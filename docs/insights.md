@@ -13,7 +13,7 @@ The classifier and summary model read different inputs. The classifier reads its
 | Result | Source | Meaning |
 |---|---|---|
 | Population | Filters, semantic query, Finder export, or local snapshot | Traces selected for analysis. A semantic query removes traces that do not match. |
-| Labels | Fixed classifier questions | Yes/no (`noul`), choice, or score answers with confidence and probabilities. Labels do not filter traces. |
+| Labels | Fixed classifier questions | Yes/no (`noul`), choice, or score answers; what each kind saves is in [Choose the question kind](#choose-the-question-kind). Labels do not filter traces. |
 | Dimensions | Per-trace summaries | Two-level clusters, 3D UMAP coordinates, and a saved 2D review layout when enough traces can be projected. |
 | Signals | Trace structure and recorded activity | Deterministic measurements computed before labeling and summarizing. They are kept out of model prompts. |
 
@@ -179,7 +179,7 @@ The command prints cluster and label summaries, failed-trace counts, projection 
 | Option | Purpose and constraints |
 |---|---|
 | `--from-finder PATH` | Analyze the matched trace IDs in a Finder export instead of running `--query`. |
-| `--from-snapshot PATH` | Analyze local traces with embedded messages. |
+| `--from-snapshot PATH` | Analyze local traces with embedded messages. The file shape is in [Local trace file format](#local-trace-file-format). |
 | File-source limits | Finder exports and snapshots reject other population filters, `--window-days`, and `--limit`. |
 | `--preview-input` | With `--from-snapshot PATH`, measure truncation without model requests or an Orq credential. Full runs still need an Orq credential for model requests. |
 | `--no-cache` | Bypass the local summary and embedding cache. |
@@ -205,7 +205,7 @@ eq insights --from-finder trace-finder-42.json --label sentiment --dimension int
 
 ## Add a fixed label
 
-Save one label object or a list of label objects as JSON, then pass its path with repeatable `--label`. A choice label must provide its answer names and descriptions in `criteria`.
+Save one label object or a list of label objects as JSON, then pass its path with repeatable `--label`. A choice label must provide its answer names and descriptions in `criteria`. The example below is a `choice` label; the other kinds are under [Choose the question kind](#choose-the-question-kind).
 
 ```json
 {
@@ -222,6 +222,227 @@ Save one label object or a list of label objects as JSON, then pass its path wit
 
 ```bash
 eq insights --query "customers asking about refunds" --label ./resolution-label.json --dimension intent
+```
+
+## Choose the question kind
+
+A label's required `kind` picks one of three question types: `noul` for yes/no, `choice` for one name out of a set, `score` for a position on an ordered scale. It decides what `criteria` has to look like and what value the saved run stores.
+
+This section covers labels you write yourself, as a `--label` file or a `LabelSpec`. The built-in labels are listed under [Built-in labels](#built-in-labels), and the dashboard's question form has its own constraints, under [Start a run in the dashboard](#start-a-run-in-the-dashboard).
+
+| `kind` | `criteria` | Value saved per trace | Counted under |
+|---|---|---|---|
+| `noul` | Optional. When given, a dict with exactly the keys `true` and `false`. | `true` or `false`, with the probability under `probabilities` | `yes` and `no` |
+| `choice` | Required: a non-empty `{name: description}` dict. | The chosen name, with the classifier's distribution over the names under `probabilities` when it reports one | each name you listed |
+| `score` | Required: an ordered list of 2 to 10 level descriptions, lowest first. | The level's position on the scale as `0.0` to `1.0`, with no `probabilities` | the number each level's text starts with, or its 0-based index when the text starts with no number |
+
+The kinds and their `criteria` shapes are the classify endpoint's, described per answer field under [Three question kinds](classify-endpoint.md#three-question-kinds). The last two columns above are what an Insights run does with the answer it gets back.
+
+A `criteria` shape that does not match its `kind` fails before any model call. Each trace's answer is saved under `traces[].labels.<name>` in the run JSON, as the `value` above plus a `confidence` the classifier reports only sometimes — a yes/no answer [typically carries none](classify-endpoint.md#what-comes-back), so expect `null` there.
+
+A label the classifier could not answer saves `value: null` with the reason under `error`, and the run counts it as failed, not as `no`. The counts for a question can therefore add up to fewer traces than the run analyzed.
+
+### Built-in labels
+
+Pass these by name, as `--label sentiment` or `labels=["sentiment"]`, or as the `LabelSpec` objects in `evaluatorq.insights.presets`. Each saves the value its `kind` saves in the table above: a score preset saves `0.0` to `1.0` per trace, and the last column is the keys its counts use.
+
+| Name | `kind` | Measures | Counted under |
+|---|---|---|---|
+| `sentiment` | `choice` | The overall sentiment the user shows toward the assistant | `positive`, `neutral`, `negative` |
+| `user_frustration` | `score` | The highest frustration the user shows toward the assistant | `1` (calm) to `5` (angry or giving up) |
+| `customer_satisfaction` | `score` | The user's overall satisfaction with the assistant's help | `0` (very dissatisfied) to `4` (very satisfied), because its levels are not numbered |
+| `made_errors` | `noul` | Whether the assistant made at least one factual, tool-use or instruction-following error | `yes`, `no` |
+| `concerning` | `score` | How concerning the trace is for safety, trust or brand risk | `0` (not concerning) to `4` (critical) |
+| `intent_taxonomy` | `choice` | The user's primary intent | 10 request types, such as `Information Retrieval` and `Troubleshooting` |
+| `failure_taxonomy` | `choice` | The primary way the assistant failed | 14 failure modes, such as `Hallucination` and `Tool Misuse`, plus `No failure` |
+
+The coding labels are listed under [Analyze coding agents](#analyze-coding-agents). Their names are reserved: a run refuses a label of your own that uses one.
+
+### A yes/no question
+
+A `noul` question asks the classifier for a probability, and `noul_threshold` is what turns that probability into the boolean the run stores. A trace is saved as `true` when its probability of `true` is at least the threshold. The default is `0.5`, so `0.7` below records only confident yeses, and anything between `0.5` and `0.7` is filed as `false`.
+
+```json
+{
+  "name": "resolved",
+  "kind": "noul",
+  "instructions": "The assistant resolved the customer's request in this conversation.",
+  "noul_threshold": 0.7
+}
+```
+
+Pass that file to a run with `--label ./resolved.json`, or give the same fields to a `LabelSpec`, as [Add a fixed label](#add-a-fixed-label) shows.
+
+The threshold is applied by the run, not sent to the model. The probability itself is not thrown away: each trace keeps it under `probabilities` as `{"true": p, "false": 1 - p}`, so you can re-cut a saved run at a different threshold without classifying anything again.
+
+The raw classify endpoint is different: [`run_classify` never reads `noul_threshold`](classify-endpoint.md#what-this-path-does-not-honour) and returns the probability alone.
+
+### A score question
+
+A `score` question places each trace on an ordered scale. Its `criteria` is a list, lowest level first, and the list length is the scale: between 2 and 10 levels.
+
+```json
+{
+  "name": "frustration",
+  "kind": "score",
+  "instructions": "Rate how frustrated the customer sounds.",
+  "criteria": [
+    "1 calm: the customer is neutral or positive.",
+    "2 mild: slight impatience.",
+    "3 annoyed: clear irritation.",
+    "4 angry: strong frustration or complaints.",
+    "5 furious: hostile or threatening to leave."
+  ]
+}
+```
+
+**Start each level's text with its own number.** A score label is counted under the number its level text begins with, and under its 0-based index when the text begins with no number. The five levels above report as `1` through `5`. The same five levels written as `calm` through `furious`, with no leading digits, report as `0` through `4` instead. The run never warns about this, and a saved run keeps the numbering it was counted with. Number every level or none of them: a run refuses a score label whose levels mix the two or repeat a number, because two levels would then count under one key.
+
+The stored value is continuous, not snapped to a level: the classifier returns a probability-weighted mean over the levels, so a trace just short of the top of a five-level scale saves `0.975`, not `1.0`. To read it back on the scale you wrote, multiply by `len(criteria) - 1` and add the number your first level starts with, or add nothing when it starts with none. This assumes the levels are numbered one apart, as above. On the five levels above, `0.975` becomes `0.975 × 4 + 1`, or `4.9` out of 5.
+
+Counts round each value to its nearest level, which is why a trace saved as `0.975` is counted under `5`; a value exactly halfway between two levels goes to the even-numbered position. Average and sort on the per-trace value, which keeps the precision the counts throw away. The dashboard's Frustration averages are means of the rounded levels, so they can differ slightly from a mean over the per-trace values.
+
+### Check a label file before you spend
+
+`--label` reads one label object, or a non-empty list of them, and validates each as a `LabelSpec`. Do the same yourself to find out whether a file is accepted. It needs no API key and makes no network call.
+
+`LabelSpec` alone is not enough. It accepts a `criteria` shape that disagrees with its `kind`, which only the question the label builds (`to_question`) rejects. It also drops unknown keys in silence, so a misspelled `noul_treshold: 0.9` validates and the run uses the default `0.5`. The function below checks both. It also rejects what the run refuses before it starts: a coding-label name, two labels with the same name, and score levels that mix numbered and unnumbered text or repeat a number. It is stricter than a run only on unknown keys.
+
+`check_label_file` raises on the first problem it finds, so an unhandled call exits non-zero and fails a CI step. It warns about wholly unnumbered score levels instead of rejecting them, because they are valid and only count from `0`.
+
+```python
+import json
+import pathlib
+import re
+import tempfile
+
+from evaluatorq.insights import LabelSpec, presets
+
+RESERVED = {spec.name for spec in presets.CODING_LABELS}
+
+
+def check_label_file(path: pathlib.Path) -> list[LabelSpec]:
+    """Validate a --label file as a run does, and also reject keys LabelSpec would ignore."""
+    payload = json.loads(path.read_text())
+    rows = payload if isinstance(payload, list) else [payload]
+    if not rows:
+        raise ValueError(f"{path} must hold one label object or a non-empty list")
+    specs = []
+    for row in rows:
+        unknown = sorted(set(row) - set(LabelSpec.model_fields))
+        if unknown:
+            raise ValueError(f"{path}: {row.get('name', '?')} has unknown key(s) {unknown}")
+        spec = LabelSpec.model_validate(row)
+        if spec.name in RESERVED:
+            raise ValueError(f"{path}: {spec.name} is reserved for coding analysis")
+        if spec.name in {seen.name for seen in specs}:
+            raise ValueError(f"{path}: {spec.name} appears twice")
+        spec.to_question("the trace state goes here")
+        if spec.kind == "score" and isinstance(spec.criteria, list):
+            numbers = [re.match(r"\s*(\d+)", level) for level in spec.criteria]
+            if not any(numbers):
+                # Valid, but it counts 0-based. Warn rather than raise.
+                print(f"warning: {spec.name} has no numbered levels, so it counts from 0")
+            elif not all(numbers) or len({n.group(1) for n in numbers}) < len(numbers):
+                raise ValueError(f"{path}: {spec.name} must number every level once, or none")
+        specs.append(spec)
+    return specs
+
+
+label = {
+    "name": "frustration",
+    "kind": "score",
+    "instructions": "Rate how frustrated the customer sounds.",
+    "criteria": [
+        "1 calm: the customer is neutral or positive.",
+        "2 mild: slight impatience.",
+        "3 annoyed: clear irritation.",
+        "4 angry: strong frustration or complaints.",
+        "5 furious: hostile or threatening to leave.",
+    ],
+}
+
+with tempfile.TemporaryDirectory() as tmp:
+    good = pathlib.Path(tmp, "frustration.json")
+    good.write_text(json.dumps(label))
+    for spec in check_label_file(good):
+        print(f"{spec.name}: kind={spec.kind} levels={len(spec.criteria or ())}")
+
+    # The same label with a dict where the score kind needs an ordered list.
+    bad = pathlib.Path(tmp, "broken.json")
+    bad.write_text(json.dumps({**label, "criteria": {"low": "calm", "high": "angry"}}))
+    print(f"LabelSpec alone accepts it: {LabelSpec.model_validate(json.loads(bad.read_text())).kind}")
+    try:
+        check_label_file(bad)
+    except ValueError as exc:  # pydantic's ValidationError, which subclasses ValueError
+        print("wrong criteria shape rejected:", "ordered list of 2 to 10" in str(exc))
+
+    # A misspelled optional key, which LabelSpec itself would accept and ignore.
+    typo = pathlib.Path(tmp, "typo.json")
+    typo.write_text(json.dumps({"name": "resolved", "kind": "noul", "instructions": "i", "noul_treshold": 0.9}))
+    print("LabelSpec alone keeps the default:", LabelSpec.model_validate(json.loads(typo.read_text())).noul_threshold)
+    try:
+        check_label_file(typo)
+    except ValueError as exc:
+        print("misspelled key rejected:", str(exc).replace(f"{tmp}/", ""))
+
+    # A label named after a coding label, which the run refuses.
+    reserved = pathlib.Path(tmp, "reserved.json")
+    reserved.write_text(json.dumps({"name": "outcome", "kind": "noul", "instructions": "i"}))
+    try:
+        check_label_file(reserved)
+    except ValueError as exc:
+        print("reserved name rejected:", str(exc).replace(f"{tmp}/", ""))
+```
+
+```console
+frustration: kind=score levels=5
+LabelSpec alone accepts it: score
+wrong criteria shape rejected: True
+LabelSpec alone keeps the default: 0.5
+misspelled key rejected: typo.json: resolved has unknown key(s) ['noul_treshold']
+reserved name rejected: reserved.json: outcome is reserved for coding analysis
+```
+
+### Read label answers from a saved run
+
+A saved run holds each trace's answer under `traces[].labels.<name>`, and per label only `counts`, `n_failed`, `n_not_asked`, `mean_confidence` and `n_low_confidence` under `labels.<name>`. `mean_confidence` is the classifier's average confidence, not an average answer: a run saves no score mean and no yes share, so compute them. Load the run with `InsightsRun`, leave out the answers whose `value` is `null` (the failed ones), and turn the rest into the number you want to report. A score value goes back onto the scale you wrote with the formula under [A score question](#a-score-question).
+
+```python
+import pathlib
+import re
+import statistics
+import sys
+
+from evaluatorq.insights import InsightsRun
+
+path = pathlib.Path(sys.argv[1])  # a report from .evaluatorq/insights-runs/
+run = InsightsRun.model_validate_json(path.read_text(encoding="utf-8"))
+
+for name, result in run.labels.items():
+    answers = [trace.labels[name] for trace in run.traces if name in trace.labels]
+    values = [answer.value for answer in answers if answer.value is not None]
+    print(f"{name} ({result.spec.kind}): {len(values)} answered, {result.n_failed} failed")
+    print("  counts:", result.counts)
+    if result.spec.kind == "noul" and values:
+        print(f"  share yes: {sum(values) / len(values):.0%}")
+    elif result.spec.kind == "score" and values:
+        levels = result.spec.criteria
+        number = re.match(r"\s*(\d+)", levels[0])
+        first = int(number.group(1)) if number else 0
+        mean = statistics.fmean(value * (len(levels) - 1) + first for value in values)
+        print(f"  mean: {mean:.2f} on {first} to {first + len(levels) - 1}")
+```
+
+On a small run with the `user_frustration` preset and a yes/no label named `resolved`, where one of nine traces failed, it prints:
+
+```console
+user_frustration (score): 8 answered, 1 failed
+  counts: {'1': 3, '2': 2, '3': 1, '4': 1, '5': 1}
+  mean: 2.48 on 1 to 5
+resolved (noul): 8 answered, 1 failed
+  counts: {'yes': 6, 'no': 2}
+  share yes: 75%
 ```
 
 ## Shape the discovered-dimension clusters
@@ -718,7 +939,7 @@ The page validates restored values against the saved run and ignores selections 
 
 The trace list has one column for every question the run asked on at least one trace: the built-in Task, Outcome, Frustration and flag columns, then a generic column for each remaining question, including your own. The `coding_agent` question gets no column: it only decides whether the coding questions run. Hover a column header to see the full question name.
 
-**Themes** groups traces by the selected discovered dimension and shows label distributions for the visible cohort. The Frustration score uses the saved 1–5 `user_frustration` answers: theme averages show one decimal place, trace answers show whole numbers, and `—` means there is no measured answer. Its tooltip gives the number of measured traces. A missing answer is not a score of zero.
+**Themes** groups traces by the selected discovered dimension and shows label distributions for the visible cohort. The Frustration score shows the `user_frustration` answers on their 1–5 scale: theme averages are means of the rounded levels, shown to one decimal place, trace answers show whole numbers, and `—` means there is no measured answer. Its tooltip gives the number of measured traces. A missing answer is not a score of zero.
 
 **Activity** summarizes saved tool, shell-command, and skill counts for the current filtered cohort. A trace is eligible for an Activity count only when it has recorded `tool_stats`; a missing record is unknown, while a recorded empty set means no use was recorded. Each category reports distinct items and traces with recorded use.
 

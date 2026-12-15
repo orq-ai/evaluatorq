@@ -505,3 +505,40 @@ def test_insights_config_json_rejects_duplicate_selections() -> None:
 def test_label_spec_rejects_noul_threshold_outside_unit_interval(threshold: float) -> None:
     with pytest.raises(ValidationError):
         LabelSpec(name='flag', kind='noul', instructions='x', noul_threshold=threshold)
+
+
+@pytest.mark.parametrize(
+    ('criteria', 'order'),
+    [
+        (['1 calm', '2 mild', '3 angry'], ['1', '2', '3']),
+        (['calm', 'mild', 'angry'], ['0', '1', '2']),
+        (['0 none', '5 some', '10 lots'], ['0', '5', '10']),
+        ([' 1 calm', ' 2 angry'], ['1', '2']),
+    ],
+    ids=['numbered', 'unnumbered', 'two-digit', 'leading-space'],
+)
+def test_score_levels_key_and_name_their_own_level(criteria: list[str], order: list[str]) -> None:
+    from evaluatorq.insights.models import LabelSpec, label_level_text, label_order, score_level_clash
+
+    spec = LabelSpec(name='level', kind='score', instructions='Rate it.', criteria=criteria)
+
+    assert label_order(spec) == order
+    assert [label_level_text(spec, key=key) for key in order] == criteria
+    assert label_level_text(spec, key='99') is None
+    assert score_level_clash(spec) is None
+
+
+@pytest.mark.parametrize(
+    'criteria',
+    [['1 low', 'mid', '3 high'], ['1 low', '1 lower', '3 high']],
+    ids=['mixed-numbering', 'repeated-number'],
+)
+def test_runs_refuse_score_labels_whose_levels_share_a_key(criteria: list[str]) -> None:
+    from evaluatorq.insights.models import LabelSpec, score_level_clash
+    from evaluatorq.insights.pipeline import _label_specs
+
+    spec = LabelSpec(name='level', kind='score', instructions='Rate it.', criteria=criteria)
+
+    assert score_level_clash(spec) is not None
+    with pytest.raises(ValueError, match="score label 'level' counts more than one level under 1"):
+        _label_specs([spec], [])
