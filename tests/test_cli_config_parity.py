@@ -178,13 +178,20 @@ def test_conflicting_simulation_alias_names_fail_validation(
 
 
 def _explicit_context(param: str, value: str) -> typer.Context:
-    import click
+    flag = f'--{param.replace("_", "-")}'
 
-    option = click.Option([f'--{param.replace("_", "-")}'])
-    command = click.Command('test', params=[option])
-    ctx = typer.Context(command)
-    command.parse_args(ctx, [option.opts[0], value])
-    return ctx
+    def run(**_: Any) -> None:
+        """Stand-in command: only its option parsing matters."""
+
+    # The parameter name is dynamic, so the signature is set by hand for typer to read.
+    run.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
+        [inspect.Parameter(param, inspect.Parameter.KEYWORD_ONLY, default=typer.Option(None, flag), annotation=str)]
+    )
+    run.__annotations__ = {param: str}
+    app = typer.Typer()
+    app.command()(run)
+    # Built through typer so the context is the class production passes (typer>=0.29 bundles its own click).
+    return typer.main.get_command(app).make_context('test', [flag, value])  # ty: ignore[invalid-return-type]
 
 
 @pytest.mark.parametrize('model', [SimulateCliConfig, GenerateAndSimulateCliConfig])
@@ -245,3 +252,20 @@ def test_explicit_empty_alias_name_is_not_replaced_by_the_default(
 ) -> None:
     config = model.model_validate({'evaluation_name': ''})
     assert config.run_name == ''
+
+
+@pytest.mark.parametrize('model', [SimulateRunConfig, SimulateCliConfig, GenerateAndSimulateCliConfig])
+def test_a_simulation_config_still_takes_a_bool_save(model: type[BaseModel]) -> None:
+    import warnings
+
+    from pydantic import ValidationError
+
+    from evaluatorq.contracts import SaveMode
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        assert getattr(model.model_validate({'save': True}), 'save') == SaveMode.FINAL
+        assert getattr(model.model_validate({'save': False}), 'save') == SaveMode.NONE
+        assert getattr(model.model_validate({'save': 'final'}), 'save') == SaveMode.FINAL
+    with pytest.raises(ValidationError, match='only applies to red teaming'):
+        model.model_validate({'save': 'detail'})

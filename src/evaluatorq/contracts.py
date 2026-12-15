@@ -594,7 +594,8 @@ def _cache_counts(usage: Any) -> _CacheCounts:
         -----------------------------  ------------------------------------------------  ---------------
         input-side details object      input_tokens_details / prompt_tokens_details /    inclusive
         (Orq, OpenAI, langchain,       input_token_details: cached_tokens | cache_read,
-        the Anthropic adapter)         cache_creation_tokens, audio_tokens
+        the Anthropic adapter)         cache_creation_tokens | cache_write_tokens,
+                                       audio_tokens
         Codex CLI flat                 cached_input_tokens, cache_write_input_tokens     inclusive
         Vercel AI SDK camelCase        cachedInputTokens                                 inclusive
         native Anthropic flat          cache_read_input_tokens,                          exclusive
@@ -627,7 +628,12 @@ def _cache_counts(usage: Any) -> _CacheCounts:
     written_5m = _usage_detail_int(
         usage, tier_containers, ('cache_creation_5m_tokens', 'ephemeral_5m_input_tokens')
     ) or _usage_first_int(usage, ('cache_creation_5m_tokens',))
-    written_nested = _usage_detail_int(usage, _INPUT_DETAILS, ('cache_creation_tokens', 'cache_creation_input_tokens'))
+    # The three names are aliases for one count, and a gateway can keep a 0 under one beside the real
+    # count under another, so a first-present lookup would read the 0.
+    written_nested = max(
+        _usage_detail_int(usage, _INPUT_DETAILS, (key,))
+        for key in ('cache_creation_tokens', 'cache_creation_input_tokens', 'cache_write_tokens')
+    )
     bedrock_1h, bedrock_5m = _bedrock_cache_details(usage)
     written_1h = written_1h or bedrock_1h
     written_5m = written_5m or bedrock_5m
@@ -1788,12 +1794,26 @@ class ReportSection:
 # "all shared cross-surface data models in contracts.py" convention.
 
 
+class SaveMode(StrEnum):
+    """What a run writes to disk when it finishes.
+
+    ``red_team()`` defaults to ``FINAL`` and also accepts ``DETAIL``, which adds
+    its per-stage artifacts. ``evaluatorq()`` defaults to ``NONE`` and accepts
+    ``NONE`` or ``FINAL``: an experiment has no stage artifacts to write.
+    """
+
+    NONE = 'none'
+    FINAL = 'final'
+    DETAIL = 'detail'
+
+
 class ManifestSurface(StrEnum):
     """Which runner produced a manifest."""
 
     SIM = 'sim'
     REDTEAM = 'redteam'
     INSIGHTS = 'insights'
+    EXPERIMENT = 'experiment'
 
 
 class ManifestStatus(StrEnum):
@@ -1809,7 +1829,7 @@ class ManifestStatus(StrEnum):
 # populate — a typo here can't silently read back as 0.
 RUN_SUMMARY_TOTAL_KEY = 'total_results'
 
-RUN_SUMMARY_VERSION = 1
+RUN_SUMMARY_VERSION = 2
 """Format version of ``RunManifest.summary``, stamped by ``ManifestWriter.complete()``.
 
 **Bump this whenever a surface's ``manifest_summary()`` changes shape** (a key
@@ -1837,10 +1857,16 @@ class RunSummary(TypedDict, total=False):
     vulnerability_rate: float | None
     resistance_rate: float | None
     tested_agents: list[str]
+    attack_model: str | None
+    judge_models: list[str]
     # Sim extras
     mode: str
     target_kind: str
     scorer_averages: dict[str, float]
+    # Experiment extras (``scorer_averages`` above is shared with sim)
+    pass_rate: float | None
+    errored_rows: int
+    judge_tokens: int
 
 
 class StageRecord(BaseModel):

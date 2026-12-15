@@ -129,7 +129,7 @@ if __name__ == "__main__":
 
 ## Replay a previous run
 
-A saved run already holds the personas, scenarios, and first messages it used, so you can re-run it against a new target or new evaluators without exporting anything. The CLI saves each run to `.evaluatorq/sim-runs/` by default (`--no-save` skips it). From Python, pass `save=True` to `simulate()` to get the same file. List what is there with `eq sim runs`; its `File` column is the file name to pass below.
+A saved run already holds the personas, scenarios, and first messages it used, so you can re-run it against a new target or new evaluators without exporting anything. The CLI saves each run to `.evaluatorq/sim-runs/` by default (`--no-save` skips it). From Python, pass `save=SaveMode.FINAL` to `simulate()` to get the same file. List what is there with `eq sim runs`; its `File` column is the file name to pass below.
 
 Replay the most recent run, or pick a specific one:
 

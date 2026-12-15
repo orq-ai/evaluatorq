@@ -313,7 +313,7 @@ with llm_concurrency_limit(25):
     ...  # your asyncio.gather over run_classify calls
 ```
 
-`timeout_ms` is the deadline for **one attempt**, and it starts after the slot is acquired, so time spent queueing behind other requests never counts against it. The slot is held only around the request itself, so a retry's backoff sleep does not sit on one.
+`timeout_ms` is the deadline for **one attempt**, and it starts after the slot is acquired, so time spent queueing behind other requests never counts against it. The slot is held only around the request itself, so a retry's backoff sleep does not sit on one. evaluatorq's own classify callers (Insights labels and merges, the trace finder, and signals) use a 30-second `timeout_ms`. With CLI OAuth the `orq` process behind a `/decisions` call is also stopped after 30 seconds, whatever `timeout_ms` says.
 
 Because the wrapper above hands back the last outcome instead of raising, a row that failed arrives beside the rows that did not. Collect them by `error_kind` rather than catching exceptions — `[row for row, outcome in zip(rows, outcomes) if outcome.error_kind is not None]` is the retry-later list, and `gather` needs no `return_exceptions=True` to survive a provider failure.
 

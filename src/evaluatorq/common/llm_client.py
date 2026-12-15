@@ -25,6 +25,8 @@ so existing setups resolve as before; unset the other keys to use Claude directl
 from __future__ import annotations
 
 import contextlib
+import inspect
+import os
 import weakref
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, overload
@@ -310,7 +312,7 @@ def _resolve_anthropic_client(max_retries: int | None) -> ResolvedClient:
     try:
         from anthropic import DEFAULT_MAX_RETRIES, AsyncAnthropic
 
-        from evaluatorq.anthropic.client import wrap_anthropic_client
+        from evaluatorq.anthropic.client import AnthropicLLMClient
     except ModuleNotFoundError as exc:
         if exc.name != 'anthropic':
             raise
@@ -328,11 +330,19 @@ def _resolve_anthropic_client(max_retries: int | None) -> ResolvedClient:
         ) from exc
 
     retries = max_retries if max_retries is not None else DEFAULT_MAX_RETRIES
+    client_kwargs: dict[str, Any] = {'api_key': env_raw('ANTHROPIC_API_KEY'), 'max_retries': retries}
+    # SDK 2.x exports its own `anthropic.messages.create` span with token usage under evaluatorq's `chat <model>` span,
+    # which would count every call's tokens twice. SDK 0.x has no such option and no such span. An explicit option makes
+    # the SDK ignore every ANTHROPIC_OPEN_TELEMETRY* variable, so a user who set one keeps their own spans.
+    sdk_telemetry_configured = any(name.startswith('ANTHROPIC_OPEN_TELEMETRY') for name in os.environ)
+    if not sdk_telemetry_configured and 'open_telemetry' in inspect.signature(AsyncAnthropic.__init__).parameters:
+        client_kwargs['open_telemetry'] = False
     # The adapter is duck-typed as an `AsyncOpenAI` everywhere downstream.
     return ResolvedClient(
         client=cast(
             'AsyncOpenAI',
-            wrap_anthropic_client(AsyncAnthropic(api_key=env_raw('ANTHROPIC_API_KEY'), max_retries=retries)),
+            # Spans still on here are the user's own ANTHROPIC_OPEN_TELEMETRY* choice: no warning.
+            AnthropicLLMClient(AsyncAnthropic(**client_kwargs), _warn_sdk_spans=False),
         ),
         owned=True,
         routes_through_orq=False,

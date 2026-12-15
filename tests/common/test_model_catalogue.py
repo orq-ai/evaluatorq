@@ -613,11 +613,39 @@ async def test_oauth_client_loads_catalogue_without_ambient_api_key(monkeypatch:
     assert await pricing.models_by_provider(typing.cast(typing.Any, OAuthClient()), kind='chat', strict=True) == {
         'openai': ['openai/gpt-5-mini']
     }
+    # Within the minute the read is reused; after it (or a forget) it is fetched again.
+    assert await pricing.models_by_provider(typing.cast(typing.Any, OAuthClient()), kind='chat', strict=True) == {
+        'openai': ['openai/gpt-5-mini']
+    }
+    assert calls == ['oauth']
+    pricing.forget_catalogue()
     assert await pricing.models_by_provider(typing.cast(typing.Any, OAuthClient()), kind='chat', strict=True) == {
         'openai': ['openai/gpt-5.6-luna']
     }
     assert calls == ['oauth', 'oauth']
     assert pricing._catalogues == {}
+
+
+@pytest.mark.asyncio
+async def test_oauth_catalogue_lookup_expires_after_a_minute(monkeypatch: pytest.MonkeyPatch):
+    calls: list[str] = []
+    now = [1000.0]
+    monkeypatch.setattr(pricing.time, 'monotonic', lambda: now[0])
+
+    class OAuthClient:
+        base_url = 'https://oauth.example/v3/router'
+
+        async def get_model_catalogue(self) -> list[dict[str, str]]:
+            calls.append('oauth')
+            return [{'model_id': 'gpt-5-mini', 'provider': 'openai', 'model_type': 'chat'}]
+
+    client = typing.cast(typing.Any, OAuthClient())
+    assert await pricing.get_model_info('openai/gpt-5-mini', client) is not None
+    assert await pricing.get_model_info('openai/gpt-5-mini', client) is not None
+    assert calls == ['oauth']
+    now[0] += pricing._OAUTH_CARDS_TTL_S + 1
+    assert await pricing.get_model_info('openai/gpt-5-mini', client) is not None
+    assert calls == ['oauth', 'oauth']
 
 
 @pytest.mark.asyncio

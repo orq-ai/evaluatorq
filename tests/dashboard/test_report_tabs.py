@@ -1148,6 +1148,34 @@ def test_rt_attacks_rows_are_details(rt_report_multi):
     assert 'source' in html.lower()  # kept source_distribution renders below the table
 
 
+def test_rt_config_shows_recorded_models_and_settings(rt_report_single):
+    """RES-1964: the Config tab lists the models the run called and its limits; old runs show no panel."""
+    from evaluatorq.dashboard.report_tabs import _rt_by_kind, _rt_config
+    from evaluatorq.redteam.contracts import DatasetIdentity, ModelSetting, RunSettings
+
+    assert 'Models and settings' not in _rt_config(_rt_by_kind(rt_report_single), rt_report_single)
+
+    report = rt_report_single.model_copy(
+        update={
+            'workspace_key': 'acme-ws',
+            'run_settings': RunSettings(
+                evaluatorq_version='9.9.9',
+                models=[
+                    ModelSetting(role='attacker', model='acme/attacker-x', source='LLMConfig.attacker.model', seed=7),
+                    ModelSetting(role='judge', model='acme/judge-y', source='LLMConfig.evaluator.judges[0]'),
+                ],
+                max_dynamic_datapoints=4,
+                dataset=DatasetIdentity(source='local.json', revision='abc123'),
+            ),
+        }
+    )
+    html = _rt_config(_rt_by_kind(report), report)
+
+    assert 'Models and settings' in html
+    for text in ('acme/attacker-x', 'acme/judge-y', 'seed 7', '9.9.9', 'abc123', 'acme-ws', 'Max dynamic datapoints'):
+        assert text in html
+
+
 def test_rt_config_has_metagrid_and_jury(rt_report_multi):
     # rt_report_multi fixture must set summary.jury_reliability so the block renders.
     from evaluatorq.dashboard.report_tabs import _rt_by_kind, _rt_config

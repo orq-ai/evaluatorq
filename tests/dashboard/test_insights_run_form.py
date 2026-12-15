@@ -464,6 +464,30 @@ def _finder_export(matched: list[str]) -> RunExport:
     )
 
 
+def test_start_answers_the_run_form_script_with_the_run_url(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The script asks for JSON so the run page loads once, instead of fetch following a redirect and the page loading again."""
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    client = TestClient(build_app())
+    from evaluatorq.dashboard.auth import DashboardAuth
+
+    with (
+        patch(
+            'evaluatorq.dashboard.insights_routes.selected_dashboard_auth',
+            return_value=DashboardAuth('environment', 'key', 'https://my.orq.ai'),
+        ),
+        patch('evaluatorq.dashboard.insights_routes.launch_insights', return_value='run 9'),
+    ):
+        response = client.post(
+            '/insights/runs',
+            data={'csrf': _token(client), 'source': 'orq', 'labels': 'made_errors'},
+            headers={'Accept': 'application/json'},
+            follow_redirects=False,
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {'url': '/insights/run%209'}
+
+
 def test_start_launches_the_spec_built_from_the_submitted_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
     client = TestClient(build_app())

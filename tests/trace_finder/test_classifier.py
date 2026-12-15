@@ -164,7 +164,7 @@ async def test_build_classifier_evaluator_passes_exact_question_and_state(
     expected = {'choice': 'frustrated', 'noul': True, 'score': 1.0}[kind]
     assert result.value == {'d0': expected}
     assert calls[0]['model'] == 'typesafe/jev-latest'
-    assert calls[0]['cfg'].timeout_ms == 90_000
+    assert calls[0]['cfg'].timeout_ms == 30_000
 
     assert calls[0]['state'] == _projection().payload
     assert calls[0]['questions'] == {'d0': compiled.task}

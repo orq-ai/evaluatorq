@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from evaluatorq.common.judge import JudgeOutcome, judge_error_payload, run_classify_judges
+from evaluatorq.common.judge import CLASSIFY_TIMEOUT_MS, JudgeOutcome, judge_error_payload, run_classify_judges
 from evaluatorq.common.jury import no_verdict_message
 from evaluatorq.common.llm_call import classify_request_body
 from evaluatorq.common.model_input import effective_trace_input_chars, fit_classifier_input
@@ -63,7 +63,7 @@ def build_classifier_evaluator(
 
     questions = classifier_questions(dimensions) if question_payloads is None else question_payloads
     input_cap = global_char_cap if global_char_cap is not None else effective_trace_input_chars()
-    cfg = LLMCallConfig(model=model, timeout_ms=90_000)
+    cfg = LLMCallConfig(model=model, timeout_ms=CLASSIFY_TIMEOUT_MS)
 
     async def score(params: ScorerParameter) -> EvaluationResult:
         trace_id = str(params['data'].inputs.get('trace_id') or '')

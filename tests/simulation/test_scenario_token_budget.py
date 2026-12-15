@@ -47,7 +47,7 @@ class _CapturingResponses:
         output_text = json.dumps({name: [] for name in schema['properties']})
         content = SimpleNamespace(type='output_text', text=output_text, annotations=[])
         content.to_dict = lambda: {'type': content.type, 'text': content.text, 'annotations': content.annotations}
-        output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed')
+        output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed', phase=None)
         output.to_dict = lambda: {
             'type': output.type,
             'role': output.role,

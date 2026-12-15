@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import json
 import os
@@ -930,6 +931,25 @@ def test_wizard_accepts_local_snapshot_and_rejects_raw_sessions(tmp_path: Path) 
     path.write_text('[{"session_id": "one", "thread": []}]', encoding='utf-8')
     with pytest.raises(ValidationError, match='valid local trace snapshot'):
         InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
+
+
+def test_wizard_reads_an_unchanged_snapshot_once(tmp_path: Path) -> None:
+    """Continue, the estimate and Start each validate the spec; an unchanged file is parsed only the first time."""
+    import os
+
+    from evaluatorq.trace_finder.models import Snapshot
+
+    path = tmp_path / 'traces.json'
+    path.write_text(Snapshot(traces=(make_trace('local'),)).model_dump_json(), encoding='utf-8')
+    with patch.object(Snapshot, 'model_validate_json', wraps=Snapshot.model_validate_json) as parse:
+        InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
+        InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
+        assert parse.call_count == 1
+        path.write_text(Snapshot(traces=()).model_dump_json(), encoding='utf-8')
+        os.utime(path, ns=(1, 1))
+        with pytest.raises(ValidationError, match='contains no traces'):
+            InsightsLaunchSpec(source='snapshot', snapshot_path=str(path))
+        assert parse.call_count == 2
 
 
 def test_wizard_accepts_documents_only_snapshot(tmp_path: Path) -> None:
@@ -2618,3 +2638,106 @@ def test_chosen_models_reach_insights_and_blank_ones_keep_the_pipeline_default(
     assert 'classifier_model' not in seen
     assert 'compiler_model' not in seen
 
+
+
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='needs POSIX process groups')
+def test_cancel_button_stops_a_hung_worker_and_its_children(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import subprocess
+    import sys
+    import time
+
+    from evaluatorq.dashboard.insights_launch import _worker_process_identity, _write_worker_state, worker_state_path
+
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    runs_dir = tmp_path / 'insights-runs'
+    writer = start_manifest(run_id='hung-run', surface='insights', run_name='Hung run', runs_dir=runs_dir)
+    writer.start_stage('label')
+    # A worker in its own session stuck on a child that, like a real `orq` call, sits in a session of its own.
+    worker_script = (
+        'import subprocess, sys\n'
+        'from evaluatorq.common import cli_oauth\n'
+        'from evaluatorq.dashboard.insights_worker import _install_cancel_handler\n'
+        '_install_cancel_handler()\n'
+        'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)\n'
+        'cli_oauth._LIVE_ORQ_GROUPS.add(child.pid)\n'
+        'print(child.pid, flush=True)\n'
+        'child.wait()\n'
+    )
+    worker = subprocess.Popen([sys.executable, '-c', worker_script], start_new_session=True, stdout=subprocess.PIPE, text=True)
+    assert worker.stdout is not None
+    child_pid = int(worker.stdout.readline())
+    try:
+        state_path = worker_state_path(runs_dir, 'hung-run')
+        _write_worker_state(
+            state_path,
+            {
+                'pid': worker.pid,
+                'process_identity': _worker_process_identity(worker.pid),
+                'heartbeat_at': time.time(),
+                'snapshot_path': None,
+            },
+        )
+        client = TestClient(build_app())
+        page = client.get('/insights/hung-run')
+        assert 'Cancel run' in page.text
+        assert '<div class="app-actions"><form method="post" action="/insights/' in page.text, 'Cancel run sits in the topbar'
+        token = re.search(r'name="csrf" value="([^"]+)"', page.text)
+        assert token is not None
+
+        response = client.post('/insights/hung-run/cancel', data={'csrf': token.group(1)}, follow_redirects=False)
+
+        assert response.status_code == 303
+        assert worker.wait(timeout=5) is not None
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            pytest.fail('the detached `orq` stand-in outlived the cancelled worker')
+        manifest = list_manifests(runs_dir)[0]
+        assert manifest.status.value == 'cancelled'
+        assert [stage.status.value for stage in manifest.stages] == ['cancelled']
+        assert not state_path.exists()
+        cancelled_page = client.get('/insights/hung-run').text
+        assert 'was cancelled' in cancelled_page
+        assert 'Cancel run' not in cancelled_page
+    finally:
+        if worker.poll() is None:
+            os.killpg(worker.pid, 9)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child_pid, 9)
+
+
+def test_cancel_never_signals_a_reused_pid(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from evaluatorq.dashboard import insights_launch
+    from evaluatorq.dashboard.insights_launch import _write_worker_state, worker_state_path
+
+    runs_dir = tmp_path / 'runs'
+    start_manifest(run_id='gone-worker', surface='insights', run_name='demo', runs_dir=runs_dir)
+    _write_worker_state(
+        worker_state_path(runs_dir, 'gone-worker'),
+        {'pid': 12345, 'process_identity': 'linux:100', 'heartbeat_at': 0, 'snapshot_path': None},
+    )
+    signalled: list[int] = []
+    monkeypatch.setattr(insights_launch, '_read_worker_process_identity', lambda _pid: ('linux:200', False))
+    monkeypatch.setattr(insights_launch.os, 'killpg', lambda pid, _sig: signalled.append(pid), raising=False)
+    monkeypatch.setattr(insights_launch.os, 'kill', lambda pid, _sig: signalled.append(pid))
+
+    assert insights_launch.cancel_insights_run(runs_dir, 'gone-worker')
+    assert signalled == []
+    assert list_manifests(runs_dir)[0].status.value == 'cancelled'
+    assert not insights_launch.cancel_insights_run(runs_dir, 'gone-worker')
+
+
+def test_cancel_rejects_a_post_without_the_form_token(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv('EVALUATORQ_DIR', str(tmp_path))
+    runs_dir = tmp_path / 'insights-runs'
+    start_manifest(run_id='kept-run', surface='insights', run_name='demo', runs_dir=runs_dir)
+
+    response = TestClient(build_app()).post('/insights/kept-run/cancel', data={}, follow_redirects=False)
+
+    assert response.status_code == 403
+    assert list_manifests(runs_dir)[0].status.value == 'running'

@@ -1056,3 +1056,45 @@ async def test_classifier_uses_decision_state_only_for_the_jev_family_and_the_co
         assert isinstance(state, str)
         for phrase in ('REQUEST-START', '#1 tool input search (call 1.1): ', 'middle-input', 'MIDDLE-RESULT', 'FINAL-ANSWER'):
             assert phrase in state
+
+
+@pytest.mark.asyncio
+async def test_label_resends_a_smaller_state_when_the_router_reports_too_many_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A decision state fitted to the character cap can still exceed the token limit; one smaller resend."""
+    from evaluatorq.common.model_input import serialized_chars
+
+    sizes: list[int] = []
+
+    async def fake_run_classify(
+        *, client: Any, model: str, cfg: Any, request: ClassifyRequest, **_: Any
+    ) -> ClassifyOutcome:
+        sizes.append(serialized_chars(request.state))
+        if len(sizes) == 1:
+            return ClassifyOutcome(
+                error_kind=JudgeError.API_STATUS,
+                error_message='Error code: 400 - {\'error\': {\'message\': \'{"error_type":"max_tokens_exceeded"}\'}}',
+                error_exc=_api_status_error(400),
+            )
+        return ClassifyOutcome(
+            response=ClassifyResponse(answers={'sentiment': ClassifyAnswer(type='choice', choice='positive')})
+        )
+
+    monkeypatch.setattr('evaluatorq.insights.labeling.run_classify', fake_run_classify)
+    long = make_trace('long').model_copy(
+        update={'messages': tuple({'role': 'user', 'content': f'{i} ' + 'x' * 4000} for i in range(40))}
+    )
+    model = 'typesafe/jev-latest'
+    results = await label_traces(
+        [long],
+        labels=[SENTIMENT],
+        compiled=None,
+        client=_client(),
+        model=model,
+        cfg=LLMCallConfig(model=model, retry_count=1),
+    )
+
+    assert len(sizes) == 2
+    assert sizes[1] <= sizes[0] * 0.8
+    assert results[0].error is None

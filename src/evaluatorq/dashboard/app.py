@@ -49,6 +49,7 @@ from evaluatorq.common.env_config import report as env_report
 from evaluatorq.common.llm_client import MissingLLMCredentialsError
 from evaluatorq.common.llm_errors import API_ERRORS, STATUS_ERRORS
 from evaluatorq.common.llm_errors import status_code as sdk_status_code
+from evaluatorq.common.model_catalogue import forget_catalogue
 from evaluatorq.common.orq_client import OrqProfile, close_orq_client, list_orq_profiles
 from evaluatorq.dashboard import library, metrics, model_choices, report_tabs
 from evaluatorq.dashboard.apply_ui import register_apply_routes
@@ -77,9 +78,11 @@ from evaluatorq.dashboard.trace_finder.routes import (
     register_finder_routes,
 )
 from evaluatorq.dashboard.trace_finder.sessions import TraceSessionMiddleware
+from evaluatorq.dashboard.ui_components import stylesheet_asset
 from evaluatorq.dashboard.view import (
     MODEL_FIELDS,
     SURFACE_LABELS,
+    experiment_overview_body,
     filter_fragment,
     landing_body,
     model_field_source,
@@ -87,12 +90,14 @@ from evaluatorq.dashboard.view import (
     oauth_session_field,
     pairwise_overview_body,
     redteam_overview_body,
+    remember_run_list,
     render_filter_form,
     report_actions,
     report_back_link,
     report_broken,
     report_not_found,
     report_view_with_filters,
+    run_list_params,
     run_paging,
     runs_screen_body,
     search_results,
@@ -204,7 +209,7 @@ def _roots(req: Request) -> list[Path] | None:
     return roots
 
 
-def _index(req: Request) -> NotStr:
+def _index(req: Request) -> NotStr | Response:
     roots = _roots(req)
     surface = req.query_params.get('surface') or None
     if surface is None:
@@ -214,17 +219,20 @@ def _index(req: Request) -> NotStr:
     # Simulation, red team and pairwise share the overview layout with surface-specific
     # metrics. Unknown surfaces fall through to an empty run-list screen.
     label = SURFACE_LABELS.get(surface, 'Reports')
-    pg, per_pg = run_paging(req.query_params)
+    pg, per_pg = run_paging(run_list_params(req.query_params, cookies=req.cookies))
     if surface == 'sim':
         body = sim_overview_body(metrics.sim_overview(roots, page=pg, per_page=per_pg))
     elif surface == 'redteam':
         body = redteam_overview_body(metrics.redteam_overview(roots, page=pg, per_page=per_pg))
+    elif surface == 'experiment':
+        body = experiment_overview_body(metrics.experiment_overview(roots, page=pg, per_page=per_pg))
     elif surface == 'pairwise':
         body = pairwise_overview_body(metrics.pairwise_overview(roots, page=pg, per_page=per_pg))
     else:
         rows = [r for r in metrics.run_rows(roots) if r.surface == surface]
         body = runs_screen_body(rows, surface)
-    return NotStr(page(label, body, active_surface=surface))
+    response = Response(page(label, body, active_surface=surface), media_type='text/html')
+    return remember_run_list(response, req.query_params, cookies=req.cookies)
 
 
 def _dashboard_css(v: str = '') -> Response:
@@ -685,6 +693,9 @@ async def _save_settings(req: Request) -> Response | NotStr:  # noqa: C901
             return JSONResponse({'errors': {'form': message}}, status_code=422)
         body = settings_body(_settings_config(roots), values, errors={'form': message}, profiles=profiles)
         return Response(page('Settings', body, active_nav='settings'), status_code=422, media_type='text/html')
+    if auth_group_requested:
+        # A CLI sign-in keeps its model catalogue for a minute; a new account or scope must not read the old one.
+        forget_catalogue()
     async with req.app.state.finder_store_lock:
         req.app.state.finder_profile = selected_profile
         if settings.orq_auth_method == 'cli_profile' and req.app.state.finder_profile is None:
@@ -940,6 +951,8 @@ def _report_view(rid: str, req: Request) -> NotStr | Response:
         active_surface=surface,
         actions_html=report_actions(rid),
         back_html=back_link,
+        # The experiment report reads like the Insights page: headline rows and the filter bar come from review-kit.css.
+        head_html=stylesheet_asset(filename='review-kit.css') if surface == 'experiment' else '',
     )
     return NotStr(html)
 

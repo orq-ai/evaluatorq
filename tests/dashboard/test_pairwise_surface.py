@@ -591,7 +591,7 @@ def test_run_list_uses_the_shared_run_overview(client: tuple[TestClient, str]) -
     c, rid = client
     html = c.get('/?surface=pairwise').text
     assert 'class="dash-wrap run-overview pairwise-overview"' in html
-    assert '<span>Compared</span><span>Called</span><span>Called rate</span><span>Pairs</span>' in html
+    assert '<span>Compared</span><span>Status</span><span>Called</span><span>Called rate</span><span>Pairs</span>' in html
     assert f'href="/r/{rid}"' in html
     assert 'prompt-v2<span class="rg-vs">vs</span>prompt-v3' in html
     assert '>3/4</span>' in html  # one of the four comparisons was inconclusive
@@ -634,7 +634,7 @@ def test_pairwise_type_cell_has_a_glyph(client: tuple[TestClient, str]) -> None:
 def test_empty_landing_names_pairwise(tmp_path: Path) -> None:
     c = TestClient(build_app(roots=[tmp_path]), raise_server_exceptions=True)
     r = c.get('/')
-    assert 'Run a red team, simulation, or pairwise job to generate reports.' in r.text
+    assert 'Run a red team, simulation, pairwise or saved evaluatorq() job to generate reports.' in r.text
 
 
 def test_export_routes_all_succeed(client: tuple[TestClient, str]) -> None:

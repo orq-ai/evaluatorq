@@ -70,7 +70,7 @@ class _FakeResponses:
         output_text = parsed.model_dump_json()
         content = SimpleNamespace(type='output_text', text=output_text, annotations=[])
         content.to_dict = lambda: {'type': content.type, 'text': content.text, 'annotations': content.annotations}
-        output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed')
+        output = SimpleNamespace(type='message', role='assistant', content=[content], status='completed', phase=None)
         output.to_dict = lambda: {
             'type': output.type,
             'role': output.role,

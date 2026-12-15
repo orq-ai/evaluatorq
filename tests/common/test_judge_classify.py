@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import httpx
 import typing
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -88,7 +89,7 @@ def _client(*post_results: Any) -> Any:
 def _rate_limit() -> RateLimitError:
     return RateLimitError(
         'slow down',
-        response=typing.cast(typing.Any, SimpleNamespace(status_code=429, headers={}, request=None)),
+        response=httpx.Response(429, request=httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': 'slow down'}},
     )
 

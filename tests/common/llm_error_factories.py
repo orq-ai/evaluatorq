@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import anthropic
 import httpx
+import httpx2
 import openai
 
+# The OpenAI SDK is built on httpx and the Anthropic SDK on httpx2, and each checks the type it is handed.
 _REQUEST = httpx.Request('POST', 'https://example.test/v1')
+_ANTHROPIC_REQUEST = httpx2.Request('POST', 'https://example.test/v1')
 
 
 def _response(code: int) -> httpx.Response:
     return httpx.Response(code, request=_REQUEST)
+
+
+def _anthropic_response(code: int) -> httpx2.Response:
+    return httpx2.Response(code, request=_ANTHROPIC_REQUEST)
 
 
 def openai_status(code: int, message: str = 'boom') -> openai.APIStatusError:
@@ -20,7 +27,7 @@ def openai_status(code: int, message: str = 'boom') -> openai.APIStatusError:
 
 def anthropic_status(code: int, message: str = 'boom') -> anthropic.APIStatusError:
     cls = anthropic.BadRequestError if code == 400 else anthropic.APIStatusError
-    return cls(message, response=_response(code), body=None)
+    return cls(message, response=_anthropic_response(code), body=None)
 
 
 def openai_connection() -> openai.APIConnectionError:
@@ -28,7 +35,7 @@ def openai_connection() -> openai.APIConnectionError:
 
 
 def anthropic_connection() -> anthropic.APIConnectionError:
-    return anthropic.APIConnectionError(request=_REQUEST)
+    return anthropic.APIConnectionError(request=_ANTHROPIC_REQUEST)
 
 
 def openai_timeout() -> openai.APITimeoutError:
@@ -36,7 +43,7 @@ def openai_timeout() -> openai.APITimeoutError:
 
 
 def anthropic_timeout() -> anthropic.APITimeoutError:
-    return anthropic.APITimeoutError(request=_REQUEST)
+    return anthropic.APITimeoutError(request=_ANTHROPIC_REQUEST)
 
 
 STATUS_FACTORIES = [openai_status, anthropic_status]

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
@@ -25,6 +26,12 @@ from evaluatorq.common.env_config import DEFAULT_ORQ_BASE_URL
 
 # The Orq router route classify models are served on, shared with the executor that posts to it.
 DECISIONS_PATH = '/decisions'
+
+# Decision-model (`/decisions`) calls answer in seconds; every classify caller uses this ceiling.
+DECISIONS_TIMEOUT_S = 30.0
+# A hung `orq` child otherwise blocks a run forever while its worker stays alive and keeps
+# heartbeating, so the stale-run check never fires.
+CLI_CALL_TIMEOUT_S = 300.0
 
 # Environment credentials and profile selection override the CLI OAuth session.
 # Every OAuth call removes them so the CLI has one unambiguous auth source.
@@ -61,6 +68,29 @@ class OrqCLIError(RuntimeError):
         self.failure_kind = failure_kind or _infer_failure_kind(message)
 
 
+# Process groups of in-flight `orq` calls. Each call runs in its own session, so a signal to
+# the caller's group misses them; `kill_live_orq_groups` lets a cancelled worker stop them.
+_LIVE_ORQ_GROUPS: set[int] = set()
+
+
+def kill_live_orq_groups() -> None:
+    """SIGKILL every in-flight `orq` process group. Safe to call from a signal handler."""
+    if not hasattr(os, 'killpg'):
+        return
+    for pgid in tuple(_LIVE_ORQ_GROUPS):
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
+async def _kill_process_group(process: asyncio.subprocess.Process) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        if hasattr(os, 'killpg'):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:  # Windows has no process groups here; kill the direct child.
+            process.kill()
+    await asyncio.shield(process.wait())
+
+
 class _CLI:
     def __init__(self, *, server_url: str | None, workspace: str | None, project: str | None) -> None:
         binary = shutil.which('orq')
@@ -81,6 +111,7 @@ class _CLI:
         *,
         capture: tuple[str, str] | None = None,
         ignore_output: bool = False,
+        timeout_s: float = CLI_CALL_TIMEOUT_S,
     ) -> Any:
         # An explicit empty profile bypasses a globally selected API-key
         # profile and makes the CLI choose its saved OAuth session for the
@@ -104,13 +135,30 @@ class _CLI:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                # Own process group: the `orq` shim is node, which spawns the native binary, and
+                # killing only node on a timeout leaves that binary orphaned.
+                start_new_session=True,
             )
-            body = (
-                json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
-            )
-            stdout, stderr = await process.communicate(body)
         except OSError as exc:
             raise OrqCLIError(f'Could not start the orq CLI: {exc}') from exc
+        _LIVE_ORQ_GROUPS.add(process.pid)
+        body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode() if payload is not None else None
+        answered = False
+        try:
+            stdout, stderr = await asyncio.wait_for(process.communicate(body), timeout=timeout_s)
+            answered = True
+        except asyncio.TimeoutError as exc:
+            raise OrqCLIError(
+                f'The orq CLI did not answer within {timeout_s:.0f} s.', failure_kind='unavailable'
+            ) from exc
+        except OSError as exc:
+            raise OrqCLIError(f'Could not run the orq CLI: {exc}') from exc
+        finally:
+            # Also on an outer cancel (a caller's own timeout): a cancelled `communicate` leaves the child running.
+            # Kill even when `orq` itself exited: a descendant holding its pipes open is what kept us waiting.
+            if not answered:
+                await _kill_process_group(process)
+            _LIVE_ORQ_GROUPS.discard(process.pid)
         if process.returncode:
             detail = _safe_error(stderr.decode(errors='replace'))
             raise OrqCLIError(
@@ -308,7 +356,7 @@ class _LLMClient:
         # The CLI owns authentication. Caller headers may contain credentials,
         # and forwarding them in argv would expose them through process inspection.
         del options
-        result = await self._cli.call(args, _json_value(body))
+        result = await self._cli.call(args, _json_value(body), timeout_s=DECISIONS_TIMEOUT_S)
         if isinstance(result, dict) and 'body' in result and 'status' in result:
             return result['body']
         return result

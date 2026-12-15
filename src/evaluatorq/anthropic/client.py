@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,16 +12,64 @@ from loguru import logger
 from evaluatorq.anthropic.convert import build_messages_request, to_chat_completion, to_parsed_chat_completion
 from evaluatorq.anthropic.responses import build_responses_request, to_parsed_response, to_response
 from evaluatorq.common.llm_client import LLMConfigurationError
+from evaluatorq.tracing.setup import is_tracing_enabled
 
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 _PLATFORMS_WITHOUT_FALLBACKS = ('Bedrock', 'Vertex', 'Foundry')
+_SAMPLING_KEYS = ('temperature', 'top_p')
+"""Sampling parameters the Anthropic SDK dropped from ``messages.create`` in 2.0."""
 
 
 @dataclass
 class _RefusalLog:
-    """Whether the refusal warning was logged. One instance is shared by every clone `with_options` makes."""
+    """Which once-per-client warnings were logged. One instance is shared by every clone `with_options` makes."""
 
     logged: bool = False
+    sampling_logged: bool = False
+
+
+def _accepts_keyword(fn: Any, *, name: str) -> bool:
+    """True when ``fn`` takes ``name`` as a keyword, or any keyword; ``True`` when its signature cannot be read."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return True
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def _sdk_records_its_own_spans(client: Any) -> bool:
+    """True when ``client`` is an SDK 2.x client whose own OpenTelemetry spans are on; SDK 0.x has no such spans."""
+    options = getattr(client, 'open_telemetry', None)
+    if not isinstance(options, dict):
+        return False
+    traces = options.get('traces')
+    return isinstance(traces, dict) and traces.get('enabled') is True
+
+
+_SPAN_WARNED: weakref.WeakSet[Any] = weakref.WeakSet()
+"""SDK clients already warned about, so wrapping the same client again does not repeat the warning."""
+
+
+def _warn_if_sdk_records_its_own_spans(client: Any) -> None:
+    """Warn once per SDK client when evaluatorq traces and the client records a second LLM span of its own.
+
+    Without evaluatorq tracing there is no ``chat <model>`` span for the SDK's span to duplicate, so nothing is logged.
+    """
+    if not is_tracing_enabled() or not _sdk_records_its_own_spans(client):
+        return
+    try:
+        if client in _SPAN_WARNED:
+            return
+        _SPAN_WARNED.add(client)
+    except TypeError:  # not weak-referenceable: warn without remembering it
+        pass
+    logger.warning(
+        'This {} records its own OpenTelemetry span with token usage for every call, and evaluatorq already records '
+        "the same usage on its own 'chat <model>' span, so traces show a second LLM span and count those tokens "
+        'twice. Build the client with open_telemetry=False, or set ANTHROPIC_OPEN_TELEMETRY=false before creating it. '
+        'Shown once per client.',
+        type(client).__name__,
+    )
 
 
 class _Sender:
@@ -40,9 +89,13 @@ class _Sender:
                     f'Server-side fallbacks are available on the Claude API only, not on {platform} '
                     '(Amazon Bedrock, Google Vertex AI and Microsoft Foundry). Remove extra_kwargs={"fallbacks": ...} from the LLMCallConfig.'
                 )
-            message = await self._client.beta.messages.create(**request, betas=[FALLBACK_BETA])
+            create = self._client.beta.messages.create
+            request = self._without_unsupported_sampling(create, request=request)
+            message = await create(**request, betas=[FALLBACK_BETA])
         else:
-            message = await self._client.messages.create(**request)
+            create = self._client.messages.create
+            request = self._without_unsupported_sampling(create, request=request)
+            message = await create(**request)
         if message.stop_reason == 'refusal' and not self._refusal_log.logged:
             self._refusal_log.logged = True
             logger.warning(
@@ -51,6 +104,26 @@ class _Sender:
                 "on the role's LLMCallConfig (Claude API only)."
             )
         return message
+
+    def _without_unsupported_sampling(self, create: Any, *, request: dict[str, Any]) -> dict[str, Any]:
+        """Return ``request`` without the sampling keys ``create`` does not accept, warning once per client.
+
+        Anthropic SDK 2.x removed ``temperature`` and ``top_p`` from ``messages.create``, so passing them raises ``TypeError``. Older SDKs still take them and get them unchanged.
+        """
+        dropped = [key for key in _SAMPLING_KEYS if key in request and not _accepts_keyword(create, name=key)]
+        if not dropped:
+            return request
+        if not self._refusal_log.sampling_logged:
+            self._refusal_log.sampling_logged = True
+            logger.warning(
+                'Anthropic deprecated {} and the installed SDK no longer accepts them on messages.create, so the '
+                'Anthropic adapter left {} out of the request to {}; the model uses its own sampling defaults. '
+                'Shown once per client.',
+                ' and '.join(dropped),
+                ', '.join(f'{key}={request[key]!r}' for key in dropped),
+                request.get('model', 'the model'),
+            )
+        return {key: value for key, value in request.items() if key not in dropped}
 
 
 class _ChatCompletions:
@@ -117,7 +190,7 @@ class AnthropicLLMClient:
     evaluatorq_provider = 'anthropic'
     api_key = None
 
-    def __init__(self, client: Any, *, _refusal_log: _RefusalLog | None = None) -> None:
+    def __init__(self, client: Any, *, _refusal_log: _RefusalLog | None = None, _warn_sdk_spans: bool = True) -> None:
         if not hasattr(getattr(client, 'messages', None), 'create'):
             raise TypeError(
                 f'AnthropicLLMClient needs an Anthropic SDK client with messages.create, got {type(client).__name__}.'
@@ -128,6 +201,9 @@ class AnthropicLLMClient:
                 'Use AsyncAnthropic, AsyncAnthropicBedrock, AsyncAnthropicVertex or AsyncAnthropicFoundry.'
             )
         self._client = client
+        if _refusal_log is None and _warn_sdk_spans:
+            # A `with_options` clone shares its parent's log; only a newly wrapped client is checked.
+            _warn_if_sdk_records_its_own_spans(client)
         self._refusal_log = _refusal_log if _refusal_log is not None else _RefusalLog()
         sender = _Sender(client, self._refusal_log)
         self.chat = _Chat(sender)

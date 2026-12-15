@@ -237,8 +237,10 @@ def test_raw_httpx_client_error_is_not_retryable():
 
 def _anthropic_status_error(cls_name: str, status: int):
     anthropic = pytest.importorskip('anthropic')
-    request = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
-    response = httpx.Response(status, request=request)
+    import httpx2  # the Anthropic SDK's HTTP library; it rejects an httpx request
+
+    request = httpx2.Request('POST', 'https://api.anthropic.com/v1/messages')
+    response = httpx2.Response(status, request=request)
     return getattr(anthropic, cls_name)('boom', response=response, body=None)
 
 
@@ -248,7 +250,9 @@ def test_anthropic_rate_limit_error_is_retryable():
 
 def test_anthropic_connection_error_is_retryable():
     anthropic = pytest.importorskip('anthropic')
-    request = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
+    import httpx2  # the Anthropic SDK's HTTP library; it rejects an httpx request
+
+    request = httpx2.Request('POST', 'https://api.anthropic.com/v1/messages')
     assert _is_retryable_error(anthropic.APIConnectionError(request=request)) is True
 
 

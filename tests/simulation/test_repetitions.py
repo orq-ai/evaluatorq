@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from evaluatorq.contracts import SaveMode
 from evaluatorq.contracts import AgentResponse, AgentTarget
 from evaluatorq.simulation import generate_and_simulate, simulate
 from evaluatorq.simulation.contracts import (
@@ -376,7 +377,7 @@ async def test_a_saved_repeated_run_stores_the_cases_once_and_replays_with_its_c
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    await _run(datapoints=[_case('a'), _case('b')], repetitions=3, save=True)
+    await _run(datapoints=[_case('a'), _case('b')], repetitions=3, save=SaveMode.FINAL)
 
     runs_dir = get_sim_runs_dir()
     saved = json.loads(next(runs_dir.glob('*.json')).read_text(encoding='utf-8'))
@@ -407,7 +408,7 @@ async def test_a_run_saved_by_1_97_0_with_trial_index_still_loads_and_replays(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    await _run(datapoints=[_case('a')], repetitions=2, save=True)
+    await _run(datapoints=[_case('a')], repetitions=2, save=SaveMode.FINAL)
     path = next(get_sim_runs_dir().glob('*.json'))
     # Rewrite the saved run into the 1.97.0 shape: `trial_index` and `#t<index>` ids.
     legacy = path.read_text(encoding='utf-8').replace('"repetition_index"', '"trial_index"').replace('a#r', 'a#t')
@@ -477,15 +478,15 @@ def test_the_dashboard_heatmap_shows_n_only_where_a_cell_averages_several_conver
 
 
 def test_the_cli_offers_the_option_on_both_commands() -> None:
-    import click
     import typer
+    import typer.core
     from typer.testing import CliRunner
 
     from evaluatorq.simulation.cli import app as sim_app
 
     # Read the option from the command definition: help text is styled differently per terminal.
     group = typer.main.get_command(sim_app)
-    assert isinstance(group, click.Group)
+    assert isinstance(group, typer.core.TyperGroup)  # not click.Group: Typer 0.29+ vendors its own click
     for command in ('run', 'simulate'):
         options = {opt for param in group.commands[command].params for opt in param.opts}
         assert '--repetitions' in options

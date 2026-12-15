@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sys
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -22,6 +25,7 @@ class _Process:
         self.stderr = stderr.encode()
         self.returncode = returncode
         self.stdin = None
+        self.pid = -1
         self.received: bytes | None = None
 
     async def communicate(self, body: bytes | None) -> tuple[bytes, bytes]:
@@ -386,3 +390,91 @@ async def test_cli_errors_redact_credential_shaped_text(monkeypatch: Any) -> Non
 
     with pytest.raises(cli_oauth.OrqCLIError, match=r'Bearer \[redacted\]'):
         await llm.embeddings.create(model='openai/text-embedding-3-small', input='hello')
+
+
+def _hanging_orq(tmp_path: Any) -> tuple[Any, Any]:
+    """A stand-in for the node `orq` shim: it starts a grandchild (the native binary) and hangs."""
+    pid_file = tmp_path / 'grandchild.pid'
+    fake = tmp_path / 'orq'
+    fake.write_text(
+        f'#!{sys.executable}\n'
+        'import subprocess, sys, time\n'
+        f'child = subprocess.Popen([{sys.executable!r}, "-c", "import time; time.sleep(60)"])\n'
+        f'open({str(pid_file)!r}, "w").write(str(child.pid))\n'
+        'time.sleep(60)\n',
+        encoding='utf-8',
+    )
+    fake.chmod(0o755)
+    return fake, pid_file
+
+
+async def _assert_gone(pid_file: Any) -> None:
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text(encoding='utf-8'):
+            break
+        await asyncio.sleep(0.02)
+    grandchild = int(pid_file.read_text(encoding='utf-8'))
+    for _ in range(50):
+        try:
+            os.kill(grandchild, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.05)
+    os.kill(grandchild, 9)
+    pytest.fail('the orq grandchild survived')
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='needs POSIX process groups')
+async def test_cli_call_kills_a_hung_orq_and_its_children(monkeypatch: Any, tmp_path: Any) -> None:
+    fake, pid_file = _hanging_orq(tmp_path)
+    monkeypatch.setattr(cli_oauth.shutil, 'which', lambda _: str(fake))
+    cli = cli_oauth._CLI(server_url=None, workspace=None, project=None)
+
+    with pytest.raises(cli_oauth.OrqCLIError, match='did not answer within 1 s') as caught:
+        await cli.call(['request', 'GET', '/v2/models'], timeout_s=1.0)
+    assert caught.value.failure_kind == 'unavailable'
+    await _assert_gone(pid_file)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='needs POSIX process groups')
+async def test_a_caller_timeout_also_kills_the_orq_process(monkeypatch: Any, tmp_path: Any) -> None:
+    fake, pid_file = _hanging_orq(tmp_path)
+    monkeypatch.setattr(cli_oauth.shutil, 'which', lambda _: str(fake))
+    cli = cli_oauth._CLI(server_url=None, workspace=None, project=None)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(cli.call(['request', 'GET', '/v2/models']), timeout=1.0)
+    await _assert_gone(pid_file)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, 'killpg'), reason='needs POSIX process groups')
+async def test_a_timeout_kills_a_grandchild_holding_the_pipes_after_orq_exited(monkeypatch: Any, tmp_path: Any) -> None:
+    fake, pid_file = _hanging_orq(tmp_path)
+    # `orq` itself exits at once; the grandchild inherits stdout and keeps `communicate` waiting.
+    fake.write_text(fake.read_text(encoding='utf-8').replace('time.sleep(60)\n', 'sys.exit(0)\n'), encoding='utf-8')
+    monkeypatch.setattr(cli_oauth.shutil, 'which', lambda _: str(fake))
+    cli = cli_oauth._CLI(server_url=None, workspace=None, project=None)
+
+    with pytest.raises(cli_oauth.OrqCLIError, match='did not answer within 1 s'):
+        await cli.call(['request', 'GET', '/v2/models'], timeout_s=1.0)
+    await _assert_gone(pid_file)
+    assert not cli_oauth._LIVE_ORQ_GROUPS
+
+
+@pytest.mark.asyncio
+async def test_cli_decisions_call_uses_the_decision_model_timeout(monkeypatch: Any) -> None:
+    seen: dict[str, Any] = {}
+
+    async def fake_call(self: Any, args: list[str], payload: Any = None, **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return {'body': {'answers': {}}, 'status': 200}
+
+    monkeypatch.setattr(cli_oauth.shutil, 'which', lambda _: '/usr/local/bin/orq')
+    monkeypatch.setattr(cli_oauth._CLI, 'call', fake_call)
+    _, llm = cli_oauth.build_cli_oauth_clients('https://my.orq.ai')
+    await llm.post(cli_oauth.DECISIONS_PATH, body={'questions': {}})
+
+    assert seen['timeout_s'] == 30.0

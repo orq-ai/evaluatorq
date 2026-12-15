@@ -1154,6 +1154,8 @@ def _row(manifest: Any, report_path: Path | None) -> dict[str, Any] | None:
             'tested_agents': summary.get('tested_agents', []),
             'total_attacks': summary.get('total_attacks', summary.get('total_results')),
             'vulnerability_rate': summary.get('vulnerability_rate'),
+            'attack_model': summary.get('attack_model'),
+            'judge_models': summary.get('judge_models', []),
             'file': report_path.name if report_path is not None else None,
             # Which summary shape these stats came from; None on a legacy row
             # built by reading the report itself (see RUN_SUMMARY_VERSION).
@@ -1180,9 +1182,25 @@ def _row(manifest: Any, report_path: Path | None) -> dict[str, Any] | None:
         'tested_agents': data.get('tested_agents', []),
         'total_attacks': summary.get('total_attacks', data.get('total_results')),
         'vulnerability_rate': summary.get('vulnerability_rate'),
+        **_report_models(data.get('run_settings')),
         'file': report_path.name,
         'summary_version': None,  # read from the report, not from a stored summary
     }
+
+
+def _report_models(settings: Any) -> dict[str, Any]:
+    """Attacker and judges from a saved report's ``run_settings``; blank for reports saved before RES-1964."""
+    from pydantic import ValidationError
+
+    from evaluatorq.redteam.contracts import RunSettings
+
+    try:
+        parsed = RunSettings.model_validate(settings) if settings is not None else None
+    except ValidationError:
+        parsed = None
+    if parsed is None:
+        return {'attack_model': None, 'judge_models': []}
+    return {'attack_model': parsed.model_for('attacker'), 'judge_models': parsed.models_for('judge')}
 
 
 def _fmt_created(created: Any) -> str:
@@ -1308,6 +1326,8 @@ def runs(
         table.add_column('Targets', style='white')
         table.add_column('Attacks', style='white', justify='right')
         table.add_column('ASR', style='white', justify='right')
+        table.add_column('Attacker', style='white')
+        table.add_column('Judges', style='white')
         table.add_column('File', style='dim')
 
         for row in rows:
@@ -1320,6 +1340,8 @@ def runs(
                 ', '.join(agents) if agents else '—',
                 str(row.get('total_attacks') if row.get('total_attacks') is not None else '—'),
                 _fmt_asr(row.get('vulnerability_rate')),
+                str(row.get('attack_model') or '—'),
+                ', '.join(row.get('judge_models') or []) or '—',
                 str(row.get('file') or '—'),
             )
 

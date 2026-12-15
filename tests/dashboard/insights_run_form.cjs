@@ -16,8 +16,16 @@ const FACET_MARKUP = '<div class="finder-controls"><span class="addwrap"><div cl
   + '<label><input form="insights-new-form" type="checkbox" name="facet_agent_name" value="support-bot"><span>support-bot</span></label>'
   + '</div></span></div>';
 
-function response(body, {status = 200, redirected = false, url = ''} = {}) {
-  return {ok: status < 400, status, redirected, url, text: async () => body, json: async () => JSON.parse(body)};
+function response(body, {status = 200, redirected = false, url = '', contentType = 'text/html'} = {}) {
+  return {
+    ok: status < 400, status, redirected, url,
+    headers: {get: name => (name.toLowerCase() === 'content-type' ? contentType : null)},
+    text: async () => body, json: async () => JSON.parse(body),
+  };
+}
+
+function started(url) {
+  return response(JSON.stringify({url}), {contentType: 'application/json'});
 }
 
 function boot(handlers) {
@@ -407,7 +415,17 @@ async function main() {
   {
     const app = boot({
       ...baseHandlers(),
-      '/insights/runs': () => response('', {status: 200, redirected: true, url: '/insights/run-1'}),
+      '/insights/runs': (url, options) => {
+        const form = app.form;
+        assert.equal(form.getAttribute('aria-busy'), 'true', 'the dialog shows it is starting before the server answers');
+        assert.equal(form.querySelector('[data-irf-start]').textContent, 'Starting run…');
+        assert.equal(form.querySelector('[data-irf-back]').disabled, true);
+        assert.equal(options.headers.Accept, 'application/json');
+        const estimates = app.calls.filter(call => call.url.startsWith('/insights/new/plan'));
+        assert.ok(estimates.length > 0);
+        assert.ok(estimates.every(call => call.options.signal.aborted), 'Start drops every estimate request in flight');
+        return started('/insights/run-1');
+      },
     });
     await tick();
     app.form.querySelector('[data-irf-next]').click();
@@ -478,7 +496,7 @@ async function main() {
       '/insights/sessions/snapshot': () => response(
         JSON.stringify({path: '/runs/.uploads/snapshot-7.json', n_sessions: 2, bytes: 1234, failed: []}), {status: 201}),
       '/insights/snapshot-preview': () => response('<p>2 of 2 traces fit.</p>'),
-      '/insights/runs': () => response('', {status: 200, redirected: true, url: '/insights/run-2'}),
+      '/insights/runs': () => started('/insights/run-2'),
     });
     await tick();
     const rows = () => app.form.querySelectorAll('input[name="session"]');

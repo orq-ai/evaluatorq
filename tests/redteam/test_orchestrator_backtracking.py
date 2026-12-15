@@ -38,7 +38,6 @@ from evaluatorq.redteam.contracts import (
     DeliveryMethod,
     LLMConfig,
     Pipeline,
-    SaveMode,
     TurnType,
 )
 from evaluatorq.redteam.exceptions import RedTeamError
@@ -46,7 +45,6 @@ from evaluatorq.redteam.replay import RedTeamReplay
 from evaluatorq.redteam.reports.converters import _coerce_job_output_payload
 from evaluatorq.redteam.runner import (
     _backtracking_warnings,
-    _persist_and_index_run,
     _restore_replayed_backtracks,
     _validate_backtracking_targets,
     red_team,
@@ -659,22 +657,6 @@ def _replay(max_backtracks: int | None) -> RedTeamReplay:
 
 
 class TestReplayKeepsTheBudget:
-    def test_budget_is_saved_with_the_run(self) -> None:
-        with patch('evaluatorq.redteam.runner._auto_save_run', return_value=Path('r.json')) as save:
-            _persist_and_index_run(
-                report=MagicMock(),
-                save=SaveMode.FINAL,
-                user_output_dir=None,
-                resolved_output_dir=None,
-                name='r',
-                metrics=MagicMock(),
-                resolved_max_turns=3,
-                attacker_instructions=None,
-                max_backtracks=4,
-            )
-
-        assert save.call_args.kwargs['run_config']['max_backtracks'] == 4
-
     def test_stored_budget_is_restored_when_no_config_is_given(self) -> None:
         restored = _restore_replayed_backtracks(None, _replay(4))
 

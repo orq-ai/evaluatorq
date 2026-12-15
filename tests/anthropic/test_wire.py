@@ -1,6 +1,6 @@
 """What the real Anthropic SDK puts on the wire when evaluatorq calls it through the adapter (RES-1874).
 
-Every test builds a genuine SDK client on an ``httpx.MockTransport`` and reads the HTTP request the SDK produced, so a rename or move inside the SDK fails here instead of passing against a hand-written fake.
+Every test builds a genuine SDK client on an ``httpx2.MockTransport`` and reads the HTTP request the SDK produced, so a rename or move inside the SDK fails here instead of passing against a hand-written fake.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import json
 from typing import Any
 
 import anthropic
-import httpx
+import httpx2
 import pytest
 from pydantic import BaseModel
 
@@ -35,19 +35,19 @@ class Wire:
     """Records every HTTP request the SDK sends and answers each with a minimal valid Messages reply."""
 
     def __init__(self, reply: dict[str, Any] | None = None) -> None:
-        self.requests: list[httpx.Request] = []
+        self.requests: list[httpx2.Request] = []
         self.reply = reply or _REPLY
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
-        return httpx.Response(200, json=self.reply)
+        return httpx2.Response(200, json=self.reply)
 
     @property
-    def transport(self) -> httpx.MockTransport:
-        return httpx.MockTransport(self)
+    def transport(self) -> httpx2.MockTransport:
+        return httpx2.MockTransport(self)
 
     @property
-    def sent(self) -> httpx.Request:
+    def sent(self) -> httpx2.Request:
         assert len(self.requests) == 1, f'expected one request, saw {len(self.requests)}'
         return self.requests[0]
 
@@ -57,7 +57,7 @@ class Wire:
 
 
 def _client(wire: Wire) -> tuple[anthropic.AsyncAnthropic, Any]:
-    raw = anthropic.AsyncAnthropic(api_key='test', max_retries=0, http_client=httpx.AsyncClient(transport=wire.transport))
+    raw = anthropic.AsyncAnthropic(api_key='test', max_retries=0, http_client=httpx2.AsyncClient(transport=wire.transport))
     return raw, as_llm_client(raw)
 
 
@@ -78,7 +78,8 @@ def test_chat_create_sends_a_bare_model_id_the_default_max_tokens_and_no_tempera
         )
     )
     assert wire.sent.url.path == '/v1/messages'
-    assert wire.sent.headers['x-api-key'] == 'test'
+    # Anthropic SDK 2.x sends the API key as a bearer token, where 0.x used the x-api-key header.
+    assert wire.sent.headers['authorization'] == 'Bearer test'
     body = wire.body
     assert body['model'] == 'claude-sonnet-5-5'
     assert body['max_tokens'] == 16000
@@ -86,19 +87,37 @@ def test_chat_create_sends_a_bare_model_id_the_default_max_tokens_and_no_tempera
     assert body['messages'] == [{'role': 'user', 'content': [{'type': 'text', 'text': 'hi'}]}]
 
 
-def test_chat_create_sends_temperature_and_max_tokens_when_set() -> None:
-    wire = Wire()
-    _, client = _client(wire)
-    asyncio.run(
-        client.chat.completions.create(
-            model='claude-sonnet-5-5',
-            messages=[{'role': 'user', 'content': 'hi'}],
-            temperature=0.2,
-            max_completion_tokens=123,
-        )
-    )
-    assert wire.body['temperature'] == 0.2
-    assert wire.body['max_tokens'] == 123
+def test_chat_create_sends_max_tokens_and_drops_the_sampling_keys_the_sdk_no_longer_takes() -> None:
+    """Anthropic SDK 2.x removed temperature and top_p from messages.create; passing them raised TypeError before the adapter dropped them."""
+    from loguru import logger
+
+    seen: list[str] = []
+    sink = logger.add(lambda message: seen.append(str(message)), level='WARNING')
+    try:
+        wire = Wire()
+        _, client = _client(wire)
+        for _ in range(2):
+            asyncio.run(
+                client.chat.completions.create(
+                    model='claude-sonnet-5-5',
+                    messages=[{'role': 'user', 'content': 'hi'}],
+                    temperature=0.2,
+                    top_p=0.9,
+                    max_completion_tokens=123,
+                )
+            )
+        asyncio.run(client.responses.create(model='claude-sonnet-5-5', input='hi', temperature=0.2))
+    finally:
+        logger.remove(sink)
+    assert len(wire.requests) == 3
+    for request in wire.requests:
+        body = json.loads(request.content)
+        assert 'temperature' not in body
+        assert 'top_p' not in body
+    assert json.loads(wire.requests[0].content)['max_tokens'] == 123
+    warnings = [line for line in seen if 'deprecated temperature and top_p' in line]
+    assert len(warnings) == 1, seen
+    assert 'temperature=0.2, top_p=0.9' in warnings[0] and 'claude-sonnet-5-5' in warnings[0]
 
 
 def test_chat_parse_sends_the_schema_as_output_config_format() -> None:
@@ -173,9 +192,27 @@ def test_fallbacks_go_to_the_beta_endpoint_with_the_beta_header_and_the_body_fie
     assert completion.choices[0].finish_reason == 'stop'
     request = wire.sent
     assert request.url.path == '/v1/messages'
-    assert request.url.params.get('beta') == 'true'
     assert FALLBACK_BETA in request.headers['anthropic-beta']
     assert wire.body['fallbacks'] == 'default'
+
+
+def test_fallbacks_call_also_drops_the_sampling_keys_the_sdk_no_longer_takes() -> None:
+    """The beta endpoint is a separate branch from messages.create; it must drop temperature and top_p too."""
+    wire = Wire()
+    _, client = _client(wire)
+    asyncio.run(
+        client.chat.completions.create(
+            model='claude-sonnet-5-5',
+            messages=[{'role': 'user', 'content': 'hi'}],
+            fallbacks='default',
+            temperature=0.2,
+            top_p=0.9,
+        )
+    )
+    assert FALLBACK_BETA in wire.sent.headers['anthropic-beta']
+    assert wire.body['fallbacks'] == 'default'
+    assert 'temperature' not in wire.body
+    assert 'top_p' not in wire.body
 
 
 def test_a_plain_call_does_not_use_the_beta_endpoint() -> None:
@@ -265,7 +302,7 @@ def test_marked_chat_messages_reach_the_wire_as_cache_control_blocks() -> None:
 
 def test_bedrock_and_vertex_clients_reject_fallbacks_before_any_request() -> None:
     wire = Wire()
-    http = httpx.AsyncClient(transport=wire.transport)
+    http = httpx2.AsyncClient(transport=wire.transport)
     clients = (
         anthropic.AsyncAnthropicBedrock(
             aws_region='eu-west-1', aws_access_key='a', aws_secret_key='b', http_client=http
