@@ -431,12 +431,16 @@ def test_a_yaml_config_reaches_red_team_and_flags_win(tmp_path: Path, name: str)
 @pytest.mark.parametrize(
     ('text', 'message'),
     [
-        ('target: [agent:x', 'run.yaml: while parsing a flow sequence'),
+        ('target: [agent:x', 'run.yaml: line 1, column 17: while parsing a flow sequence, expected'),
         ('target: agent:x\nllm_config:\n  attacker:\n    temprature: 1\n', 'unknown key(s): llm_config.attacker.temprature'),
-        ('', 'run.yaml: 1 validation error for RedTeamCliConfig'),
-        ('!!python/object/apply:os.getcwd []', 'could not determine a constructor'),
+        ('', 'run.yaml: must be a mapping of keyword arguments'),
+        ('# only a comment\n', 'run.yaml: must be a mapping of keyword arguments'),
+        ('- a\n- b\n', 'run.yaml: must be a mapping of keyword arguments'),
+        ('1: x\n', 'run.yaml: must be a mapping of keyword arguments'),
+        ('!!python/object/apply:os.getcwd []', 'run.yaml: line 1, column 1: could not determine a constructor'),
+        ('a: 1\n---\nb: 2\n', 'run.yaml: line 2, column 1: expected a single document in the stream, but found another document'),
     ],
-    ids=['malformed', 'unknown-key', 'empty', 'python-tag'],
+    ids=['malformed', 'unknown-key', 'empty', 'comment-only', 'list', 'int-key', 'python-tag', 'multi-document'],
 )
 def test_a_bad_yaml_config_is_a_usage_error_before_anything_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, message: str
@@ -447,8 +451,68 @@ def test_a_bad_yaml_config_is_a_usage_error_before_anything_runs(
     result, fake = _invoke(['--config', 'run.yaml'])
 
     assert result.exit_code == 2
-    assert message in _flat(result.output)
+    flat = _flat(result.output)
+    assert message in flat
+    assert '<unicode string>' not in flat
     fake.assert_not_called()
+
+
+def test_yaml_keeps_yaml_1_1_look_alikes_as_strings(tmp_path: Path) -> None:
+    config = _write_text(
+        tmp_path,
+        'run.yaml',
+        'target: agent:x\n'
+        'datapoints:\n'
+        '  - inputs:\n'
+        '      answer: no\n'
+        '      toggle: on\n'
+        '      slot: 22:30\n'
+        '      day: 2026-01-02\n'
+        '      flag: true\n'
+        '      off_flag: False\n'
+        '      count: 3\n'
+        '      ratio: 1.5\n'
+        '      nothing: null\n'
+        '      octal: 010\n'
+        '      leading_zero: 0123\n'
+        '      underscored: 1_000\n'
+        '      hex: 0x1F\n'
+        '      plus: +5\n'
+        '      exp: 1e5\n'
+        '      neg: -3\n'
+        '      lone_off: off\n'
+        '      lone_y: y\n'
+        '      equals: =\n'
+        '      trailing_dot: 1.\n',
+    )
+
+    result, fake = _invoke(['--config', config])
+
+    assert result.exit_code == 0, result.output
+    (datapoint,) = fake.call_args.kwargs['datapoints']
+    inputs = datapoint.inputs
+    assert inputs == {
+        'answer': 'no',
+        'toggle': 'on',
+        'slot': '22:30',
+        'day': '2026-01-02',
+        'flag': True,
+        'off_flag': False,
+        'count': 3,
+        'ratio': 1.5,
+        'nothing': None,
+        'octal': '010',
+        'leading_zero': '0123',
+        'underscored': '1_000',
+        'hex': '0x1F',
+        'plus': '+5',
+        'exp': 100000.0,
+        'neg': -3,
+        'lone_off': 'off',
+        'lone_y': 'y',
+        'equals': '=',
+        'trailing_dot': '1.',
+    }
 
 
 def test_a_yaml_config_without_pyyaml_names_the_package(tmp_path: Path) -> None:
@@ -458,7 +522,69 @@ def test_a_yaml_config_without_pyyaml_names_the_package(tmp_path: Path) -> None:
         result, fake = _invoke(['--config', config])
 
     assert result.exit_code == 2
-    assert 'pip install pyyaml' in _flat(result.output)
+    flat = _flat(result.output)
+    assert 'python -m pip install pyyaml, or use a .json file' in flat
+    assert 'redteam extra' not in flat
+    fake.assert_not_called()
+
+
+def test_a_json_syntax_error_has_no_yaml_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write_text(tmp_path, 'bad.json', '{"target": "agent:x",}')
+    monkeypatch.chdir(tmp_path)
+
+    result, fake = _invoke(['--config', 'bad.json'])
+
+    assert result.exit_code == 2
+    assert 'YAML files must end' not in _flat(result.output)
+    fake.assert_not_called()
+
+
+def test_a_broken_json_file_with_another_suffix_has_no_yaml_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_text(tmp_path, 'run.txt', '{"target": "agent:x",}')
+    monkeypatch.chdir(tmp_path)
+
+    result, fake = _invoke(['--config', 'run.txt'])
+
+    assert result.exit_code == 2
+    assert 'YAML files must end' not in _flat(result.output)
+    fake.assert_not_called()
+
+
+def test_a_yaml_file_without_a_yaml_suffix_gets_a_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write_text(tmp_path, 'run.conf', 'target: agent:x\n')
+    monkeypatch.chdir(tmp_path)
+
+    result, fake = _invoke(['--config', 'run.conf'])
+
+    assert result.exit_code == 2
+    assert 'YAML files must end in .yaml or .yml' in _flat(result.output)
+    fake.assert_not_called()
+
+
+def test_a_conf_file_that_parses_but_is_not_a_mapping_has_no_yaml_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_text(tmp_path, 'run.conf', '"just a string"')
+    monkeypatch.chdir(tmp_path)
+
+    result, fake = _invoke(['--config', 'run.conf'])
+
+    assert result.exit_code == 2
+    flat = _flat(result.output)
+    assert 'must be a mapping' in flat
+    assert 'YAML files must end' not in flat
+    fake.assert_not_called()
+
+
+def test_yaml_text_on_stdin_gets_the_stdin_hint() -> None:
+    result, fake = _invoke(['--config', '-'], stdin='target: agent:x\n')
+
+    assert result.exit_code == 2
+    flat = _flat(result.output)
+    assert 'stdin is read as JSON; pass a .yaml file for YAML' in flat
+    assert 'YAML files must end' not in flat
     fake.assert_not_called()
 
 
@@ -473,12 +599,45 @@ def test_the_config_says_where_the_reports_go_and_a_flag_wins(tmp_path: Path) ->
         },
     )
 
-    result, fake = _invoke(['--config', config, '--report-html', str(tmp_path / 'flag')])
+    result, fake = _invoke(['--config', config])
 
     assert result.exit_code == 0, result.output
     assert json.loads((tmp_path / 'out' / 'report.json').read_text(encoding='utf-8'))['tested_agents'] == ['agent:x']
     assert len(list((tmp_path / 'md').glob('*.md'))) == 1
-    assert len(list((tmp_path / 'flag').glob('*.html'))) == 1
+    assert len(list((tmp_path / 'html').glob('*.html'))) == 1
+    assert not {'report', 'report_md', 'report_html'} & set(fake.call_args.kwargs)
+
+
+def test_report_flags_win_over_the_config_paths(tmp_path: Path) -> None:
+    config = _write(
+        tmp_path,
+        {
+            'target': 'agent:x',
+            'report': str(tmp_path / 'out' / 'report.json'),
+            'report_md': str(tmp_path / 'md'),
+            'report_html': str(tmp_path / 'html'),
+        },
+    )
+
+    result, fake = _invoke(
+        [
+            '--config',
+            config,
+            '--report',
+            str(tmp_path / 'flag' / 'report.json'),
+            '--report-md',
+            str(tmp_path / 'flag-md'),
+            '--report-html',
+            str(tmp_path / 'flag-html'),
+        ]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / 'flag' / 'report.json').is_file()
+    assert len(list((tmp_path / 'flag-md').glob('*.md'))) == 1
+    assert len(list((tmp_path / 'flag-html').glob('*.html'))) == 1
+    assert not (tmp_path / 'out').exists()
+    assert not (tmp_path / 'md').exists()
     assert not (tmp_path / 'html').exists()
     assert not {'report', 'report_md', 'report_html'} & set(fake.call_args.kwargs)
 
@@ -496,5 +655,7 @@ def test_the_shipped_example_config_runs(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_the_docs_show_the_shipped_example_config() -> None:
     page = EXAMPLE.parents[2] / 'docs' / 'cli-reference' / 'redteam.md'
-    body = ''.join(EXAMPLE.read_text(encoding='utf-8').splitlines(keepends=True)[2:])
+    lines = EXAMPLE.read_text(encoding='utf-8').splitlines(keepends=True)
+    start = next(i for i, line in enumerate(lines) if line.strip() and not line.startswith('#'))
+    body = ''.join(lines[start:])
     assert f'```yaml\n{body}```' in page.read_text(encoding='utf-8')

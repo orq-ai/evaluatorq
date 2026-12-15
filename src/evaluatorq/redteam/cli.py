@@ -45,7 +45,7 @@ from evaluatorq.redteam.contracts import (
     known_open_values,
     resolve_open_value,
 )
-from evaluatorq.redteam.run_config import REPORT_FIELDS, RedTeamCliConfig
+from evaluatorq.redteam.run_config import CLI_OWNED_FIELDS, RedTeamCliConfig
 from evaluatorq.redteam.runner import DEFAULT_MAX_TURNS
 
 if TYPE_CHECKING:
@@ -737,7 +737,10 @@ def run(
         typer.Option(
             '--config',
             metavar='PATH|JSON|-',
-            help=config_option_help('red_team()', 'eq redteam schema'),
+            help=(
+                f'{config_option_help("red_team()", "eq redteam schema")} '
+                'It also takes the CLI-only report, report_md and report_html.'
+            ),
         ),
     ] = None,
     llm_config_json: Annotated[
@@ -771,7 +774,7 @@ def run(
     from evaluatorq.redteam.exceptions import CancelledError, RedTeamError
     from evaluatorq.redteam.hooks import RichHooks
 
-    kwargs = {name: value for name, value in model_kwargs(cfg).items() if name not in REPORT_FIELDS}
+    kwargs = {name: value for name, value in model_kwargs(cfg).items() if name not in CLI_OWNED_FIELDS}
     kwargs['hooks'] = RichHooks(skip_confirm=should_skip_confirm(yes))
 
     try:

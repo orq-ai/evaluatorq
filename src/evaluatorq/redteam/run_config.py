@@ -70,6 +70,10 @@ class RedTeamRunConfig(BaseModel):
     save: SaveMode = SaveMode.FINAL
 
 
+# Config fields the CLI consumes itself; `red_team` does not take them.
+CLI_OWNED_FIELDS = frozenset({'report', 'report_md', 'report_html'})
+
+
 class RedTeamCliConfig(RedTeamRunConfig):
     """What ``eq redteam run --config`` accepts, with the CLI's defaults.
 
@@ -82,7 +86,3 @@ class RedTeamCliConfig(RedTeamRunConfig):
     report: Path | None = None
     report_md: Path | None = None
     report_html: Path | None = None
-
-
-REPORT_FIELDS = frozenset(RedTeamCliConfig.model_fields) - frozenset(RedTeamRunConfig.model_fields)
-"""`RedTeamCliConfig` fields that `red_team` does not take."""

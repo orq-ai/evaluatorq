@@ -166,6 +166,26 @@ def test_inline_json_config_reaches_simulation_and_explicit_flags_win(command: s
 
 
 @pytest.mark.parametrize('command', ['simulate', 'run'])
+@pytest.mark.parametrize('name', ['sim.yaml', 'sim.YML'])
+def test_a_yaml_config_reaches_simulation_and_a_flag_wins(tmp_path: Path, command: str, name: str) -> None:
+    path = tmp_path / name
+    source = 'previous_run: latest' if command == 'simulate' else 'agent_description: bot'
+    path.write_text(
+        f'target: agent:x\n{source}\nmax_turns: 4\nrecommendations: false\nllm_config:\n  model: cfg/model\n  temperature: 0.2\n',
+        encoding='utf-8',
+    )
+
+    result, fake = _invoke(command, ['--config', str(path), '--max-turns', '10'])
+
+    assert result.exit_code == 0, _flat(result.output)
+    kwargs = fake.call_args.kwargs
+    assert kwargs['max_turns'] == 10
+    assert kwargs['recommendations'] is False
+    assert kwargs['llm_config'].model == 'cfg/model'
+    assert kwargs['llm_config'].temperature == 0.2
+
+
+@pytest.mark.parametrize('command', ['simulate', 'run'])
 def test_malformed_inline_json_is_a_usage_error_without_running(command: str) -> None:
     result, fake = _invoke(command, ['--config', '{not json'])
 
