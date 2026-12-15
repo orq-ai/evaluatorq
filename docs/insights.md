@@ -226,9 +226,9 @@ eq insights --query "customers asking about refunds" --label ./resolution-label.
 
 ## Choose the question kind
 
-A label's `kind` picks one of three question types — `noul` for yes/no, `choice` for one name out of a set, `score` for a position on an ordered scale. It is required, and it decides the answer shape the classifier may return, what `criteria` has to look like, and what value the saved run stores.
+A label's required `kind` picks one of three question types: `noul` for yes/no, `choice` for one name out of a set, `score` for a position on an ordered scale. It decides what `criteria` has to look like and what value the saved run stores.
 
-Reach for this section when a label needs to be anything other than the choice example above, or when a saved report counts a score label under numbers you did not expect. It describes labels you write yourself, as a `--label` file or a `LabelSpec`; the built-in presets already have their kinds set, and the dashboard's own question form has its own constraints, described under [Start a run in the dashboard](#start-a-run-in-the-dashboard).
+This section covers labels you write yourself, as a `--label` file or a `LabelSpec`. The built-in labels are listed under [Built-in labels](#built-in-labels), and the dashboard's question form has its own constraints, under [Start a run in the dashboard](#start-a-run-in-the-dashboard).
 
 | `kind` | `criteria` | Value saved per trace | Counted under |
 |---|---|---|---|
@@ -240,7 +240,23 @@ The kinds and their `criteria` shapes are the classify endpoint's, described per
 
 A `criteria` shape that does not match its `kind` fails before any model call. Each trace's answer is saved under `traces[].labels.<name>` in the run JSON, as the `value` above plus a `confidence` the classifier reports only sometimes — a yes/no answer [typically carries none](classify-endpoint.md#what-comes-back), so expect `null` there.
 
-A label the classifier could not answer saves `value: null` with the reason under `error`, and the run counts it as failed rather than as an answer. A `no` count never quietly absorbs a failure, so the counts for a question can add up to fewer traces than the run analyzed.
+A label the classifier could not answer saves `value: null` with the reason under `error`, and the run counts it as failed, not as `no`. The counts for a question can therefore add up to fewer traces than the run analyzed.
+
+### Built-in labels
+
+Pass these by name, as `--label sentiment` or `labels=["sentiment"]`, or as the `LabelSpec` objects in `evaluatorq.insights.presets`. Their scales follow the counting rules above.
+
+| Name | `kind` | Counted under |
+|---|---|---|
+| `sentiment` | `choice` | `positive`, `neutral`, `negative` |
+| `user_frustration` | `score` | `1` (calm) to `5` (angry or giving up) |
+| `customer_satisfaction` | `score` | `0` (very dissatisfied) to `4` (very satisfied), because its levels are not numbered |
+| `made_errors` | `noul` | `yes`, `no` |
+| `concerning` | `score` | `0` (not concerning) to `4` (critical) |
+| `intent_taxonomy` | `choice` | 10 request types, such as `Information Retrieval` and `Troubleshooting` |
+| `failure_taxonomy` | `choice` | 14 failure modes, such as `Hallucination` and `Tool Misuse`, plus `No failure` |
+
+The coding labels are listed under [Analyze coding agents](#analyze-coding-agents). Their names are reserved: a run refuses a label of your own that uses one.
 
 ### A yes/no question
 
@@ -259,7 +275,7 @@ Pass that file to a run with `--label ./resolved.json`, or give the same fields 
 
 The threshold is applied by the run, not sent to the model. The probability itself is not thrown away: each trace keeps it under `probabilities` as `{"true": p, "false": 1 - p}`, so you can re-cut a saved run at a different threshold without classifying anything again.
 
-`noul_threshold` behaves differently here than it does on the raw classify endpoint, where [`run_classify` never reads it](classify-endpoint.md#what-this-path-does-not-honour) and returns the probability alone. An Insights label does read it, and the boolean it produces is the value the report counts.
+The raw classify endpoint is different: [`run_classify` never reads `noul_threshold`](classify-endpoint.md#what-this-path-does-not-honour) and returns the probability alone.
 
 ### A score question
 
@@ -280,7 +296,7 @@ A `score` question places each trace on an ordered scale. Its `criteria` is a li
 }
 ```
 
-**Start each level's text with its own number.** A score label is counted under the number its level text begins with, and under its 0-based index when the text begins with no number. The five levels above report as `1` through `5`. The same five levels written as `calm` through `furious`, with no leading digits, report as `0` through `4` instead — the same answers, filed one lower than the scale you wrote. The run never warns about this, and the counts it saves keep whichever numbering they were written with, so name the levels before the run rather than after it. The built-in `user_frustration` preset numbers its levels this way; `customer_satisfaction` does not.
+**Start each level's text with its own number.** A score label is counted under the number its level text begins with, and under its 0-based index when the text begins with no number. The five levels above report as `1` through `5`. The same five levels written as `calm` through `furious`, with no leading digits, report as `0` through `4` instead. The run never warns about this, and a saved run keeps the numbering it was counted with.
 
 The stored value is continuous, not snapped to a level: the classifier returns a probability-weighted mean over the levels, so a trace just short of the top of a five-level scale saves `0.975`, not `1.0`. To read it back on the scale you wrote, multiply by `len(criteria) - 1` and add the number your first level starts with, or add nothing when it starts with none. On the five levels above, `0.975` becomes `0.975 × 4 + 1`, or `4.9` out of 5.
 
@@ -290,18 +306,18 @@ Counts round each value to its nearest level, which is why a trace saved as `0.9
 
 `--label` reads one label object, or a non-empty list of them, and validates each as a `LabelSpec`. Do the same yourself to find out whether a file is accepted. It needs no API key and makes no network call.
 
-Both steps below matter, because they catch different mistakes: a misspelled `kind` fails at `LabelSpec` itself, while a `criteria` shape that disagrees with a valid `kind` is caught only by the question the label builds. A check that stops at `LabelSpec` passes a file the run will reject.
+`LabelSpec` alone is not enough. It accepts a `criteria` shape that disagrees with its `kind`, which only the question the label builds (`to_question`) rejects. It also drops unknown keys in silence, so a misspelled `noul_treshold: 0.9` validates and the run uses the default `0.5`. The function below checks both, and also rejects a coding-label name, which the run reserves.
 
-**A misspelled optional key is ignored rather than refused.** `LabelSpec` takes exactly `name`, `kind`, `instructions`, `criteria` and `noul_threshold`, and anything else in the file is dropped in silence — so `noul_treshold: 0.9` validates, and the run then uses the default `0.5` and files borderline traces the opposite way from the one you intended. Nothing in the run will mention it. The last check below is what catches it, and it is the reason to compare the file's keys against `LabelSpec.model_fields` rather than trusting validation alone.
-
-`check_label_file` raises on the first problem it finds, so an unhandled call exits non-zero and fails a CI step. Unnumbered score levels are the one thing it warns about instead of rejecting, because they are valid — they just count from `0`.
+`check_label_file` raises on the first problem it finds, so an unhandled call exits non-zero and fails a CI step. It warns about unnumbered score levels instead of rejecting them, because they are valid and only count from `0`.
 
 ```python
 import json
 import pathlib
 import tempfile
 
-from evaluatorq.insights import LabelSpec
+from evaluatorq.insights import LabelSpec, presets
+
+RESERVED = {spec.name for spec in presets.CODING_LABELS}
 
 
 def check_label_file(path: pathlib.Path) -> list[LabelSpec]:
@@ -316,6 +332,8 @@ def check_label_file(path: pathlib.Path) -> list[LabelSpec]:
         if unknown:
             raise ValueError(f"{path}: {row.get('name', '?')} has unknown key(s) {unknown}")
         spec = LabelSpec.model_validate(row)
+        if spec.name in RESERVED:
+            raise ValueError(f"{path}: {spec.name} is reserved for coding analysis")
         spec.to_question("the trace state goes here")
         if spec.kind == "score" and isinstance(spec.criteria, list):
             unnumbered = [level for level in spec.criteria if not level[:1].isdigit()]
@@ -362,6 +380,14 @@ with tempfile.TemporaryDirectory() as tmp:
         check_label_file(typo)
     except ValueError as exc:
         print("misspelled key rejected:", str(exc).replace(f"{tmp}/", ""))
+
+    # A label named after a coding label, which the run refuses.
+    reserved = pathlib.Path(tmp, "reserved.json")
+    reserved.write_text(json.dumps({"name": "outcome", "kind": "noul", "instructions": "i"}))
+    try:
+        check_label_file(reserved)
+    except ValueError as exc:
+        print("reserved name rejected:", str(exc).replace(f"{tmp}/", ""))
 ```
 
 ```console
@@ -370,6 +396,48 @@ LabelSpec alone accepts it: score
 wrong criteria shape rejected: True
 LabelSpec alone keeps the default: 0.5
 misspelled key rejected: typo.json: resolved has unknown key(s) ['noul_treshold']
+reserved name rejected: reserved.json: outcome is reserved for coding analysis
+```
+
+### Read label answers from a saved run
+
+A saved run holds each label's counts under `labels.<name>.counts` and each trace's answer under `traces[].labels.<name>`. Load it with `InsightsRun`, leave out the answers whose `value` is `null` (the failed ones), and turn the rest into the number you want to report. A score value goes back onto the scale you wrote with the formula under [A score question](#a-score-question).
+
+```python
+import pathlib
+import re
+import statistics
+import sys
+
+from evaluatorq.insights import InsightsRun
+
+path = pathlib.Path(sys.argv[1])  # a report from .evaluatorq/insights-runs/
+run = InsightsRun.model_validate_json(path.read_text(encoding="utf-8"))
+
+for name, result in run.labels.items():
+    answers = [trace.labels[name] for trace in run.traces if name in trace.labels]
+    values = [answer.value for answer in answers if answer.value is not None]
+    print(f"{name} ({result.spec.kind}): {len(values)} answered, {result.n_failed} failed")
+    print("  counts:", result.counts)
+    if result.spec.kind == "noul" and values:
+        print(f"  share yes: {sum(values) / len(values):.0%}")
+    elif result.spec.kind == "score" and values:
+        levels = result.spec.criteria
+        number = re.match(r"\d+", levels[0])
+        first = int(number.group()) if number else 0
+        mean = statistics.fmean(value * (len(levels) - 1) + first for value in values)
+        print(f"  mean: {mean:.2f} on {first} to {first + len(levels) - 1}")
+```
+
+On a run with the `user_frustration` preset and a yes/no label named `resolved`, it prints:
+
+```console
+user_frustration (score): 8 answered, 0 failed
+  counts: {'1': 3, '2': 2, '3': 1, '4': 1, '5': 1}
+  mean: 2.38 on 1 to 5
+resolved (noul): 8 answered, 0 failed
+  counts: {'yes': 5, 'no': 3}
+  share yes: 62%
 ```
 
 ## Shape the discovered-dimension clusters
@@ -866,7 +934,7 @@ The page validates restored values against the saved run and ignores selections 
 
 The trace list has one column for every question the run asked on at least one trace: the built-in Task, Outcome, Frustration and flag columns, then a generic column for each remaining question, including your own. The `coding_agent` question gets no column: it only decides whether the coding questions run. Hover a column header to see the full question name.
 
-**Themes** groups traces by the selected discovered dimension and shows label distributions for the visible cohort. The Frustration score uses the saved 1–5 `user_frustration` answers: theme averages show one decimal place, trace answers show whole numbers, and `—` means there is no measured answer. Its tooltip gives the number of measured traces. A missing answer is not a score of zero.
+**Themes** groups traces by the selected discovered dimension and shows label distributions for the visible cohort. The Frustration score shows the `user_frustration` answers on their 1–5 scale: theme averages show one decimal place, trace answers show whole numbers, and `—` means there is no measured answer. Its tooltip gives the number of measured traces. A missing answer is not a score of zero.
 
 **Activity** summarizes saved tool, shell-command, and skill counts for the current filtered cohort. A trace is eligible for an Activity count only when it has recorded `tool_stats`; a missing record is unknown, while a recorded empty set means no use was recorded. Each category reports distinct items and traces with recorded use.
 
