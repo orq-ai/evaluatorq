@@ -643,7 +643,7 @@ def labels(run: InsightsRun) -> str:
 def _label_value_name(run: InsightsRun, label_name: str, value: str) -> str:
     """Name a `_label_key` value: a score key shows its own level's text, anything else shows as is."""
     result = run.labels.get(label_name)
-    level = label_level_text(result.spec, value) if result is not None else None
+    level = label_level_text(result.spec, key=value) if result is not None else None
     return value if level is None else level
 
 

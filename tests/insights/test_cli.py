@@ -87,8 +87,9 @@ def test_score_preset_display_does_not_repeat_level_index(minimal_run: Any, caps
     [
         ['1 calm: fine', '2 mild: a little', '3 annoyed: clearly', '4 angry: very', '5 furious: hostile'],
         ['calm: fine', 'mild: a little', 'annoyed: clearly', 'angry: very', 'furious: hostile'],
+        [' 0 calm: fine', ' 5 mild: a little', ' 10 annoyed: clearly', ' 15 angry: very', ' 20 furious: hostile'],
     ],
-    ids=['numbered', 'unnumbered'],
+    ids=['numbered', 'unnumbered', 'two-digit-with-leading-space'],
 )
 def test_score_count_rows_name_their_own_level(
     minimal_run: Any, capsys: pytest.CaptureFixture[str], criteria: list[str]

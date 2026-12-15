@@ -257,8 +257,9 @@ def label_key(spec: LabelSpec, value: object) -> str:
     if spec.kind == 'score' and isinstance(value, (int, float)) and not isinstance(value, bool):
         levels = spec.criteria if isinstance(spec.criteria, list) else []
         index = round(float(value) * max(0, len(levels) - 1))
-        number = re.match(r'\d+', levels[index]) if index < len(levels) else None
-        return number.group() if number else str(index)
+        # Same rule as `scoreKey` in dashboard/static/insights-review.js: leading whitespace, then digits.
+        number = re.match(r'\s*(\d+)', levels[index]) if index < len(levels) else None
+        return number.group(1) if number else str(index)
     return str(value)
 
 
@@ -272,16 +273,31 @@ def label_order(spec: LabelSpec) -> list[str]:
     return list(spec.criteria) if isinstance(spec.criteria, dict) else []
 
 
-def label_level_text(spec: LabelSpec, key: str) -> str | None:
+def label_level_text(spec: LabelSpec, *, key: str) -> str | None:
     """The score level text a `label_key` result counts under, or `None` for other kinds and unknown keys.
 
     Looks the key up by its position in `label_order`, so a numbered level ("1 calm")
-    and an unnumbered one (index `0`) both resolve to their own level.
+    and an unnumbered one (index `0`) both resolve to their own level. A run refuses
+    a score label whose keys repeat (`score_level_clash`), so the lookup is unique.
     """
     if spec.kind != 'score' or not isinstance(spec.criteria, list):
         return None
     order = label_order(spec)
     return spec.criteria[order.index(key)] if key in order else None
+
+
+def score_level_clash(spec: LabelSpec) -> str | None:
+    """Why `spec` would count two score levels under one key, or `None` when every level has its own key."""
+    if spec.kind != 'score':
+        return None
+    order = label_order(spec)
+    repeated = sorted({key for key in order if order.count(key) > 1}, key=order.index)
+    if not repeated:
+        return None
+    return (
+        f'score label {spec.name!r} counts more than one level under {", ".join(repeated)}: '
+        'start every level with its own number, or none of them'
+    )
 
 
 class LabelAnswer(BaseModel):

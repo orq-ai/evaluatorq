@@ -525,7 +525,7 @@ def test_dimensions_has_no_map_and_map_tab_shows_missing_coordinate_state():
     assert "aspectmode: 'cube'" in script.read_text(encoding='utf-8')
 
 
-def test_label_card_rows_filter_to_their_traces_for_yes_no_and_score_labels():
+def test_label_card_rows_filter_to_their_traces_for_choice_labels():
     from evaluatorq.insights.models import LabelAnswer, label_key
     from evaluatorq.insights.presets import RISKY_ACTION, USER_FRUSTRATION
 
@@ -546,8 +546,9 @@ def test_label_card_rows_filter_to_their_traces_for_yes_no_and_score_labels():
     [
         ['1 calm: fine', '2 mild: a little', '3 annoyed: clearly', '4 angry: very', '5 furious: hostile'],
         ['calm: fine', 'mild: a little', 'annoyed: clearly', 'angry: very', 'furious: hostile'],
+        ['0 calm: fine', '5 mild: a little', '10 annoyed: clearly', '15 angry: very', '20 furious: hostile'],
     ],
-    ids=['numbered', 'unnumbered'],
+    ids=['numbered', 'unnumbered', 'two-digit'],
 )
 def test_score_label_rows_name_and_filter_to_their_own_level(criteria: list[str]):
     from evaluatorq.insights.models import label_key, label_order
@@ -572,8 +573,12 @@ def test_score_label_rows_name_and_filter_to_their_own_level(criteria: list[str]
         listed = insights_views.traces(run, label='frustration', value=key)
         assert run.traces[index].trace_id in listed
         assert all(other.trace_id not in listed for other in run.traces[:5] if other is not run.traces[index])
-    detail = unescape(insights_views.cluster_detail(run, 'base-1'))
-    assert f'{criteria[0]} 1/1' in detail
+    detail = unescape(insights_views.cluster_detail(run, 'top-1'))
+    summary = detail[detail.index('<b>frustration</b><span>') :]
+    summary = summary[: summary.index('</span>')]
+    # Every level is named after itself, once, in the scale's own order (not text order: '10' after '5').
+    positions = [summary.index(f'{criterion} 1/') for criterion in criteria]
+    assert positions == sorted(positions)
 
 
 def test_yes_no_label_rows_filter_to_their_traces():
