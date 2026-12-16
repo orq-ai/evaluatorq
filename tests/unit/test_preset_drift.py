@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 import pytest
 
 from evaluatorq.common.model_frontier import ScoredModel
-from evaluatorq.jury_presets import MAX_SEAT_AGE_DAYS, PRESETS, all_router_ids
+from evaluatorq.common.model_frontier import MIN_SEAT_INDEX
+from evaluatorq.jury_presets import MAX_SEAT_AGE_DAYS, PRESETS, all_router_ids, judge_family
 from evaluatorq.preset_drift import DriftReport, Finding, drift_report, earliest_listing, render_summary, snapshot_presets
 
 UTC = timezone.utc
@@ -45,10 +46,10 @@ def test_a_retired_seat_is_reported_with_its_reserve_as_the_option():
     assert not finding.needs_human
 
 
-def test_a_retired_seat_with_no_reserve_needs_a_human(monkeypatch):
-    listed = _everything_listed()
+def test_a_retired_seat_with_no_reserve_and_no_same_lineage_model_needs_a_human(monkeypatch):
     seat = PRESETS['eu-region'].judges[0]
-    del listed[seat]
+    family = judge_family(seat)
+    listed = {r: stamp for r, stamp in _everything_listed().items() if judge_family(r) != family}
     monkeypatch.setattr(PRESETS['eu-region'], 'reserve_judges', ())
 
     report = drift_report(_garden(), listed, now=NOW)
@@ -56,6 +57,71 @@ def test_a_retired_seat_with_no_reserve_needs_a_human(monkeypatch):
     finding = next(f for f in report.findings if f.kind == 'not_served' and f.subject == seat)
     assert finding.needs_human
     assert report.needs_human
+
+
+def test_a_retired_reserve_is_replaced_by_the_same_weights_on_another_host_first():
+    preset = PRESETS['balanced-trio']
+    reserve = preset.reserve_judges[0]
+    listed = _everything_listed()
+    del listed[reserve]
+    garden = _garden()
+    other_host = 'baseten/deepseek-v4.1-flash-1017'
+    stronger_kin = 'deepseek/deepseek-v9'
+    garden[other_host] = _card(other_host, index=50.0)
+    garden[stronger_kin] = _card(stronger_kin, index=60.0)
+    listed[other_host] = listed[stronger_kin] = listed[preset.judges[0]]
+
+    report = drift_report(garden, listed, now=NOW)
+
+    finding = next(f for f in report.findings if f.kind == 'not_served' and f.subject == reserve)
+    assert finding.held_by == ['balanced-trio']
+    assert not finding.needs_human
+    assert other_host in finding.options[0]
+    # Every host of the same weights ranks above a stronger model of the same lineage.
+    assert stronger_kin in finding.options[-1]
+
+
+def test_an_under_floor_judge_is_unseated_by_promoting_its_reserve():
+    preset = PRESETS['strong-jury']
+    seat = preset.judges[0]
+    garden = _garden()
+    garden[seat] = _card(seat, index=MIN_SEAT_INDEX - 1)
+
+    report = drift_report(garden, _everything_listed(), now=NOW)
+
+    finding = next(f for f in report.findings if f.kind == 'unseatable' and f.subject == seat)
+    assert not finding.needs_human
+    assert finding.options[0] == f'promote reserve {preset.reserve_judges[0]}'
+
+
+def test_an_under_floor_reserve_is_replaced_not_dropped():
+    preset = PRESETS['open-weight-portable']
+    reserve = preset.reserve_judges[0]
+    garden = _garden()
+    garden[reserve] = _card(reserve, index=MIN_SEAT_INDEX - 1)
+    kin = 'nebius/MiniMaxAI/MiniMax-M9-Flash'
+    garden[kin] = _card(kin)
+    listed = _everything_listed()
+    listed[kin] = listed[reserve]
+
+    report = drift_report(garden, listed, now=NOW)
+
+    finding = next(f for f in report.findings if f.kind == 'unseatable' and f.subject == reserve)
+    assert not finding.needs_human
+    assert all(option.startswith(f'replace {reserve} with') for option in finding.options)
+    assert any(kin in option for option in finding.options)
+
+
+def test_an_unseatable_seat_for_another_reason_still_needs_a_human():
+    seat = PRESETS['balanced-trio'].judges[1]
+    garden = _garden()
+    garden[seat] = _card(seat, input_price=0.0, output_price=0.0)
+
+    report = drift_report(garden, _everything_listed(), now=NOW)
+
+    finding = next(f for f in report.findings if f.kind == 'unseatable' and f.subject == seat)
+    assert finding.needs_human
+    assert not finding.options
 
 
 def test_an_old_seat_without_a_waiver_is_reported_with_the_waiver_as_an_option():

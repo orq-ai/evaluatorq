@@ -28,11 +28,14 @@ from pydantic import BaseModel, Field
 
 from evaluatorq.common.model_frontier import (
     MANUAL_MODEL_CARDS,
+    MIN_SEAT_INDEX,
     ScoredModel,
     headline_contradicts_its_own_rung,
     in_family_upgrades,
     public_listings,
     rank_cheapest_top,
+    region_compatible,
+    seatable,
     unseatable_reason,
     with_aa_fills,
     with_manual_cards,
@@ -44,6 +47,7 @@ from evaluatorq.jury_presets import (
     REVIEWED_SUCCESSORS,
     STALE_SEAT_WAIVERS,
     UNSCORED_SEAT_WAIVERS,
+    JuryPreset,
     all_router_ids,
     judge_family,
     model_identity,
@@ -191,24 +195,76 @@ class _Ctx:
     earliest: dict[str, datetime]
 
 
+def _same_family(router_id: str, family: str) -> bool:
+    try:
+        return judge_family(router_id) == family
+    except ValueError:
+        return False
+
+
+def _replacements(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[str]:
+    """Seatable stand-ins for a seat that has to go, best first.
+
+    The same weights on another host come first, then the strongest model of the
+    same lineage, so the panel keeps its family mix. A candidate must serve from
+    the seat's region; a seat with no card is placed by the rest of its panel.
+    """
+    taken = {*preset.judges, *preset.reserve_judges}
+    family, identity = judge_family(router_id), model_identity(router_id)
+    anchor = ctx.reachable.get(router_id) or next(
+        (ctx.reachable[j] for j in preset.judges if j != router_id and j in ctx.reachable), None
+    )
+    candidates = sorted(
+        (
+            m
+            for m in ctx.models
+            if m.router_id not in taken
+            and m.router_id in ctx.listed
+            and _same_family(m.router_id, family)
+            and seatable(m)
+            and (anchor is None or region_compatible(m, anchor))
+        ),
+        key=lambda m: (model_identity(m.router_id) != identity, -m.default_index, m.price, m.router_id),
+    )
+    return [f'replace {router_id} with {_describe(m)}' for m in candidates[:3]]
+
+
+def _unseat_options(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[str]:
+    """How to take a retired or under-floor seat out of one preset.
+
+    A judge is replaced by a seatable reserve first. A reserve is replaced, not
+    dropped, because every preset must keep one.
+    """
+    options: list[str] = []
+    if router_id in preset.judges:
+        options = [
+            f'promote reserve {r}'
+            for r in preset.reserve_judges
+            if r in ctx.listed and r in ctx.reachable and seatable(ctx.reachable[r])
+        ]
+    return options + _replacements(ctx, router_id, preset)
+
+
 def _not_served(ctx: _Ctx) -> list[Finding]:
-    """A seat the catalogue no longer serves."""
+    """A seat the catalogue no longer serves: the vendor retired it, so it is unseated."""
     found: list[Finding] = []
     for router_id in sorted(all_router_ids()):
         if router_id in ctx.listed or router_id in MANUAL_MODEL_CARDS:
             continue
-        presets = [p for p in PRESETS.values() if router_id in (*p.judges, *p.reserve_judges)]
-        reserves = [r for p in presets if router_id in p.judges for r in p.reserve_judges]
-        found.append(
-            Finding(
-                kind='not_served',
-                subject=router_id,
-                held_by=[p.name for p in presets],
-                detail='Named by a preset but no longer listed in the public catalogue.',
-                options=[f'promote reserve {r}' for r in reserves],
-                needs_human=not reserves,
+        for preset in PRESETS.values():
+            if router_id not in (*preset.judges, *preset.reserve_judges):
+                continue
+            options = _unseat_options(ctx, router_id, preset)
+            found.append(
+                Finding(
+                    kind='not_served',
+                    subject=router_id,
+                    held_by=[preset.name],
+                    detail='Named by a preset but no longer listed (deprecated or removed) in the public catalogue.',
+                    options=options,
+                    needs_human=not options,
+                )
             )
-        )
     return found
 
 
@@ -252,9 +308,17 @@ def _bad_cards(ctx: _Ctx) -> list[Finding]:
                     )
                 )
             elif reason := unseatable_reason(model):
+                # Under the floor is a measured fact, so the seat goes without a decision.
+                # Every other reason (free, contributor, a register entry) still needs a person.
+                options = _unseat_options(ctx, router_id, preset) if model.default_index < MIN_SEAT_INDEX else []
                 found.append(
                     Finding(
-                        kind='unseatable', subject=router_id, held_by=[preset.name], detail=reason, needs_human=True
+                        kind='unseatable',
+                        subject=router_id,
+                        held_by=[preset.name],
+                        detail=reason,
+                        options=options,
+                        needs_human=not options,
                     )
                 )
     found.extend(

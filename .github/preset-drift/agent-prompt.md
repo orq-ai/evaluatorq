@@ -28,6 +28,7 @@ Do not edit tests, workflows, or anything else. Do not run `git commit`, `git pu
 
 ## How to decide
 
+- Unseat without a web check, by taking the first option: a `not_served` finding (the public catalogue lists only non-deprecated cards, so a seat missing from it is deprecated or removed for everyone), and an `unseatable` finding whose detail says the index is under the floor (a measured score, not a claim). A judge takes its reserve; a reserve is replaced, never dropped, because every preset must keep one. When you promote a reserve, also give the preset a new reserve from the same lineage as the old one if a seatable one is listed, and add the date and the finding to the comment beside the seat.
 - Fix findings in this order: `not_served`, `unseatable`, `in_family_upgrade`, `unreviewed_successor`, `aged_seat`, `cheap_aggregate_moved`, `cost_drift`, then stale register entries.
 - A reseat stays in the same lineage and keeps the preset's family mix: three families, except `single-provider-trio`. Never replace a seat with a model of a different lineage to fix an age finding.
 - Prefer the smallest change. Dismissing a model needs a written reason and the date, in the same style as the neighbouring entries. Add `(verified <date>: <url>)` to the comment for every claim you checked.
