@@ -193,6 +193,11 @@ def _hide_ambient_credentials(request, monkeypatch):
         return
     for var in LLM_CREDENTIAL_KEYS:
         monkeypatch.delenv(var, raising=False)
+    # The Anthropic SDK also reads these itself. A Claude Code shell exports all
+    # three (a gateway URL, a bearer token and routing headers), which sent the
+    # wire tests' requests somewhere other than the mocked endpoint.
+    for var in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"):
+        monkeypatch.delenv(var, raising=False)
     yield
 
 
