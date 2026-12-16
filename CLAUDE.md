@@ -52,6 +52,9 @@ uv run pytest -m 'not integration' path/to/test.py::test_name
 # Run integration tests (requires ORQ_API_KEY in .env)
 uv run pytest -m integration
 
+# Re-record the HTTP cassettes of @pytest.mark.vcr tests (requires ORQ_API_KEY; read every cassette before committing)
+uv run pytest -m vcr --record-mode=rewrite
+
 # Lint (tests use the narrow set in tests/ruff.toml)
 uv run ruff check src
 uv run ruff check tests
@@ -213,6 +216,7 @@ The reverse failure is quieter and worse: a job that returns **no** `error` key 
 - Unit tests in `tests/unit/`, integration tests in `tests/integration/`
 - Red team tests in `tests/redteam/`
 - Mark integration tests with `@pytest.mark.integration`
+- A test of an HTTP path to the Orq router can instead be `@pytest.mark.vcr`: it replays a committed cassette on every PR (no key, no network; the socket guard stays on) and runs live weekly with `--record-mode=rewrite`. The replay matches the request body, so re-record after changing what the test sends. CONTRIBUTING.md has the details.
 - Default pytest timeout is 120s (configured in `pyproject.toml`)
 - Use `pytest-asyncio` for async tests
 

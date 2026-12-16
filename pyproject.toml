@@ -468,6 +468,7 @@ dev = [
   "pytest-asyncio>=1.2.0",
   "pytest-timeout>=2.3.0",
   "pytest-xdist>=3.6.0",
+  "pytest-recording>=0.13.2",
   "tomli>=2.0.0; python_version < '3.11'",
   "ty==0.0.100",
   "ruff>=0.14.3",

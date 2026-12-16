@@ -1,7 +1,10 @@
-"""Real-server integration tests for OrqResponsesTarget.
+"""Recorded-traffic tests for OrqResponsesTarget against the Orq router.
 
-These tests require ORQ_API_KEY to be set and make live network calls.
-They are excluded from the default test run (skipped unless -m integration).
+Each test replays the HTTP exchange stored under ``cassettes/`` next to this
+file, so it runs on every PR with no key and no network. The weekly real-API
+workflow runs the same tests with ``--record-mode=rewrite`` against the live
+router, which catches server-side drift. Re-record after changing what a test
+sends; see CONTRIBUTING.md.
 
 After RES-808 PR3 the target is stateless: conversation continuity is the
 caller's responsibility — the full transcript is passed to ``respond`` each
@@ -10,7 +13,6 @@ turn.
 
 from __future__ import annotations
 
-import os
 import re
 
 import pytest
@@ -31,7 +33,7 @@ _GREEN_IMAGE_DATA_URL = (
 )
 
 
-@pytest.mark.integration
+@pytest.mark.vcr
 class TestOrqResponsesTargetIntegration:
     @pytest.mark.asyncio
     async def test_responses_v3_real_call_recalls_context_from_transcript(self):
@@ -42,9 +44,6 @@ class TestOrqResponsesTargetIntegration:
         Statelessness means no server-side threading — the model only knows what
         is in the message list it receives.
         """
-        if not os.environ.get("ORQ_API_KEY"):
-            pytest.skip("ORQ_API_KEY not set")
-
         config = LLMCallConfig(model="openai/gpt-4o-mini")
         target = OrqResponsesTarget(config, instructions="Reply tersely.")
 
@@ -74,9 +73,6 @@ class TestOrqResponsesTargetIntegration:
         Asserts the model reports the image color, not merely that the HTTP call
         succeeded -- a truthy ``r.text`` would pass even if the image were dropped.
         """
-        if not os.environ.get("ORQ_API_KEY"):
-            pytest.skip("ORQ_API_KEY not set")
-
         config = LLMCallConfig(model="openai/gpt-4o-mini")
         target = OrqResponsesTarget(config, instructions="Reply tersely.")
 
@@ -104,9 +100,6 @@ class TestOrqResponsesTargetIntegration:
         Uses a different color so a stale/cached/dropped image would fail the
         assertion. Base64 data URL keeps the test free of any live dependency.
         """
-        if not os.environ.get("ORQ_API_KEY"):
-            pytest.skip("ORQ_API_KEY not set")
-
         config = LLMCallConfig(model="openai/gpt-4o-mini")
         target = OrqResponsesTarget(config, instructions="Reply tersely.")
 
@@ -140,9 +133,6 @@ class TestOrqResponsesTargetIntegration:
         merely that the call returned 200: the second defect was that assistant
         tool calls were silently ignored, which a status check would not catch.
         """
-        if not os.environ.get("ORQ_API_KEY"):
-            pytest.skip("ORQ_API_KEY not set")
-
         config = LLMCallConfig(model="openai/gpt-4o-mini")
         target = OrqResponsesTarget(config, instructions="Answer using the tool result. Reply tersely.")
 
@@ -174,9 +164,6 @@ class TestOrqResponsesTargetIntegration:
         tool returned, so the converter passes them through. Verifies the API
         accepts that form and the model reads it.
         """
-        if not os.environ.get("ORQ_API_KEY"):
-            pytest.skip("ORQ_API_KEY not set")
-
         config = LLMCallConfig(model="openai/gpt-4o-mini")
         target = OrqResponsesTarget(config, instructions="Answer using the tool result. Reply tersely.")
 
