@@ -260,7 +260,6 @@ class DefaultHooks:
         )
         if errored:
             logger.warning(f'[simulation] {errored}/{total} simulations errored')
-        logger.info('[simulation] Tip: explore results with "eq dashboard .evaluatorq/sim-runs"')
 
 
 class RichHooks:
@@ -501,7 +500,6 @@ class RichHooks:
             experiment_url=experiment_url,
             console=self._console,
         )
-        self._console.print('[dim]Tip: explore results with "eq dashboard .evaluatorq/sim-runs"[/dim]')
 
 
 class CompositeSimulationHooks:

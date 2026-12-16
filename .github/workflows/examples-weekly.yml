@@ -78,13 +78,48 @@ jobs:
         env:
           ORQ_API_KEY: ${{ secrets.ORQ_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The Anthropic SDK tests go through Orq's Anthropic-compatible
+          # gateway with the Orq key, so no separate Anthropic secret is needed.
+          ANTHROPIC_BASE_URL: https://my.orq.ai/v3/anthropic
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ORQ_API_KEY }}
         # The preset freshness suite and the live router-pool tests run in
         # preset-drift-weekly.yml, so they are skipped here.
         run: >-
           uv run pytest -m integration
           --ignore=tests/integration/test_preset_freshness.py
           --ignore=tests/unit/test_router_pools.py
+          --junitxml=integration-results.xml
+
+      # A live test that skips is a test that did not run. A skip because a key
+      # is missing means a secret was dropped or renamed, and the job would stay
+      # green while checking nothing, so that fails the job. Other skips (no
+      # docker image, no CLI binary) are expected on this runner and are listed
+      # in the step summary so they stay visible.
+      - name: List skips and fail on missing credentials
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          path = Path('integration-results.xml')
+          if not path.exists():
+              sys.exit(0)
+          skips = [
+              (f"{case.get('classname')}::{case.get('name')}", skip.get('message', ''))
+              for case in ET.parse(path).iter('testcase')
+              for skip in case.findall('skipped')
+          ]
+          credential = re.compile(r'API_KEY|not set')
+          lines = [f'### Skipped integration tests ({len(skips)})', '', '| Test | Reason |', '|---|---|']
+          lines += [f'| `{test}` | {reason} |' for test, reason in skips]
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('\n'.join(lines) + '\n')
+          missing = [(test, reason) for test, reason in skips if credential.search(reason)]
+          for test, reason in missing:
+              print(f'::error::{test} skipped for a missing credential: {reason}')
+          sys.exit(1 if missing else 0)
+          EOF
 
       # The recorded-traffic tests replay committed cassettes on every PR. Here
       # they run against the live router instead, so a server-side change to a

@@ -1,6 +1,7 @@
 """Real-API tests for the Anthropic SDK client adapter.
 
-These need ANTHROPIC_API_KEY and make live calls to the Claude API. They are excluded from the default run (skipped
+These need ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN with ANTHROPIC_BASE_URL pointing at a gateway such as Orq's
+https://my.orq.ai/v3/anthropic) and make live calls to the Claude API. They are excluded from the default run (skipped
 unless -m integration) and skip themselves when the key is absent. Each uses the cheapest model and a tiny request.
 """
 
@@ -23,7 +24,10 @@ MODEL = "claude-haiku-5-5"
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY"), reason="ANTHROPIC_API_KEY not set"),
+    pytest.mark.skipif(
+        not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")),
+        reason="ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN not set",
+    ),
 ]
 
 

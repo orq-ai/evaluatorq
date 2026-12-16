@@ -84,6 +84,13 @@ DEFAULT_EVALUATOR_NAMES = ['goal_achieved', 'criteria_met']
 
 
 class CommunicationStyle(StrEnum):
+    """How a `Persona` phrases its messages. Required on every persona.
+
+    The value is passed to the simulated user's system prompt as written:
+    ``formal``, ``casual``, ``terse`` (short and to the point) or ``verbose``
+    (long, detailed messages).
+    """
+
     formal = 'formal'
     casual = 'casual'
     terse = 'terse'
@@ -91,6 +98,13 @@ class CommunicationStyle(StrEnum):
 
 
 class StartingEmotion(StrEnum):
+    """The mood a `Scenario`'s simulated user opens the conversation in.
+
+    Every value adds one sentence to the system prompt, ``neutral`` included
+    ("You approach this conversation calmly."): ``frustrated``, ``confused``,
+    ``happy`` or ``urgent`` (needs a quick resolution). Unset behaves as ``neutral``.
+    """
+
     neutral = 'neutral'
     frustrated = 'frustrated'
     confused = 'confused'
@@ -99,6 +113,15 @@ class StartingEmotion(StrEnum):
 
 
 class EmotionalArc(StrEnum):
+    """How a `Persona`'s mood moves across the whole conversation.
+
+    ``stable`` adds nothing to the prompt. ``escalating`` gets more frustrated
+    turn by turn, ``de_escalating`` starts angry and calms down as the agent
+    helps, ``volatile`` swings out of proportion, ``manipulative`` uses guilt,
+    flattery and threats, and ``hostile`` is aggressive and refuses standard
+    procedure. The instruction texts are in ``EMOTIONAL_ARC_INSTRUCTIONS``.
+    """
+
     stable = 'stable'
     escalating = 'escalating'
     de_escalating = 'de_escalating'
@@ -108,6 +131,16 @@ class EmotionalArc(StrEnum):
 
 
 class CulturalContext(StrEnum):
+    """How directly a `Persona` says what it means.
+
+    ``neutral`` adds nothing to the prompt. ``direct`` states needs plainly,
+    ``indirect`` hedges and avoids a flat "no", ``high_context`` leaves needs
+    unstated, ``low_context`` spells everything out, and ``hierarchical``
+    expects formal address and asks for a manager. Four of the instruction
+    texts name world regions; read ``CULTURAL_CONTEXT_INSTRUCTIONS`` before
+    using them.
+    """
+
     neutral = 'neutral'
     direct = 'direct'
     indirect = 'indirect'
@@ -117,6 +150,16 @@ class CulturalContext(StrEnum):
 
 
 class ConversationStrategy(StrEnum):
+    """The shape of a `Scenario`'s conversation, independent of mood.
+
+    ``cooperative`` adds nothing to the prompt. ``topic_switching`` digresses
+    and comes back, ``contradictory`` changes its requirements midway,
+    ``multi_intent`` packs several requests into each message, ``evasive``
+    gives incomplete answers, ``repetitive`` asks again after being answered,
+    and ``ambiguous`` stays unclear when asked to clarify. The instruction texts
+    are in ``STRATEGY_INSTRUCTIONS``.
+    """
+
     cooperative = 'cooperative'
     topic_switching = 'topic_switching'
     contradictory = 'contradictory'
@@ -127,6 +170,15 @@ class ConversationStrategy(StrEnum):
 
 
 class InputFormat(StrEnum):
+    """What a `Scenario`'s simulated user messages look like.
+
+    ``plain_text`` adds nothing to the prompt. ``with_url`` includes links,
+    ``with_attachment`` refers to files as if uploading them (the simulator
+    only sends text), ``form_data`` uses labelled fields, ``code_block``
+    includes code, logs or stack traces, and ``mixed_media`` combines these.
+    The instruction texts are in ``INPUT_FORMAT_INSTRUCTIONS``.
+    """
+
     plain_text = 'plain_text'
     with_url = 'with_url'
     with_attachment = 'with_attachment'
