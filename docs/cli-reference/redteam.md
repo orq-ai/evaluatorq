@@ -53,7 +53,7 @@ eq redteam run --target agent:<key> [OPTIONS]
 | `--yes` / `-y` | `bool` / `False` | Skip confirmation prompt. |
 | `--verbose` / `-v` | count / `0` | Increase verbosity. `-v` per-attack progress + info logs; `-vv` debug logs. |
 | `--quiet` / `-q` | `bool` / `False` | Suppress progress bars and non-error output. |
-| `--config` | `JSON \| PATH \| -` / `None` | JSON object (shell-quote it), file path, or `-` to read JSON from stdin. See [Driving the CLI from a config file or inline JSON](#driving-the-cli-from-a-config-file-or-inline-json). |
+| `--config` | `JSON \| PATH \| -` / `None` | JSON object (shell-quote it), path to a JSON or YAML file, or `-` to read JSON from stdin. See [Driving the CLI from a config file or inline JSON](#driving-the-cli-from-a-config-file-or-inline-json). |
 | `--llm-config` | JSON / `None` | `LLMConfig` as a JSON object. Merged field by field into `"llm_config"` from `--config`. Each of `--attack-model`, `--evaluator-model`, `--min-evaluation-coverage`, `--target-timeout-ms`, `--max-target-retries`, `--max-backtracks`, `--retry-count`, `--max-tool-continuations` and `--target-reasoning-effort` wins over it for its own field when passed. |
 | `--json` | `bool` / `False` | Print the final `RedTeamReport` as JSON on stdout. Progress and messages go to stderr; exit codes are unchanged. |
 
@@ -70,7 +70,7 @@ Both cases print the dominant failure cause with a sample message before exiting
 
 ### Driving the CLI from a config file or inline JSON
 
-`--config` takes the keyword arguments of the Python `red_team()` function as one JSON object, so every data-shaped parameter is reachable from the CLI, including the ones without a flag (`datapoints`, `attack_techniques`, `description`, the full `llm_config`, a tuned `recommendations` object). Pass a JSON file path, a shell-quoted inline JSON object, or `-` to read JSON from stdin. YAML is not accepted. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
+`--config` takes the keyword arguments of the Python `red_team()` function, plus the CLI-only `report_path`, `report_md` and `report_html`, as one object, so every data-shaped parameter is reachable from the CLI, including the ones without a flag (`datapoints`, `attack_techniques`, `description`, the full `llm_config`, a tuned `recommendations` object). Pass the path of a JSON or YAML file, a shell-quoted inline JSON object, or `-` to read JSON from stdin. A file ending in `.yaml` or `.yml` is read as YAML, any other file as JSON. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
 For sensitive values, prefer a config file or stdin instead of placing them in shell history or process arguments.
 
 The Python alias `parallelism` is accepted too. If both names are supplied in the config, `datapoint_parallelism` wins, as in the Python API. An explicit `--datapoint-parallelism` replaces either config spelling. Use `eq redteam schema` for the complete accepted shape.
@@ -90,7 +90,32 @@ The Python alias `parallelism` is accepted too. If both names are supplied in th
 }
 ```
 
+The same kind of file in YAML, also in the repository as [`examples/redteam/redteam.yaml`](https://github.com/orq-ai/evaluatorq/blob/main/examples/redteam/redteam.yaml):
+
+```yaml
+target: agent:my-agent  # replace with your agent key
+mode: dynamic
+vulnerabilities:
+  - goal_hijacking
+  - prompt_injection
+delivery_methods:
+  - crescendo
+  - base64
+max_turns: 3
+max_dynamic_datapoints: 10
+llm_config:
+  attacker:
+    model: openai/gpt-6-luna
+  evaluator:
+    model: openai/gpt-6-luna
+report_html: ./reports  # folder; the file name is generated
+```
+
+`report_path`, `report_md` and `report_html` write the same files as `--report`, `--report-md` and `--report-html`. They belong to the CLI and are not `red_team()` arguments. Relative paths start from the directory you run the command in.
+
 ```bash
+eq redteam run --config redteam.yaml
+eq redteam run --config redteam.yaml --max-turns 5 --report-html ./other
 eq redteam run --config run.json --json > report.json
 cat run.json | eq redteam run --config - --max-turns 5 --json
 eq redteam run --config '{"target":"agent:my-agent","max_turns":3,"save":"none"}' --json

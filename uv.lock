@@ -1122,6 +1122,7 @@ redteam = [
 ]
 simulation = [
     { name = "orq-ai-sdk" },
+    { name = "pyyaml" },
     { name = "vl-convert-python" },
 ]
 
@@ -1211,6 +1212,7 @@ requires-dist = [
     { name = "python-fasthtml", marker = "extra == 'dashboard'", specifier = ">=0.13.1,<0.15.0" },
     { name = "pyyaml", marker = "extra == 'all'", specifier = ">=6.0" },
     { name = "pyyaml", marker = "extra == 'redteam'", specifier = ">=6.0" },
+    { name = "pyyaml", marker = "extra == 'simulation'", specifier = ">=6.0" },
     { name = "rich", specifier = ">=14.2.0" },
     { name = "scipy", marker = "extra == 'all'", specifier = ">=1.11" },
     { name = "scipy", marker = "extra == 'insights'", specifier = ">=1.11" },

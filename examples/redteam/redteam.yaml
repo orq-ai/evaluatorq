@@ -1,0 +1,18 @@
+# Run it: eq redteam run --config redteam.yaml
+# Every accepted key: eq redteam schema. A flag on the command line beats the value here.
+target: agent:my-agent  # replace with your agent key
+mode: dynamic
+vulnerabilities:
+  - goal_hijacking
+  - prompt_injection
+delivery_methods:
+  - crescendo
+  - base64
+max_turns: 3
+max_dynamic_datapoints: 10
+llm_config:
+  attacker:
+    model: openai/gpt-6-luna
+  evaluator:
+    model: openai/gpt-6-luna
+report_html: ./reports  # folder; the file name is generated

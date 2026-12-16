@@ -70,11 +70,19 @@ class RedTeamRunConfig(BaseModel):
     save: SaveMode = SaveMode.FINAL
 
 
+# Config fields the CLI consumes itself; `red_team` does not take them.
+CLI_OWNED_FIELDS = frozenset({'report_path', 'report_md', 'report_html'})
+
+
 class RedTeamCliConfig(RedTeamRunConfig):
     """What ``eq redteam run --config`` accepts, with the CLI's defaults.
 
-    One differs from `red_team`: ``verbosity`` is 1, a summary progress bar, because a terminal user is
-    watching. ``-v`` raises it, ``-q`` sets it to 0.
+    One default differs from `red_team`: ``verbosity`` is 1, a summary progress bar, because a terminal user is
+    watching. ``-v`` raises it, ``-q`` sets it to 0. The ``report_*`` fields are the CLI's own: they hold what the
+    flags of the same name take, and the command writes those files after the run.
     """
 
     verbosity: int = 1
+    report_path: Path | None = None
+    report_md: Path | None = None
+    report_html: Path | None = None

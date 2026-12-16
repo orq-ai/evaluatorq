@@ -147,13 +147,28 @@ class GenerateAndSimulateRunConfig(_SharedRunConfig):
     generation_instructions: str = ''
 
 
+# Config fields the CLI consumes itself; `simulate` and `generate_and_simulate` do not take them.
+CLI_OWNED_FIELDS = frozenset({'report_md', 'report_html'})
+
+
 class SimulateCliConfig(SimulateRunConfig):
-    """What ``eq sim simulate --config`` accepts, with the CLI's defaults: it saves the run unless told not to."""
+    """What ``eq sim simulate --config`` accepts, with the CLI's defaults: it saves the run unless told not to.
+
+    ``report_md`` and ``report_html`` are the CLI's own: they hold what the flags of the same name take, and the
+    command writes those reports after the run.
+    """
 
     save: ConfigSaveMode = SaveMode.FINAL
+    report_md: Path | None = None
+    report_html: Path | None = None
 
 
 class GenerateAndSimulateCliConfig(GenerateAndSimulateRunConfig):
-    """What ``eq sim run --config`` accepts, with the CLI's defaults: it saves the run unless told not to."""
+    """What ``eq sim run --config`` accepts, with the CLI's defaults: it saves the run unless told not to.
+
+    ``report_md`` and ``report_html`` are the CLI's own, as on `SimulateCliConfig`.
+    """
 
     save: ConfigSaveMode = SaveMode.FINAL
+    report_md: Path | None = None
+    report_html: Path | None = None

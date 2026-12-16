@@ -643,6 +643,8 @@ _SHARED_FLAGS: tuple[Flag, ...] = (
     Flag('openai_model', None, replaces=('target',)),
     Flag('memory_entity', 'memory_entity_id'),
     Flag('report_path', replaces=('report',)),
+    Flag('report_md'),
+    Flag('report_html'),
     Flag('name', 'run_name', replaces=('evaluation_name',)),
     Flag('max_turns'),
     Flag('repetitions'),
@@ -696,6 +698,8 @@ _CLI_OWNED_FIELDS = frozenset({
     'target',
     'memory_entity_id',
     'report_path',
+    'report_md',
+    'report_html',
     'evaluation_name',
     'evaluation_description',
     'orq_results_path',
@@ -832,8 +836,6 @@ def _finish_run(
     cfg: SimulateCliConfig | GenerateAndSimulateCliConfig,
     hooks: Any,
     results_path: Path | None,
-    report_md: Path | None,
-    report_html: Path | None,
     emit_json: Callable[[BaseModel], None] | None,
 ) -> None:
     """Write the CLI-owned outputs of a finished run and point at the run the SDK saved."""
@@ -843,10 +845,10 @@ def _finish_run(
     if hooks is not None and cfg.executive_summary:
         hooks.print_summary(run.results, executive_summary=run.executive_summary, experiment_url=run.experiment_url)
 
-    if report_md is not None:
-        _export_report(run, report_md, fmt='md')
-    if report_html is not None:
-        _export_report(run, report_html, fmt='html')
+    if cfg.report_md is not None:
+        _export_report(run, cfg.report_md, fmt='md')
+    if cfg.report_html is not None:
+        _export_report(run, cfg.report_html, fmt='html')
 
     report_path = cfg.report_path
     if report_path is not None:
@@ -1129,8 +1131,6 @@ def simulate(
         cfg=cfg,
         hooks=hooks,
         results_path=results_path,
-        report_md=report_md,
-        report_html=report_html,
         emit_json=emit_json,
     )
 
@@ -1445,8 +1445,6 @@ def run(
         cfg=cfg,
         hooks=hooks,
         results_path=results_path,
-        report_md=report_md,
-        report_html=report_html,
         emit_json=emit_json,
     )
 

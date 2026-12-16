@@ -11,11 +11,12 @@ import typer.main
 
 from evaluatorq.common.cli_config import Flag
 from evaluatorq.redteam import cli as redteam_cli
-from evaluatorq.redteam.run_config import RedTeamCliConfig, RedTeamRunConfig
+from evaluatorq.redteam.run_config import CLI_OWNED_FIELDS, RedTeamCliConfig, RedTeamRunConfig
 from evaluatorq.redteam.runner import red_team
 from evaluatorq.simulation import cli as sim_cli
 from evaluatorq.simulation.api import generate_and_simulate, simulate
 from evaluatorq.simulation.run_config import (
+    CLI_OWNED_FIELDS as SIM_CLI_OWNED_FIELDS,
     GenerateAndSimulateCliConfig,
     GenerateAndSimulateRunConfig,
     SimulateCliConfig,
@@ -76,27 +77,29 @@ def test_config_defaults_are_the_sdk_defaults(
         assert model.model_fields[name].get_default(call_default_factory=True) == param.default, name
 
 
-_CLI_DIFFERS_FROM_SDK_ONLY_IN: list[tuple[type[BaseModel], type[BaseModel], set[str]]] = [
-    (RedTeamCliConfig, RedTeamRunConfig, {'verbosity'}),
-    (SimulateCliConfig, SimulateRunConfig, {'save'}),
-    (GenerateAndSimulateCliConfig, GenerateAndSimulateRunConfig, {'save'}),
+_CLI_DIFFERS_FROM_SDK_ONLY_IN: list[tuple[type[BaseModel], type[BaseModel], set[str], frozenset[str]]] = [
+    (RedTeamCliConfig, RedTeamRunConfig, {'verbosity'}, CLI_OWNED_FIELDS),
+    (SimulateCliConfig, SimulateRunConfig, {'save'}, SIM_CLI_OWNED_FIELDS),
+    (GenerateAndSimulateCliConfig, GenerateAndSimulateRunConfig, {'save'}, SIM_CLI_OWNED_FIELDS),
 ]
 
 
 @pytest.mark.parametrize(
-    ('cli_model', 'sdk_model', 'overridden'),
+    ('cli_model', 'sdk_model', 'overridden', 'cli_only'),
     _CLI_DIFFERS_FROM_SDK_ONLY_IN,
-    ids=[cli.__name__ for cli, _, _ in _CLI_DIFFERS_FROM_SDK_ONLY_IN],
+    ids=[cli.__name__ for cli, _, _, _ in _CLI_DIFFERS_FROM_SDK_ONLY_IN],
 )
 def test_cli_model_differs_from_sdk_model_only_where_named(
-    cli_model: type[BaseModel], sdk_model: type[BaseModel], overridden: set[str]
+    cli_model: type[BaseModel], sdk_model: type[BaseModel], overridden: set[str], cli_only: frozenset[str]
 ) -> None:
-    assert set(cli_model.model_fields) == set(sdk_model.model_fields)
+    assert set(cli_model.model_fields) - set(sdk_model.model_fields) == cli_only
+    assert set(sdk_model.model_fields) <= set(cli_model.model_fields)
 
     differing = {
         name
         for name, field in cli_model.model_fields.items()
-        if field.get_default(call_default_factory=True)
+        if name not in cli_only
+        and field.get_default(call_default_factory=True)
         != sdk_model.model_fields[name].get_default(call_default_factory=True)
     }
     assert differing == overridden

@@ -24,6 +24,7 @@ import typer
 from pydantic import BaseModel, ValidationError
 
 from evaluatorq.common.cli_json import echo_json
+from evaluatorq.common.yaml_text import YamlTextError, load_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -39,7 +40,8 @@ _IMPLICIT_SOURCES = frozenset({'DEFAULT', 'DEFAULT_MAP'})
 def config_option_help(function: str, schema_command: str) -> str:
     """Help text for a ``--config`` option that carries ``function``'s keyword arguments."""
     return (
-        f'Inline JSON object, path to a JSON file, or "-" for stdin, holding {function} keyword arguments. '
+        f'Inline JSON object, path to a JSON or YAML file, or "-" for JSON on stdin, holding {function} keyword '
+        'arguments. '
         f'Flags passed on the command line override it, field by field. Unknown keys are rejected; '
         f'print the accepted shape with `{schema_command}`.'
     )
@@ -152,10 +154,30 @@ def parse_json_config(raw: str, model: type[BaseModel], *, flag: str, origin: st
     differs from its validation name would otherwise be silently dropped.
     """
     where = f'{origin}: ' if origin else ''
+    return _validated(_decode_json(raw, where=where, flag=flag, hint=''), model, flag=flag, where=where)
+
+
+def _decode_json(raw: str, *, where: str, flag: str, hint: str) -> Any:
+    """``json.loads`` that turns a syntax error into a usage error, with ``hint`` appended to it."""
     try:
-        data = json.loads(raw)
+        return json.loads(raw)
     except ValueError as exc:
-        raise typer.BadParameter(f'{where}{exc}', param_hint=flag) from exc
+        raise typer.BadParameter(f'{where}{exc}{hint}', param_hint=flag) from exc
+
+
+def _parse_yaml_config(raw: str, model: type[BaseModel], *, flag: str, origin: str) -> dict[str, Any]:
+    """`parse_json_config` for a YAML document."""
+    try:
+        data = load_yaml(raw, origin=origin)
+    except YamlTextError as exc:
+        raise typer.BadParameter(str(exc), param_hint=flag) from exc
+    return _validated(data, model, flag=flag, where=f'{origin}: ')
+
+
+def _validated(data: Any, model: type[BaseModel], *, flag: str, where: str) -> dict[str, Any]:
+    """Require a mapping with string keys at the top level, then validate it against ``model``."""
+    if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):
+        raise typer.BadParameter(f'{where}must be a mapping of keyword arguments with string keys.', param_hint=flag)
     try:
         model.model_validate(data, extra='forbid')
     except ValidationError as exc:
@@ -164,11 +186,23 @@ def parse_json_config(raw: str, model: type[BaseModel], *, flag: str, origin: st
 
 
 def load_config(source: str, model: type[BaseModel], *, flag: str = '--config') -> dict[str, Any]:
-    """Read inline JSON, a path or ``-`` for stdin; validate the JSON and return its parsed object."""
+    """Read inline JSON, a path or ``-`` for stdin; validate the document and return its parsed object.
+
+    A ``.yaml`` or ``.yml`` path is read as YAML; everything else is JSON.
+    """
     if source.lstrip().startswith('{'):
         return parse_json_config(source, model, flag=flag, origin='inline JSON')
     raw, origin = _read_source(source, flag=flag)
-    return parse_json_config(raw, model, flag=flag, origin=origin)
+    if Path(source).suffix.lower() in {'.yaml', '.yml'}:
+        return _parse_yaml_config(raw, model, flag=flag, origin=origin)
+    if source == STDIN_SOURCE:
+        hint = ' (stdin is read as JSON; pass a .yaml file for YAML)'
+    elif Path(source).suffix.lower() == '.json' or raw.lstrip()[:1] in {'{', '['}:
+        hint = ''
+    else:
+        hint = ' (YAML files must end in .yaml or .yml)'
+    where = f'{origin}: '
+    return _validated(_decode_json(raw, where=where, flag=flag, hint=hint), model, flag=flag, where=where)
 
 
 def _set_path(target: dict[str, Any], path: str, value: Any) -> None:
