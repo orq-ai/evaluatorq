@@ -16,6 +16,7 @@ from evaluatorq.redteam.runner import red_team
 from evaluatorq.simulation import cli as sim_cli
 from evaluatorq.simulation.api import generate_and_simulate, simulate
 from evaluatorq.simulation.run_config import (
+    CLI_OWNED_FIELDS as SIM_CLI_OWNED_FIELDS,
     GenerateAndSimulateCliConfig,
     GenerateAndSimulateRunConfig,
     SimulateCliConfig,
@@ -78,8 +79,8 @@ def test_config_defaults_are_the_sdk_defaults(
 
 _CLI_DIFFERS_FROM_SDK_ONLY_IN: list[tuple[type[BaseModel], type[BaseModel], set[str], frozenset[str]]] = [
     (RedTeamCliConfig, RedTeamRunConfig, {'verbosity'}, CLI_OWNED_FIELDS),
-    (SimulateCliConfig, SimulateRunConfig, {'save'}, frozenset()),
-    (GenerateAndSimulateCliConfig, GenerateAndSimulateRunConfig, {'save'}, frozenset()),
+    (SimulateCliConfig, SimulateRunConfig, {'save'}, SIM_CLI_OWNED_FIELDS),
+    (GenerateAndSimulateCliConfig, GenerateAndSimulateRunConfig, {'save'}, SIM_CLI_OWNED_FIELDS),
 ]
 
 

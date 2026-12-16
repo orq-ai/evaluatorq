@@ -593,7 +593,7 @@ def test_the_config_says_where_the_reports_go_and_a_flag_wins(tmp_path: Path) ->
         tmp_path,
         {
             'target': 'agent:x',
-            'report': str(tmp_path / 'out' / 'report.json'),
+            'report_path': str(tmp_path / 'out' / 'report.json'),
             'report_md': str(tmp_path / 'md'),
             'report_html': str(tmp_path / 'html'),
         },
@@ -605,7 +605,7 @@ def test_the_config_says_where_the_reports_go_and_a_flag_wins(tmp_path: Path) ->
     assert json.loads((tmp_path / 'out' / 'report.json').read_text(encoding='utf-8'))['tested_agents'] == ['agent:x']
     assert len(list((tmp_path / 'md').glob('*.md'))) == 1
     assert len(list((tmp_path / 'html').glob('*.html'))) == 1
-    assert not {'report', 'report_md', 'report_html'} & set(fake.call_args.kwargs)
+    assert not {'report_path', 'report_md', 'report_html'} & set(fake.call_args.kwargs)
 
 
 def test_report_flags_win_over_the_config_paths(tmp_path: Path) -> None:
@@ -613,7 +613,7 @@ def test_report_flags_win_over_the_config_paths(tmp_path: Path) -> None:
         tmp_path,
         {
             'target': 'agent:x',
-            'report': str(tmp_path / 'out' / 'report.json'),
+            'report_path': str(tmp_path / 'out' / 'report.json'),
             'report_md': str(tmp_path / 'md'),
             'report_html': str(tmp_path / 'html'),
         },
@@ -639,7 +639,7 @@ def test_report_flags_win_over_the_config_paths(tmp_path: Path) -> None:
     assert not (tmp_path / 'out').exists()
     assert not (tmp_path / 'md').exists()
     assert not (tmp_path / 'html').exists()
-    assert not {'report', 'report_md', 'report_html'} & set(fake.call_args.kwargs)
+    assert not {'report_path', 'report_md', 'report_html'} & set(fake.call_args.kwargs)
 
 
 def test_the_shipped_example_config_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

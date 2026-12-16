@@ -14,9 +14,7 @@ Config-backed flags therefore declare no default of their own: the model's defau
 
 from __future__ import annotations
 
-import functools
 import json
-import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +24,7 @@ import typer
 from pydantic import BaseModel, ValidationError
 
 from evaluatorq.common.cli_json import echo_json
+from evaluatorq.common.yaml_text import YamlTextError, load_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -166,64 +165,12 @@ def _decode_json(raw: str, *, where: str, flag: str, hint: str) -> Any:
         raise typer.BadParameter(f'{where}{exc}{hint}', param_hint=flag) from exc
 
 
-@functools.cache
-def _config_yaml_loader() -> type[Any]:
-    """A ``SafeLoader`` that reads scalars as JSON does, so a YAML config means what the same JSON would.
-
-    Only ``true``/``false`` (any of PyYAML's casings), JSON-grammar numbers and null are typed; everything else
-    stays a string, so ``no``, ``y``, ``010``, ``1_000``, ``0x1F``, ``+5``, ``22:30``, ``=`` and unquoted dates are
-    text. Null follows YAML (``~``, ``null``, ``Null``, ``NULL`` and an empty value). This governs implicit
-    (untagged) scalars only; explicit ``!!`` tags are out of scope.
-    """
-    import yaml
-
-    dropped = {
-        'tag:yaml.org,2002:bool',
-        'tag:yaml.org,2002:int',
-        'tag:yaml.org,2002:float',
-        'tag:yaml.org,2002:timestamp',
-        'tag:yaml.org,2002:value',
-    }
-
-    class ConfigLoader(yaml.SafeLoader):
-        pass
-
-    ConfigLoader.yaml_implicit_resolvers = {
-        first: [(tag, regexp) for tag, regexp in resolvers if tag not in dropped]
-        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
-    }
-    bool_re = re.compile(r'^(?:true|True|TRUE|false|False|FALSE)$')
-    int_re = re.compile(r'^-?(?:0|[1-9][0-9]*)$')
-    float_re = re.compile(r'^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)$')
-    for tag, regexp, firsts in (
-        ('tag:yaml.org,2002:bool', bool_re, 'tTfF'),
-        ('tag:yaml.org,2002:int', int_re, '-0123456789'),
-        ('tag:yaml.org,2002:float', float_re, '-0123456789'),
-    ):
-        for first in firsts:
-            ConfigLoader.yaml_implicit_resolvers.setdefault(first, []).append((tag, regexp))
-    return ConfigLoader
-
-
 def _parse_yaml_config(raw: str, model: type[BaseModel], *, flag: str, origin: str) -> dict[str, Any]:
     """`parse_json_config` for a YAML document."""
     try:
-        import yaml
-    except ImportError as exc:
-        raise typer.BadParameter(
-            f'Reading {origin} needs PyYAML. Install it with: python -m pip install pyyaml, or use a .json file.',
-            param_hint=flag,
-        ) from exc
-    try:
-        data = yaml.load(raw, Loader=_config_yaml_loader())  # noqa: S506 - a SafeLoader subclass
-    except yaml.YAMLError as exc:
-        mark = getattr(exc, 'problem_mark', None)
-        if isinstance(exc, yaml.MarkedYAMLError) and mark is not None:
-            what = f'{exc.context}, {exc.problem}' if exc.context else exc.problem
-            message = f'{origin}: line {mark.line + 1}, column {mark.column + 1}: {what}'
-        else:
-            message = f'{origin}: {exc}'
-        raise typer.BadParameter(message, param_hint=flag) from exc
+        data = load_yaml(raw, origin=origin)
+    except YamlTextError as exc:
+        raise typer.BadParameter(str(exc), param_hint=flag) from exc
     return _validated(data, model, flag=flag, where=f'{origin}: ')
 
 

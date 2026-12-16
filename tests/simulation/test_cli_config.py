@@ -186,6 +186,33 @@ def test_a_yaml_config_reaches_simulation_and_a_flag_wins(tmp_path: Path, comman
 
 
 @pytest.mark.parametrize('command', ['simulate', 'run'])
+def test_report_md_and_html_come_from_the_config_and_flags_win(tmp_path: Path, command: str) -> None:
+    source = 'previous_run: latest' if command == 'simulate' else 'agent_description: bot'
+    config = tmp_path / 'sim.yaml'
+    config.write_text(
+        f'target: agent:x\n{source}\nreport_md: {tmp_path / "md"}\nreport_html: {tmp_path / "html"}\n',
+        encoding='utf-8',
+    )
+
+    result, fake = _invoke(command, ['--config', str(config)])
+
+    assert result.exit_code == 0, _flat(result.output)
+    assert len(list((tmp_path / 'md').glob('*.md'))) == 1
+    assert len(list((tmp_path / 'html').glob('*.html'))) == 1
+    assert not {'report_md', 'report_html'} & set(fake.call_args.kwargs)
+
+    result, _ = _invoke(
+        command,
+        ['--config', str(config), '--report-md', str(tmp_path / 'flag-md'), '--report-html', str(tmp_path / 'flag-html')],
+    )
+
+    assert result.exit_code == 0, _flat(result.output)
+    assert len(list((tmp_path / 'flag-md').glob('*.md'))) == 1
+    assert len(list((tmp_path / 'flag-html').glob('*.html'))) == 1
+    assert len(list((tmp_path / 'md').glob('*.md'))) == 1
+
+
+@pytest.mark.parametrize('command', ['simulate', 'run'])
 def test_malformed_inline_json_is_a_usage_error_without_running(command: str) -> None:
     result, fake = _invoke(command, ['--config', '{not json'])
 

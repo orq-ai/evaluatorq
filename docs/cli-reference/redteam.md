@@ -70,7 +70,7 @@ Both cases print the dominant failure cause with a sample message before exiting
 
 ### Driving the CLI from a config file or inline JSON
 
-`--config` takes the keyword arguments of the Python `red_team()` function, plus the CLI-only `report`, `report_md` and `report_html`, as one object, so every data-shaped parameter is reachable from the CLI, including the ones without a flag (`datapoints`, `attack_techniques`, `description`, the full `llm_config`, a tuned `recommendations` object). Pass the path of a JSON or YAML file, a shell-quoted inline JSON object, or `-` to read JSON from stdin. A file ending in `.yaml` or `.yml` is read as YAML, any other file as JSON. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
+`--config` takes the keyword arguments of the Python `red_team()` function, plus the CLI-only `report_path`, `report_md` and `report_html`, as one object, so every data-shaped parameter is reachable from the CLI, including the ones without a flag (`datapoints`, `attack_techniques`, `description`, the full `llm_config`, a tuned `recommendations` object). Pass the path of a JSON or YAML file, a shell-quoted inline JSON object, or `-` to read JSON from stdin. A file ending in `.yaml` or `.yml` is read as YAML, any other file as JSON. Inline JSON is recognized after leading whitespace is stripped; a filename beginning with `{` can be passed as `./{name}.json` to disambiguate it. Malformed inline JSON is reported as a JSON usage error and is not retried as a file path.
 For sensitive values, prefer a config file or stdin instead of placing them in shell history or process arguments.
 
 The Python alias `parallelism` is accepted too. If both names are supplied in the config, `datapoint_parallelism` wins, as in the Python API. An explicit `--datapoint-parallelism` replaces either config spelling. Use `eq redteam schema` for the complete accepted shape.
@@ -111,7 +111,7 @@ llm_config:
 report_html: ./reports  # folder; the file name is generated
 ```
 
-`report`, `report_md` and `report_html` write the same files as `--report`, `--report-md` and `--report-html`. They belong to the CLI and are not `red_team()` arguments. Relative paths start from the directory you run the command in.
+`report_path`, `report_md` and `report_html` write the same files as `--report`, `--report-md` and `--report-html`. They belong to the CLI and are not `red_team()` arguments. Relative paths start from the directory you run the command in.
 
 ```bash
 eq redteam run --config redteam.yaml

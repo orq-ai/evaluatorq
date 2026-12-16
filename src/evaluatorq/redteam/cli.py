@@ -308,7 +308,7 @@ _RUN_FLAGS: tuple[Flag, ...] = (
     Flag('from_run', 'previous_run', replaces=_REPLAY_FIELDS),
     Flag('artifacts_dir'),
     Flag('save'),
-    Flag('report_path', 'report'),
+    Flag('report_path'),
     Flag('report_md'),
     Flag('report_html'),
     Flag('executive_summary', 'generate_executive_summary'),
@@ -739,7 +739,7 @@ def run(
             metavar='PATH|JSON|-',
             help=(
                 f'{config_option_help("red_team()", "eq redteam schema")} '
-                'It also takes the CLI-only report, report_md and report_html.'
+                'It also takes the CLI-only report_path, report_md and report_html.'
             ),
         ),
     ] = None,
@@ -797,10 +797,10 @@ def run(
         typer.echo(f'Error: {e}', err=True)
         raise typer.Exit(code=1) from None
 
-    if cfg.report:
-        cfg.report.parent.mkdir(parents=True, exist_ok=True)
-        cfg.report.write_text(json.dumps(report.model_dump(mode='json'), indent=2, default=str), encoding='utf-8')
-        typer.echo(f'Report saved to {cfg.report}')
+    if cfg.report_path:
+        cfg.report_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg.report_path.write_text(json.dumps(report.model_dump(mode='json'), indent=2, default=str), encoding='utf-8')
+        typer.echo(f'Report saved to {cfg.report_path}')
 
     if cfg.report_md:
         md_path = write_markdown_report(report, output_dir=cfg.report_md, target=targets)

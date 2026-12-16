@@ -388,6 +388,7 @@ dependencies = [
 ]
   simulation = [
   "orq-ai-sdk>=4.15",
+  "pyyaml>=6.0",
   "vl-convert-python>=1.6.0"
 ]
   dashboard = [
