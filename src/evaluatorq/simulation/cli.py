@@ -2074,7 +2074,10 @@ def _validate_datapoints(path: Path) -> None:
     valid_datapoints: list[SimulationDatapoint] = []
     for i, line in enumerate(lines, start=1):
         try:
-            dp = SimulationDatapoint.model_validate_json(line)
+            # extra='forbid' rejects unknown keys at every depth, as `--config` does: the
+            # runner drops them silently, so a misspelt `"emotinal_arc"` would otherwise
+            # validate clean and run a cooperative user.
+            dp = SimulationDatapoint.model_validate_json(line, extra='forbid')
             valid_datapoints.append(dp)
         except Exception as exc:  # noqa: PERF203
             typer.echo(f'Line {i}: {exc}', err=True)
@@ -2084,6 +2087,11 @@ def _validate_datapoints(path: Path) -> None:
 
     if bad_count:
         _recho(f'[red]✗[/] [bold]{bad_count}[/] invalid line(s) in {escape(str(path))}', soft_wrap=True)
+        raise typer.Exit(1)
+    if not lines:
+        # A run on an empty file simulates nothing and exits clean, so a CI gate that
+        # validates an export which silently came out empty would otherwise pass.
+        _recho(f'[red]✗[/] no datapoints in {escape(str(path))}', soft_wrap=True)
         raise typer.Exit(1)
 
     _recho(

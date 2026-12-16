@@ -1,0 +1,50 @@
+interactions:
+- request:
+    body: '{"model":"openai/gpt-4o-mini","input":[{"role":"user","content":[{"type":"input_text","text":"What
+      color is this image? Reply with just the color name."},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAATElEQVR42u3PQQ0AAAgEoNP+nTWCbzdoQE1+6wgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIHBZShQF/CY4YrwAAAABJRU5ErkJggg==","detail":"auto"}]}],"instructions":"Reply
+      tersely.","max_output_tokens":10000}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate
+      connection:
+      - keep-alive
+      content-length:
+      - '471'
+      content-type:
+      - application/json
+      host:
+      - my.orq.ai
+      x-stainless-raw-response:
+      - 'true'
+    method: POST
+    uri: https://my.orq.ai/v3/router/responses
+  response:
+    body:
+      string: '{"background": false, "completed_at": 1797431591, "created_at": 1797431591,
+        "error": null, "frequency_penalty": 0, "id": "resp_01M9ZMAZZ1WPMHVJNRMMHJGCYE",
+        "incomplete_details": null, "input": null, "instructions": "Reply tersely.",
+        "max_output_tokens": 10000, "max_tool_calls": null, "metadata": {}, "model":
+        "openai/gpt-4o-mini", "object": "response", "output": [{"content": [{"type":
+        "output_text", "text": "Red", "annotations": [], "logprobs": []}], "id": "msg_0d60d520da628d42016b22a1275efc87d282c68ab34f0d1e85",
+        "role": "assistant", "status": "completed", "type": "message"}], "parallel_tool_calls":
+        true, "presence_penalty": 0, "previous_response_id": null, "prompt_cache_key":
+        null, "prompt_cache_options": null, "prompt_cache_retention": "in_memory",
+        "reasoning": null, "safety_identifier": "scrubbed-safety-identifier", "service_tier":
+        "default", "status": "completed", "store": true, "telemetry": {"trace_id":
+        "00000000000000000000000000000000", "span_id": "0000000000000000"}, "temperature":
+        1, "text": {"format": {"type": "text"}, "verbosity": "medium"}, "tool_choice":
+        "auto", "tools": [], "top_logprobs": 0, "top_p": 1, "truncation": "auto",
+        "usage": {"input_cost": 0.0008376, "input_tokens": 8528, "input_tokens_details":
+        {"cached_tokens": 2944, "cache_write_tokens": 0, "cache_creation_tokens":
+        0, "cache_write_tokens_details": {"ttl_30m_tokens": 0, "ttl_12h_tokens": 0}},
+        "output_cost": 1.2e-06, "output_tokens": 2, "output_tokens_details": {"reasoning_tokens":
+        0}, "total_cost": 0.0010596, "total_tokens": 8530}, "user": null}'
+    headers:
+      content-type:
+      - application/json; charset=utf-8
+    status:
+      code: 200
+      message: OK
+version: 1

@@ -151,6 +151,9 @@ plugins:
           - signals.md: Deterministic measurements and tags computed from agent trajectories.
           - insights.md: Label and discover patterns in a population of Orq traces.
           - guides/agent-simulation.md: Multi-turn, persona-driven conversation testing with an LLM judge.
+          - guides/simulation-behaviour.md: The five optional Persona and Scenario fields that decide how the simulated user behaves.
+          - guides/simulation-behaviour-values.md: Every value of the five behaviour fields and the instruction each one sends to the simulated user.
+          - guides/simulation-behaviour-generated.md: Why generated cases come back with calm, cooperative users, and how to set the behaviour fields on them.
           - guides/simulation-scoring.md: How the judge audits criteria and how the built-in scorers turn a conversation into numbers.
           - guides/simulation-replay.md: Keep simulation cases and rerun them, from a file, an Orq dataset or a saved run.
           - guides/simulation-from-traces.md: Build simulation cases from recorded production traces.
@@ -310,6 +313,10 @@ nav:
       - Trace Insights: insights.md
       - Agent Simulation:
           - Overview: guides/agent-simulation.md
+          - Behaviour Fields:
+              - Overview: guides/simulation-behaviour.md
+              - Field Values: guides/simulation-behaviour-values.md
+              - Generated Cases: guides/simulation-behaviour-generated.md
           - Scoring: guides/simulation-scoring.md
           - Reuse and Replay Cases: guides/simulation-replay.md
           - Cases from Traces: guides/simulation-from-traces.md
