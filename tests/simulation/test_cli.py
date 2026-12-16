@@ -446,6 +446,31 @@ def test_validate_dataset_bad_lines(tmp_path: Path) -> None:
     assert result.exit_code == 1
 
 
+def test_validate_rejects_unknown_nested_key(tmp_path: Path) -> None:
+    """A misspelt behaviour field is dropped at run time, so validate must refuse it."""
+    dp_file = _make_datapoints_file(tmp_path, count=1)
+    row = json.loads(dp_file.read_text(encoding="utf-8").splitlines()[0])
+    row["persona"]["attitude"] = "escalating"
+    typo = tmp_path / "typo.jsonl"
+    typo.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["validate", "--input", str(typo)])
+
+    assert result.exit_code == 1, result.output
+    assert "persona.attitude" in result.output
+    assert "Extra inputs are not permitted" in result.output
+
+
+def test_validate_rejects_empty_file(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["validate", "--input", str(empty)])
+
+    assert result.exit_code == 1, result.output
+    assert "no datapoints" in result.output
+
+
 def test_validate_accepts_input_option(tmp_path: Path) -> None:
     dp_file = _make_datapoints_file(tmp_path, count=2)
 

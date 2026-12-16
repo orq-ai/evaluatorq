@@ -1,0 +1,83 @@
+name: Dashboard browser smoke (weekly)
+
+# Opens the dashboard in a real headless Chromium over synthetic saved runs (red teaming, simulation, Insights) and
+# fails on a console error, a failed request, a missing key element or an htmx swap that does not happen. The
+# minidom harness in tests/dashboard/*.cjs and the Starlette TestClient never run real CSS, htmx or page JavaScript,
+# so a broken stylesheet or script passes both. Weekly rather than per-PR: it needs a browser download and
+# Google Fonts, and an outage in either would make a required check flaky. It never blocks a PR; it opens an issue.
+
+on:
+  schedule:
+    - cron: "0 7 * * 1" # Mondays 07:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-smoke:
+    name: Browser smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras --all-groups
+
+      - name: Install Chromium
+        run: uv run playwright install --with-deps chromium
+
+      - name: Run the browser smoke test
+        env:
+          EVALUATORQ_BROWSER_SCREENSHOTS: ${{ github.workspace }}/browser-smoke-screenshots
+        run: uv run pytest -m browser tests/dashboard/test_browser_smoke.py
+
+      - name: Upload screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-smoke-screenshots
+          path: browser-smoke-screenshots/
+          if-no-files-found: ignore
+
+  report:
+    name: Report failures
+    needs: [browser-smoke]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+
+    steps:
+      - name: Open an issue
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.runId,
+            })
+            const jobLinks = jobs
+              .filter(job => job.conclusion === 'failure')
+              .map(job => `- [${job.name}](${job.html_url})`)
+              .join('\n')
+            const failedJobDetails = jobLinks ? `\n\nFailed jobs:\n${jobLinks}` : ''
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Weekly dashboard browser smoke test failed (${new Date().toISOString().slice(0, 10)})`,
+              body: `The headless-browser smoke test of the dashboard failed. The run uploads a screenshot of each failing page as the browser-smoke-screenshots artifact.${failedJobDetails}\n\nWorkflow run: ${url}`,
+              labels: ['ci'],
+            })

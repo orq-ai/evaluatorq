@@ -57,6 +57,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Full history so the coverage gate below can diff against the PR base.
+          fetch-depth: 0
 
       - name: Set up Node.js for dashboard behavior tests
         uses: actions/setup-node@v7
@@ -85,7 +87,7 @@ jobs:
       # for it. The other legs run the same suite bare, above.
       - name: Test (unit only, with coverage)
         if: matrix.python-version == '3.13' && matrix.os == 'ubuntu-latest'
-        run: uv run pytest -m 'not integration' -n auto --cov --cov-report=term
+        run: uv run pytest -m 'not integration' -n auto --cov --cov-report=term --cov-report=xml
 
       # Posts a coverage comment on PRs and, on push to main, writes badge +
       # report data to the `python-coverage-comment-action-data` branch. Uses the
@@ -97,6 +99,19 @@ jobs:
         continue-on-error: true
         with:
           GITHUB_TOKEN: ${{ github.token }}
+
+      # Gate on the lines this PR changed, not the whole-repo percentage: the
+      # changed lines must be at least 80% covered. Needs the full-history checkout.
+      - name: Changed-line coverage gate (diff-cover)
+        if: github.event_name == 'pull_request' && matrix.python-version == '3.13' && matrix.os == 'ubuntu-latest'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          status=0
+          uv run diff-cover coverage.xml --compare-branch="origin/$BASE_REF" --fail-under=80 --format "markdown:diff-cover.md" || status=$?
+          cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
   examples:
     name: Examples (static)

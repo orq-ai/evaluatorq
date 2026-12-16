@@ -20,11 +20,12 @@ exclude = [ "examples/", ".venv/", "tests/" ]
 testpaths = [ "tests" ]
 python_files = [ "test_*.py", "*_test.py" ]
 norecursedirs = [ ".venv", "dist", "*.egg-info" ]
-addopts = [ "-m", "not integration and not slow", "-p", "no:randomly" ]
+addopts = [ "-m", "not integration and not slow and not browser", "-p", "no:randomly" ]
 markers = [
   "integration: marks tests as integration tests (require ORQ_API_KEY in .env)",
   "allow_network: test may open real outbound connections (exempt from the conftest network guard)",
-  "slow: marks tests that require real elapsed time for timeout or scheduler behavior"
+  "slow: marks tests that require real elapsed time for timeout or scheduler behavior",
+  "browser: drives the dashboard in a headless browser (needs the browser dependency group and `playwright install chromium`)"
 ]
 timeout = 120
 
@@ -463,11 +464,15 @@ docs = [
   "mkdocs-htmlproofer-plugin>=1.2.0",
   "mkdocs-llmstxt>=0.5.0",
 ]
+browser = [
+  "playwright>=1.49.0",
+]
 dev = [
   "pytest>=8.0.0",
   "pytest-asyncio>=1.2.0",
   "pytest-timeout>=2.3.0",
   "pytest-xdist>=3.6.0",
+  "pytest-recording>=0.13.2",
   "tomli>=2.0.0; python_version < '3.11'",
   "ty==0.0.100",
   "ruff>=0.14.3",
@@ -481,8 +486,10 @@ dev = [
   "langgraph>=0.2.0",
   "typer>=0.12.0",
   "pytest-cov>=7.0.0",
+  "diff-cover>=9.0.0",
   "watchdog>=4.0.0",
   "openai-agents>=0.1.0",
   "vl-convert-python>=1.6.0",
   "pytest-randomly>=5.0.0",
+  "hypothesis>=6.100",
 ]

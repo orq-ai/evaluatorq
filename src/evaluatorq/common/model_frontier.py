@@ -1525,12 +1525,19 @@ def rank_cheapest_top(
     return sorted(best.values(), key=lambda m: (-m.default_index, m.price, m.router_id))
 
 
+def seat_floor_reason(model: ScoredModel) -> str | None:
+    """The reason `unseatable_reason` gives for a model under MIN_SEAT_INDEX; None when it clears it."""
+    if model.default_index < MIN_SEAT_INDEX:
+        return f'index {model.default_index} is under the {MIN_SEAT_INDEX} floor'
+    return None
+
+
 def unseatable_reason(model: ScoredModel) -> str | None:
     """Why a model may not hold any recommended seat, pool or jury; None if it may."""
     if model.free:
         return f'free (input {model.input_price}, output {model.output_price} per 1M)'
-    if model.default_index < MIN_SEAT_INDEX:
-        return f'index {model.default_index} is under the {MIN_SEAT_INDEX} floor'
+    if floor := seat_floor_reason(model):
+        return floor
     if model.is_contributor:
         return CONTRIBUTOR_REASON
     if headline_contradicts_its_own_rung(model):
