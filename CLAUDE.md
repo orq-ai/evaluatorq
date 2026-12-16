@@ -53,7 +53,7 @@ uv run pytest -m 'not integration' path/to/test.py::test_name
 uv run pytest -m integration
 
 # Mutation testing (weekly in CI, never on PRs). Scope and test selection: [tool.mutmut] in pyproject.toml.
-# A full run takes about 35 minutes; pass a mutant glob to check one module. Results stay in mutants/.
+# A full run takes about 10 minutes on a 12-core laptop; pass a mutant glob to check one module. Results stay in mutants/.
 uv run mutmut run "evaluatorq.common.extract_json*"
 uv run mutmut results            # surviving mutants
 uv run mutmut show <mutant-name> # the diff a survivor makes
