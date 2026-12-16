@@ -114,6 +114,8 @@ uv run ty check                     # configured repo surface — NOT a path
 uv run pytest -m 'not integration'
 ```
 
+Changed-line coverage gate: CI fails a PR when under 80% of the lines it changed are covered. Check it locally with `uv run pytest -m 'not integration' --cov --cov-report=xml && uv run diff-cover coverage.xml --compare-branch=origin/main --fail-under=80` (the full suite with coverage is slow, so run it once; a scoped pytest run reports uncovered lines for files it does not exercise).
+
 **Do not scope `ty` to a path.** The configured bare check covers `tests/`, `src/`, root Python files, and docs Python files. A scoped run can pass while CI fails on a type error elsewhere. CI runs the bare check once, on Ubuntu with Python 3.10.
 
 **Never run pytest with xdist locally: no `-n auto`, no `-n <N>`.** Each xdist worker collects the whole suite, so on a laptop running several worktrees at once it multiplies CPU and memory and slows every other session. CI adds `-n auto` on its own runners; that is the only place it belongs. This applies to every subagent you dispatch, so say it in the dispatch prompt. To go faster, scope the run to the test files your change touches first, then run the full serial suite once before pushing.
