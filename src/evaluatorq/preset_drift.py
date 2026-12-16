@@ -28,11 +28,15 @@ from pydantic import BaseModel, Field
 
 from evaluatorq.common.model_frontier import (
     MANUAL_MODEL_CARDS,
+    MAX_BLEND,
     ScoredModel,
     headline_contradicts_its_own_rung,
     in_family_upgrades,
     public_listings,
     rank_cheapest_top,
+    region_compatible,
+    seat_floor_reason,
+    seatable,
     unseatable_reason,
     with_aa_fills,
     with_manual_cards,
@@ -44,6 +48,7 @@ from evaluatorq.jury_presets import (
     REVIEWED_SUCCESSORS,
     STALE_SEAT_WAIVERS,
     UNSCORED_SEAT_WAIVERS,
+    JuryPreset,
     all_router_ids,
     judge_family,
     model_identity,
@@ -83,6 +88,13 @@ class Finding(BaseModel):
     needs_human: bool = Field(
         default=False,
         description='True when the code found no option, so an agent cannot propose a fix on its own.',
+    )
+    auto_apply: bool = Field(
+        default=False,
+        description=(
+            'True when the seat must go on facts alone (no longer listed, or under the index floor), '
+            'so the first option is taken without a web check.'
+        ),
     )
 
 
@@ -191,24 +203,117 @@ class _Ctx:
     earliest: dict[str, datetime]
 
 
+def _same_family(router_id: str, family: str) -> bool:
+    try:
+        return judge_family(router_id) == family
+    except ValueError:
+        return False
+
+
+# A replacement may cost up to this multiple of the seat it replaces, so a cheap
+# seat is not handed the strongest, priciest model of its lineage.
+PRICE_TIER_HEADROOM = 1.5
+
+
+def _anchor(ctx: _Ctx, router_id: str, preset: JuryPreset) -> ScoredModel | None:
+    """The card that fixes a seat's region: its own, or for a seat with no card, its panel's."""
+    return ctx.reachable.get(router_id) or next(
+        (ctx.reachable[j] for j in preset.judges if j != router_id and j in ctx.reachable), None
+    )
+
+
+def _price_ceiling(ctx: _Ctx, router_id: str, preset: JuryPreset) -> float:
+    """The most a replacement may cost: the seat's own price tier.
+
+    A retired seat usually has no card left, so its tier is the priciest card on
+    its panel. cheap-aggregate also keeps its derivation ceiling, MAX_BLEND.
+    """
+    own = ctx.reachable.get(router_id)
+    prices = [own.price] if own else [ctx.reachable[j].price for j in preset.judges if j in ctx.reachable]
+    ceiling = max(prices, default=float('inf')) * PRICE_TIER_HEADROOM
+    return min(ceiling, MAX_BLEND) if preset.name == 'cheap-aggregate' else ceiling
+
+
+def _replacements(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[ScoredModel]:
+    """Seatable stand-ins for a seat that has to go, best first.
+
+    The same weights on another host come first, then the strongest model of the
+    same lineage within the seat's price tier, so the panel keeps its family mix
+    and its cost. A candidate must serve from the seat's region.
+    """
+    taken = {*preset.judges, *preset.reserve_judges}
+    family, identity = judge_family(router_id), model_identity(router_id)
+    anchor = _anchor(ctx, router_id, preset)
+    ceiling = _price_ceiling(ctx, router_id, preset)
+    candidates = sorted(
+        (
+            m
+            for m in ctx.models
+            if m.router_id not in taken
+            and m.router_id in ctx.listed
+            and _same_family(m.router_id, family)
+            and seatable(m)
+            and m.price <= ceiling
+            and (anchor is None or region_compatible(m, anchor))
+        ),
+        key=lambda m: (model_identity(m.router_id) != identity, -m.default_index, m.price, m.router_id),
+    )
+    return candidates[:3]
+
+
+def _duplicated_seats(judges: tuple[str, ...]) -> int:
+    """How many judges share a lineage with another judge on the same panel."""
+    families = [judge_family(j) for j in judges]
+    return sum(1 for f in families if families.count(f) > 1)
+
+
+def _unseat_options(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[str]:
+    """How to take a retired or under-floor seat out of one preset.
+
+    A judge is replaced by a seatable reserve from its region first, but only
+    when that does not seat a lineage twice (single-provider-trio already does,
+    so it may keep doing so), and only together with a new reserve, because every
+    preset must keep one. A reserve is replaced, never dropped, for the same reason.
+    """
+    options: list[str] = []
+    anchor = _anchor(ctx, router_id, preset)
+    if router_id in preset.judges:
+        for r in preset.reserve_judges:
+            card = ctx.reachable.get(r)
+            if r not in ctx.listed or card is None or not seatable(card):
+                continue
+            if anchor is not None and not region_compatible(card, anchor):
+                continue
+            promoted = tuple(r if j == router_id else j for j in preset.judges)
+            if _duplicated_seats(promoted) > _duplicated_seats(preset.judges):
+                continue
+            refill = _replacements(ctx, r, preset)
+            if refill:
+                options.append(f'promote reserve {r}, and take {_describe(refill[0])} as the new reserve')
+    return options + [f'replace {router_id} with {_describe(m)}' for m in _replacements(ctx, router_id, preset)]
+
+
 def _not_served(ctx: _Ctx) -> list[Finding]:
-    """A seat the catalogue no longer serves."""
+    """A seat the catalogue no longer serves: the vendor retired it, so it is unseated."""
     found: list[Finding] = []
     for router_id in sorted(all_router_ids()):
         if router_id in ctx.listed or router_id in MANUAL_MODEL_CARDS:
             continue
-        presets = [p for p in PRESETS.values() if router_id in (*p.judges, *p.reserve_judges)]
-        reserves = [r for p in presets if router_id in p.judges for r in p.reserve_judges]
-        found.append(
-            Finding(
-                kind='not_served',
-                subject=router_id,
-                held_by=[p.name for p in presets],
-                detail='Named by a preset but no longer listed in the public catalogue.',
-                options=[f'promote reserve {r}' for r in reserves],
-                needs_human=not reserves,
+        for preset in PRESETS.values():
+            if router_id not in (*preset.judges, *preset.reserve_judges):
+                continue
+            options = _unseat_options(ctx, router_id, preset)
+            found.append(
+                Finding(
+                    kind='not_served',
+                    subject=router_id,
+                    held_by=[preset.name],
+                    detail='Named by a preset but no longer listed (deprecated or removed) in the public catalogue.',
+                    options=options,
+                    needs_human=not options,
+                    auto_apply=bool(options),
+                )
             )
-        )
     return found
 
 
@@ -238,6 +343,8 @@ def _bad_cards(ctx: _Ctx) -> list[Finding]:
     found: list[Finding] = []
     for preset in PRESETS.values():
         for router_id in (*preset.judges, *preset.reserve_judges):
+            if router_id not in ctx.listed and router_id not in MANUAL_MODEL_CARDS:
+                continue  # retired: the public catalogue drops its card too, and _not_served owns it
             model = ctx.reachable.get(router_id)
             if model is None and router_id in UNSCORED_SEAT_WAIVERS:
                 continue
@@ -252,9 +359,19 @@ def _bad_cards(ctx: _Ctx) -> list[Finding]:
                     )
                 )
             elif reason := unseatable_reason(model):
+                # Under the floor is a measured fact, so the seat goes without a decision.
+                # Every other reason (free, contributor, a register entry) still needs a person,
+                # including a free card that is also under the floor, since its reason is "free".
+                options = _unseat_options(ctx, router_id, preset) if reason == seat_floor_reason(model) else []
                 found.append(
                     Finding(
-                        kind='unseatable', subject=router_id, held_by=[preset.name], detail=reason, needs_human=True
+                        kind='unseatable',
+                        subject=router_id,
+                        held_by=[preset.name],
+                        detail=reason,
+                        options=options,
+                        needs_human=not options,
+                        auto_apply=bool(options),
                     )
                 )
     found.extend(
@@ -556,10 +673,18 @@ def render_summary(before: PresetSnapshot, after: PresetSnapshot, report: DriftR
     """The top of the drift PR body: what moved, what it costs, and what a person must decide.
 
     Deterministic, so every weekly PR reads the same way whatever the agent wrote.
-    A seat is marked failing when a needs-human finding names it and the edit
-    kept it.
+    A seat is marked failing in a preset when a needs-human finding names it for
+    that preset (or for no preset in particular) and the edit kept it. A seat two
+    presets hold can need a person in one and have a fix in the other.
     """
-    failing = {f.subject for f in report.findings if f.needs_human}
+
+    def failing(name: str) -> set[str]:
+        return {
+            f.subject
+            for f in report.findings
+            if f.needs_human and (not f.held_by or name in f.held_by or f'jury {name}' in f.held_by)
+        }
+
     rows = ['| Preset | Judges | Reserve | $ per 1k items |', '| --- | --- | --- | --- |']
     names = list(after) + [n for n in before if n not in after]
     for name in names:
@@ -567,8 +692,8 @@ def render_summary(before: PresetSnapshot, after: PresetSnapshot, report: DriftR
         if new is None:
             rows.append(f'| ~~`{name}`~~ (removed) | | | |')
             continue
-        judges = _seat_cell(old['judges'] if old else [], new['judges'], failing)
-        reserves = _seat_cell(old['reserve_judges'] if old else [], new['reserve_judges'], failing)
+        judges = _seat_cell(old['judges'] if old else [], new['judges'], failing(name))
+        reserves = _seat_cell(old['reserve_judges'] if old else [], new['reserve_judges'], failing(name))
         cost = _cost_cell(old['estimated_cost_per_1k'] if old else None, new['estimated_cost_per_1k'])
         rows.append(f'| `{name}` | {judges} | {reserves} | {cost} |')
     decisions = _decisions(report, before, after)

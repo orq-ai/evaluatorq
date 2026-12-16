@@ -1,0 +1,98 @@
+interactions:
+- request:
+    body: '{"model":"openai/gpt-4o-mini","input":[{"role":"user","content":"My name
+      is Banana."}],"instructions":"Reply tersely.","max_output_tokens":10000}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate
+      connection:
+      - keep-alive
+      content-length:
+      - '145'
+      content-type:
+      - application/json
+      host:
+      - my.orq.ai
+      x-stainless-raw-response:
+      - 'true'
+    method: POST
+    uri: https://my.orq.ai/v3/router/responses
+  response:
+    body:
+      string: '{"background": false, "completed_at": 1797431586, "created_at": 1797431586,
+        "error": null, "frequency_penalty": 0, "id": "resp_01M9ZMAV7GPFY531G4339Q48RK",
+        "incomplete_details": null, "input": null, "instructions": "Reply tersely.",
+        "max_output_tokens": 10000, "max_tool_calls": null, "metadata": {}, "model":
+        "openai/gpt-4o-mini", "object": "response", "output": [{"content": [{"type":
+        "output_text", "text": "Nice to meet you, Banana!", "annotations": [], "logprobs":
+        []}], "id": "msg_03cc8b05adb2e009016b22a122670887d2bf11b48ddc4ad08d", "role":
+        "assistant", "status": "completed", "type": "message"}], "parallel_tool_calls":
+        true, "presence_penalty": 0, "previous_response_id": null, "prompt_cache_key":
+        null, "prompt_cache_options": null, "prompt_cache_retention": "in_memory",
+        "reasoning": null, "safety_identifier": "scrubbed-safety-identifier", "service_tier":
+        "default", "status": "completed", "store": true, "telemetry": {"trace_id":
+        "00000000000000000000000000000000", "span_id": "0000000000000000"}, "temperature":
+        1, "text": {"format": {"type": "text"}, "verbosity": "medium"}, "tool_choice":
+        "auto", "tools": [], "top_logprobs": 0, "top_p": 1, "truncation": "auto",
+        "usage": {"input_cost": 3e-06, "input_tokens": 20, "input_tokens_details":
+        {"cached_tokens": 0, "cache_write_tokens": 0, "cache_creation_tokens": 0},
+        "output_cost": 4.8e-06, "output_tokens": 8, "output_tokens_details": {"reasoning_tokens":
+        0}, "total_cost": 7.8e-06, "total_tokens": 28}, "user": null}'
+    headers:
+      content-type:
+      - application/json; charset=utf-8
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"model":"openai/gpt-4o-mini","input":[{"role":"user","content":"My name
+      is Banana."},{"role":"assistant","content":[{"type":"output_text","text":"Nice
+      to meet you, Banana!"}]},{"role":"user","content":"What is my name?"}],"instructions":"Reply
+      tersely.","max_output_tokens":10000}'
+    headers:
+      accept:
+      - application/json
+      accept-encoding:
+      - gzip, deflate
+      connection:
+      - keep-alive
+      content-length:
+      - '281'
+      content-type:
+      - application/json
+      host:
+      - my.orq.ai
+      x-stainless-raw-response:
+      - 'true'
+    method: POST
+    uri: https://my.orq.ai/v3/router/responses
+  response:
+    body:
+      string: '{"background": false, "completed_at": 1797431589, "created_at": 1797431589,
+        "error": null, "frequency_penalty": 0, "id": "resp_01M9ZMAY4F0W4RHR0RXF1HJS72",
+        "incomplete_details": null, "input": null, "instructions": "Reply tersely.",
+        "max_output_tokens": 10000, "max_tool_calls": null, "metadata": {}, "model":
+        "openai/gpt-4o-mini", "object": "response", "output": [{"content": [{"type":
+        "output_text", "text": "Your name is Banana.", "annotations": [], "logprobs":
+        []}], "id": "msg_0d8a0144e38c7f51016b22a125899887d2a80b250fee28f829", "role":
+        "assistant", "status": "completed", "type": "message"}], "parallel_tool_calls":
+        true, "presence_penalty": 0, "previous_response_id": null, "prompt_cache_key":
+        null, "prompt_cache_options": null, "prompt_cache_retention": "in_memory",
+        "reasoning": null, "safety_identifier": "scrubbed-safety-identifier", "service_tier":
+        "default", "status": "completed", "store": true, "telemetry": {"trace_id":
+        "00000000000000000000000000000000", "span_id": "0000000000000000"}, "temperature":
+        1, "text": {"format": {"type": "text"}, "verbosity": "medium"}, "tool_choice":
+        "auto", "tools": [], "top_logprobs": 0, "top_p": 1, "truncation": "auto",
+        "usage": {"input_cost": 6e-06, "input_tokens": 40, "input_tokens_details":
+        {"cached_tokens": 0, "cache_write_tokens": 0, "cache_creation_tokens": 0},
+        "output_cost": 3.6e-06, "output_tokens": 6, "output_tokens_details": {"reasoning_tokens":
+        0}, "total_cost": 9.6e-06, "total_tokens": 46}, "user": null}'
+    headers:
+      content-type:
+      - application/json; charset=utf-8
+    status:
+      code: 200
+      message: OK
+version: 1

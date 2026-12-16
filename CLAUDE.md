@@ -58,6 +58,13 @@ uv run mutmut run "evaluatorq.common.extract_json*"
 uv run mutmut results            # surviving mutants
 uv run mutmut show <mutant-name> # the diff a survivor makes
 
+# Property tests (Hypothesis) run in every suite on the small, derandomized `fast` profile.
+# The `ci-deep` profile explores 1000 random examples per property, for a scheduled or pre-release run.
+HYPOTHESIS_PROFILE=ci-deep uv run pytest -m 'not integration' -k properties
+
+# Re-record the HTTP cassettes of @pytest.mark.vcr tests (requires ORQ_API_KEY; read every cassette before committing)
+uv run pytest -m vcr --record-mode=rewrite
+
 # Lint (tests use the narrow set in tests/ruff.toml)
 uv run ruff check src
 uv run ruff check tests
@@ -121,6 +128,8 @@ uv run ruff format --check src
 uv run ty check                     # configured repo surface — NOT a path
 uv run pytest -m 'not integration'
 ```
+
+Changed-line coverage gate: CI fails a PR when under 80% of the lines it changed are covered. Check it locally with `uv run pytest -m 'not integration' --cov --cov-report=xml && uv run diff-cover coverage.xml --compare-branch=origin/main --fail-under=80` (the full suite with coverage is slow, so run it once; a scoped pytest run reports uncovered lines for files it does not exercise).
 
 **Do not scope `ty` to a path.** The configured bare check covers `tests/`, `src/`, root Python files, and docs Python files. A scoped run can pass while CI fails on a type error elsewhere. CI runs the bare check once, on Ubuntu with Python 3.10.
 
@@ -221,6 +230,7 @@ The reverse failure is quieter and worse: a job that returns **no** `error` key 
 - Unit tests in `tests/unit/`, integration tests in `tests/integration/`
 - Red team tests in `tests/redteam/`
 - Mark integration tests with `@pytest.mark.integration`
+- A test of an HTTP path to the Orq router can instead be `@pytest.mark.vcr`: it replays a committed cassette on every PR (no key, no network; the socket guard stays on) and runs live weekly with `--record-mode=rewrite`. The replay matches the request body, so re-record after changing what the test sends. CONTRIBUTING.md has the details.
 - Default pytest timeout is 120s (configured in `pyproject.toml`)
 - Use `pytest-asyncio` for async tests
 

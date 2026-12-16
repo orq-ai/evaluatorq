@@ -121,10 +121,10 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         re.compile(r'(\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n|;&]*?\s-p)([^\s\'"]+)'), _mask_group('PASSWORD', 2)
     ),
-    # `--password=x`, `--token x`, `-p x` style flags.
+    # `--password=x`, `--token x`, `-p x` style flags, also right after a quote or bracket (`"--token x"`).
     _Rule(
         re.compile(
-            r'(?<!\S)--?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|auth[-_]?token)(?:=|\s+)'
+            r'(?<![\w-])--?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|auth[-_]?token)(?:=|\s+)'
             rf'{_PLACEHOLDED}([^\s\'"]+)',
             re.IGNORECASE,
         ),

@@ -33,6 +33,8 @@ LEAKS = [
     ('secret-assignment', 'API_TOKEN=gXeRk29vLq0Pz8Wd', 'gXeRk29vLq0Pz8Wd'),
     ('high-entropy', 'deploy --key Zq8Rk2LxV7mN4pT9wYb3HcD5', 'Zq8Rk2LxV7mN4pT9wYb3HcD5'),
     ('flag-at-start', '--password hunter2', 'hunter2'),
+    # Found by the Hypothesis property in test_redact_properties.py: a quote before the flag hid it.
+    ('quoted-flag', '["deploy.sh", "--token 000000000000"]', '000000000000'),
     ('bearer', 'curl -H "Authorization: Bearer abcdefghijklmnop123456" https://api', 'abcdefghijklmnop123456'),
     ('basic', 'Authorization: Basic dXNlcjpwYXNzd29yZDEy', 'dXNlcjpwYXNzd29yZDEy'),
 ]

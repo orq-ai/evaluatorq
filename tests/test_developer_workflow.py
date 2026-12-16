@@ -229,7 +229,7 @@ def _assert_ci_test_contract(workflow: str) -> None:
         and command[:5] == ['uv', 'run', 'pytest', '-m', 'not integration']
     ]
     bare = ('uv', 'run', 'pytest', '-m', 'not integration', '-n', 'auto')
-    coverage = (*bare, '--cov', '--cov-report=term')
+    coverage = (*bare, '--cov', '--cov-report=term', '--cov-report=xml')
     assert len(matching_steps) == 2
     test_steps = dict(matching_steps)
     assert set(test_steps) == {bare, coverage}

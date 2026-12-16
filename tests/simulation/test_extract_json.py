@@ -162,3 +162,11 @@ def test_unclosed_opener_further_back_is_skipped():
 
 def test_only_invalid_balanced_candidate_is_returned_as_is():
     assert extract_json_from_response('only {not json} here') == '{not json}'
+
+
+def test_a_bracketed_aside_before_an_object_does_not_hide_the_object():
+    # Found by the Hypothesis property in tests/common/test_extract_json_properties.py: the first opener
+    # decided the bracket kind, so after "[Note]" failed to parse the inner ["ok"] array was returned.
+    content = '[Note] {"verdict": "pass", "reasons": ["ok"]}'
+    result = extract_json_from_response(content)
+    assert result == '{"verdict": "pass", "reasons": ["ok"]}'
