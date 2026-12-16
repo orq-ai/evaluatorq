@@ -78,7 +78,10 @@ jobs:
         env:
           ORQ_API_KEY: ${{ secrets.ORQ_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The Anthropic SDK tests go through Orq's Anthropic-compatible
+          # gateway with the Orq key, so no separate Anthropic secret is needed.
+          ANTHROPIC_BASE_URL: https://my.orq.ai/v3/anthropic
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ORQ_API_KEY }}
         # The preset freshness suite and the live router-pool tests run in
         # preset-drift-weekly.yml, so they are skipped here.
         run: >-
@@ -94,10 +97,6 @@ jobs:
       # in the step summary so they stay visible.
       - name: List skips and fail on missing credentials
         if: always()
-        env:
-          # Keys this repo has no secret for yet; their skips are listed but do
-          # not fail the job. Remove a name once its secret exists.
-          KNOWN_MISSING_KEYS: ANTHROPIC_API_KEY
         run: |
           python3 - <<'EOF'
           import os, re, sys, xml.etree.ElementTree as ET
@@ -116,12 +115,7 @@ jobs:
           lines += [f'| `{test}` | {reason} |' for test, reason in skips]
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write('\n'.join(lines) + '\n')
-          known = os.environ.get('KNOWN_MISSING_KEYS', '').split()
-          missing = [
-              (test, reason)
-              for test, reason in skips
-              if credential.search(reason) and not any(key in reason for key in known)
-          ]
+          missing = [(test, reason) for test, reason in skips if credential.search(reason)]
           for test, reason in missing:
               print(f'::error::{test} skipped for a missing credential: {reason}')
           sys.exit(1 if missing else 0)
