@@ -6,7 +6,7 @@ import pytest
 
 from evaluatorq.common.model_frontier import MIN_SEAT_INDEX, ScoredModel
 from evaluatorq.jury_presets import MAX_SEAT_AGE_DAYS, PRESETS, all_router_ids, judge_family
-from evaluatorq.preset_drift import DriftReport, Finding, drift_report, earliest_listing, render_summary, snapshot_presets
+from evaluatorq.preset_drift import DriftReport, Finding, PresetSnapshot, drift_report, earliest_listing, render_summary, snapshot_presets
 
 UTC = timezone.utc
 DAY_MS = 86_400_000
@@ -307,7 +307,7 @@ def test_an_unclassifiable_card_in_the_garden_is_never_offered():
 
 
 def test_the_summary_marks_a_seat_failing_only_in_the_preset_that_needs_a_person():
-    snapshot = {
+    snapshot: PresetSnapshot = {
         'a': {'judges': ['x/one', 'y/two', 'z/three'], 'reserve_judges': ['w/four'], 'estimated_cost_per_1k': 1.0},
         'b': {'judges': ['w/four', 'y/two', 'z/three'], 'reserve_judges': ['v/five'], 'estimated_cost_per_1k': 1.0},
     }
