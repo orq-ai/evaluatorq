@@ -20,7 +20,7 @@ exclude = [ "examples/", ".venv/", "tests/" ]
 testpaths = [ "tests" ]
 python_files = [ "test_*.py", "*_test.py" ]
 norecursedirs = [ ".venv", "dist", "*.egg-info" ]
-addopts = [ "-m", "not integration and not slow and not browser" ]
+addopts = [ "-m", "not integration and not slow and not browser", "-p", "no:randomly" ]
 markers = [
   "integration: marks tests as integration tests (require ORQ_API_KEY in .env)",
   "allow_network: test may open real outbound connections (exempt from the conftest network guard)",
@@ -532,6 +532,7 @@ dev = [
   "watchdog>=4.0.0",
   "openai-agents>=0.1.0",
   "vl-convert-python>=1.6.0",
+  "pytest-randomly>=5.0.0",
   "mutmut>=3.10.0",
   "hypothesis>=6.100",
 ]

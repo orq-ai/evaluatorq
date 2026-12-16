@@ -43,6 +43,9 @@ uv run pytest
 # Run the complete non-integration profile before pushing (matches CI selection)
 uv run pytest -m 'not integration'
 
+# Shuffle test order (off by default); reproduce a failing weekly run by passing the seed from the issue
+uv run pytest -m 'not integration' -p randomly --randomly-seed=<seed>
+
 # Run a specific test file
 uv run pytest tests/redteam/test_vulnerability_first.py -v
 
