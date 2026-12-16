@@ -292,6 +292,29 @@ def test_extract_status_code_shapes():
     assert extract_status_code(_BoolStatusError()) is None
 
 
+# Added for surviving mutants in the weekly mutation run (mutation-weekly.yml): the text fallback and
+# the range bounds decided whether a 4xx is retried, and no test reached them.
+
+
+@pytest.mark.parametrize(
+    ('message', 'expected'),
+    [
+        ('upstream said status_code=429, slow down', 429),
+        ('STATUS: 503', 503),
+        ('request failed with HTTP 400', 400),
+        ('provider error code=401', 401),
+        ('status=999 is not an HTTP status', None),
+    ],
+)
+def test_extract_status_code_reads_the_message_when_no_attribute_has_one(message, expected):
+    assert extract_status_code(RuntimeError(message)) == expected
+
+
+@pytest.mark.parametrize(('status', 'expected'), [(99, None), (100, 100), (599, 599), (600, None)])
+def test_extract_status_code_accepts_exactly_the_http_range(status, expected):
+    assert extract_status_code(_ClientError(status)) == expected
+
+
 @pytest.mark.asyncio
 async def test_httpx_style_client_error_is_not_retried():
     # Vercel targets raise httpx.HTTPStatusError: status lives on .response.

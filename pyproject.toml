@@ -42,6 +42,48 @@ exclude_also = [
   "@overload",
 ]
 
+[tool.mutmut]
+# Weekly mutation testing (.github/workflows/mutation-weekly.yml), scoped to the code where a wrong
+# verdict is silent: a mutant there turns a failed run into a clean one without any test noticing.
+# Only these files are mutated, and only the tests that exercise them run, so a run fits in CI.
+source_paths = [ "src/" ]
+only_mutate = [
+  "src/evaluatorq/simulation/metrics.py",
+  "src/evaluatorq/common/target_call.py",
+  "src/evaluatorq/common/judge.py",
+  "src/evaluatorq/common/extract_json.py",
+  "src/evaluatorq/common/messages.py",
+  "src/evaluatorq/redteam/adaptive/evaluator.py",
+]
+pytest_add_cli_args_test_selection = [
+  "tests/simulation/test_metrics.py",
+  "tests/common/test_target_call.py",
+  "tests/common/test_target_call_nonretryable.py",
+  "tests/redteam/test_static_target_job.py",
+  "tests/redteam/test_retry_wiring.py",
+  "tests/common/test_judge_classify.py",
+  "tests/common/test_judge_responses_routing.py",
+  "tests/common/test_build_replacements.py",
+  "tests/common/test_jury.py",
+  "tests/redteam/test_judge.py",
+  "tests/redteam/test_judge_retry.py",
+  "tests/unit/test_run_judge_structured.py",
+  "tests/simulation/test_extract_json.py",
+  "tests/simulation/test_structured_output.py",
+  "tests/common/test_messages.py",
+  "tests/common/test_tool_pairing.py",
+  "tests/simulation/runner/test_transcript_tool_calls.py",
+  "tests/simulation/test_split_tool_records_transcript.py",
+  "tests/simulation/test_replay_send_sites.py",
+  "tests/redteam/test_evaluator_errors.py",
+  "tests/redteam/test_panel_of_judges.py",
+  "tests/redteam/test_owasp_bridge_error_visibility.py",
+  "tests/redteam/test_vulnerability_first.py",
+  "tests/redteam/test_evaluator_verdict_mapping.py",
+]
+# Log text is not a verdict: a mutated message string is noise, not a missing assertion.
+do_not_mutate_patterns = [ 'logger\.\w+\(' ]
+
 [tool.ruff]
 line-length = 120
 preview = true
@@ -491,5 +533,6 @@ dev = [
   "openai-agents>=0.1.0",
   "vl-convert-python>=1.6.0",
   "pytest-randomly>=5.0.0",
+  "mutmut>=3.10.0",
   "hypothesis>=6.100",
 ]

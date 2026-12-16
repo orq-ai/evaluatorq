@@ -1,0 +1,167 @@
+name: Mutation testing (weekly)
+
+# Runs mutmut over the modules where a wrong verdict is silent: errored-result
+# classification, the target-call error payload, the judge, JSON extraction,
+# tool-call pairing and the red-team passed/RESISTANT mapping. A surviving
+# mutant is a code change no test notices. Which files are mutated and which
+# tests run lives in [tool.mutmut] in pyproject.toml.
+#
+# Weekly rather than per-PR: a run takes tens of minutes and its result does not
+# depend on any one diff. It never blocks a PR; it opens an issue when more
+# mutants survive than the baseline below allows.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1" # Mondays 05:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Survivors allowed, summed over all shards, before the run opens an issue.
+  # Lower it when new tests kill survivors. Raise it only with a note in the PR
+  # on why the new survivors are equivalent mutants. 976 is the first run's count
+  # (judge 659, messages and JSON 173, verdicts and target call 144); most are
+  # in judge.py, which has not been worked through yet.
+  SURVIVOR_BASELINE: "976"
+
+jobs:
+  mutmut:
+    name: mutmut (${{ matrix.shard.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        # Split by mutant name so each shard fits in a runner's time limit. The
+        # judge has about half of all mutants, so it runs on its own.
+        shard:
+          - name: judge
+            mutants: "evaluatorq.common.judge*"
+          - name: messages-and-json
+            mutants: "evaluatorq.common.messages* evaluatorq.common.extract_json*"
+          - name: verdicts-and-target-call
+            mutants: "evaluatorq.common.target_call* evaluatorq.redteam.adaptive.evaluator* evaluatorq.simulation.metrics*"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras --all-groups
+
+      - name: Run mutmut
+        # Survivors do not fail this step; the report job compares them with the
+        # baseline. A non-zero exit here means mutmut itself could not run.
+        env:
+          MUTANTS: ${{ matrix.shard.mutants }}
+        run: |
+          # Split $MUTANTS into one pattern per argument, without letting the shell expand the globs.
+          set -f
+          # shellcheck disable=SC2086
+          uv run mutmut run $MUTANTS
+
+      - name: Summarise survivors
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard.name }}
+        run: |
+          mkdir -p report
+          uv run mutmut results --all true > report/results.txt || true
+          for status in killed survived "no tests" timeout suspicious segfault; do
+            printf '%s\t%s\n' "$status" "$(grep -c ": $status\$" report/results.txt || true)"
+          done > report/counts.tsv
+          grep -E ': survived$' report/results.txt | sed -E 's/^ +//; s/: survived$//' > report/survivors.txt || true
+          while read -r mutant; do
+            uv run mutmut show "$mutant"
+            echo
+          done < report/survivors.txt > report/survivors.diff
+          {
+            echo "## Mutation testing: $SHARD"
+            echo
+            echo "| status | mutants |"
+            echo "|---|---|"
+            awk -F'\t' '{ printf "| %s | %s |\n", $1, $2 }' report/counts.tsv
+            echo
+            echo "<details><summary>Surviving mutants</summary>"
+            echo
+            echo '```diff'
+            cat report/survivors.diff
+            echo '```'
+            echo
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutmut-${{ matrix.shard.name }}
+          path: report/
+          if-no-files-found: warn
+
+  report:
+    name: Report survivors
+    needs: [mutmut]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+
+    steps:
+      - name: Download shard results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: mutmut-*
+          path: shards
+
+      - name: Count survivors
+        id: count
+        run: |
+          shards=$(find shards -name counts.tsv | wc -l)
+          survived=$(cat shards/*/counts.tsv 2>/dev/null | awk -F'\t' '$1 == "survived" { n += $2 } END { print n + 0 }')
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "survived=$survived" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Mutation testing total"
+            echo
+            echo "$survived survivors across $shards of 3 shards; baseline $SURVIVOR_BASELINE."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open an issue
+        uses: actions/github-script@v9
+        env:
+          MUTMUT_RESULT: ${{ needs.mutmut.result }}
+          SHARDS: ${{ steps.count.outputs.shards }}
+          SURVIVED: ${{ steps.count.outputs.survived }}
+        with:
+          script: |
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const baseline = Number(process.env.SURVIVOR_BASELINE)
+            const survived = Number(process.env.SURVIVED)
+            const shards = Number(process.env.SHARDS)
+            let details
+
+            if (process.env.MUTMUT_RESULT !== 'success' || shards !== 3) {
+              details = `A mutmut shard did not finish (result: ${process.env.MUTMUT_RESULT}, ${shards} of 3 shards reported), so the survivor count is incomplete.`
+            } else if (survived > baseline) {
+              details = `${survived} mutants survived, above the baseline of ${baseline}. Each one is a change to verdict code that no test notices. The run summary and the mutmut-* artifacts list their diffs: kill each with a test, or, if it is an equivalent mutant, say so in a PR that raises \`SURVIVOR_BASELINE\` in \`.github/workflows/mutation-weekly.yml\`.`
+            } else {
+              core.info(`${survived} survivors, within the baseline of ${baseline}.`)
+              return
+            }
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Weekly mutation testing: ${survived} survivors (${new Date().toISOString().slice(0, 10)})`,
+              body: `${details}\n\nWorkflow run: ${url}`,
+              labels: ['ci'],
+            })
