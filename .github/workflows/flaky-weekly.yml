@@ -1,0 +1,81 @@
+name: Flaky-test hunt (weekly)
+
+# The per-PR suite always runs in file order, so a test that only passes after
+# another test has run (shared globals, leaked env, module caches) stays hidden
+# until someone's run happens to reorder it. This job shuffles the suite with
+# pytest-randomly under a few seeds and under xdist load, which is also where
+# timing-sensitive tests (real sleeps, process locks) tend to flake.
+# pytest-randomly is disabled by default in pyproject.toml (`-p no:randomly`);
+# `-p randomly` below turns it on. Like examples-weekly.yml, this never blocks a
+# PR: a failure opens an issue that names the seed so it can be replayed.
+
+on:
+  schedule:
+    - cron: "0 5 * * 3" # Wednesdays 05:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shuffled-suite:
+    name: Shuffled suite (seed ${{ matrix.seed }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fixed seeds keep a failure replayable from the issue alone. Change
+        # them (or add one) to cover a different set of orderings.
+        seed: [1, 20260101, 987654321]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras --all-groups
+
+      - name: Run the suite in random order
+        run: |
+          echo "Reproduce locally: uv run pytest -m 'not integration' -p randomly --randomly-seed=${{ matrix.seed }}"
+          uv run pytest -m 'not integration' -p randomly --randomly-seed=${{ matrix.seed }} -n auto
+
+  report:
+    name: Report failures
+    needs: [shuffled-suite]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+
+    steps:
+      - name: Open an issue
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.runId,
+            })
+            const failedJobs = jobs.filter(job => job.conclusion === 'failure' && job.name.startsWith('Shuffled suite'))
+            const jobLinks = failedJobs.map(job => `- [${job.name}](${job.html_url})`).join('\n')
+            const seeds = failedJobs.map(job => (job.name.match(/seed (\d+)/) || [])[1]).filter(Boolean)
+            const replay = seeds.map(seed => `uv run pytest -m 'not integration' -p randomly --randomly-seed=${seed}`).join('\n')
+            const replayBlock = replay ? `\n\nReplay serially (no \`-n\`) to tell an order bug from a load bug:\n\n\`\`\`bash\n${replay}\n\`\`\`` : ''
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `Weekly shuffled-suite run failed (${new Date().toISOString().slice(0, 10)})`,
+              body: `The suite failed in random order.\n\nFailed jobs:\n${jobLinks || '- (none found)'}${replayBlock}\n\nWorkflow run: ${url}`,
+              labels: ['ci'],
+            })
