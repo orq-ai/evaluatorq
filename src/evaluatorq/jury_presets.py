@@ -488,6 +488,11 @@ REVIEWED_SUCCESSORS: dict[str, str] = {
     'claude-mythos-5-2': '$8/$40 per 1M, the Fable 5.2 rate, with no AA index on the public card (2026-11-17). Review for strong-jury once scored.',
     'glm-5.3-fast': 'AA v5 index 31.7 at $2.10/$6.60 per 1M against the seated wafer/GLM-5.3-Flash at 27.8 for $0.05/$0.20: stronger, far pricier. 2026-11-17.',
     'glm-5.3-flashx': 'Same 27.8 AA v5 index as the seated wafer/GLM-5.3-Flash at $0.37/$1.25 against $0.05/$0.20: same score, seven times the price. 2026-11-17.',
+    'glm-5.4': (
+        "Z.ai's flagship reasoning model, not a newer Flash: $1.40/$4.40 per 1M on Baseten and Zai against the "
+        'seated wafer/GLM-5.3-Flash at $0.05/$0.20, with no AA index on its public card yet. Review for '
+        'strong-jury once scored. Public catalogue 2026-12-16.'
+    ),
 }
 
 
