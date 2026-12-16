@@ -490,4 +490,5 @@ dev = [
   "watchdog>=4.0.0",
   "openai-agents>=0.1.0",
   "vl-convert-python>=1.6.0",
+  "hypothesis>=6.100",
 ]

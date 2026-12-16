@@ -93,3 +93,11 @@ def test_array_before_object_still_extracts_the_array():
     content = '[{"a": 1}, {"b": 2}] trailing {"c": 3}'
     result = extract_json_from_response(content)
     assert result == '[{"a": 1}, {"b": 2}]'
+
+
+def test_a_bracketed_aside_before_an_object_does_not_hide_the_object():
+    # Found by the Hypothesis property in tests/common/test_extract_json_properties.py: the first opener
+    # decided the bracket kind, so after "[Note]" failed to parse the inner ["ok"] array was returned.
+    content = '[Note] {"verdict": "pass", "reasons": ["ok"]}'
+    result = extract_json_from_response(content)
+    assert result == '{"verdict": "pass", "reasons": ["ok"]}'

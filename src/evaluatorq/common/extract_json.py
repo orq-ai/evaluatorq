@@ -67,18 +67,12 @@ def extract_json_from_response(content: str) -> str:
         except (json.JSONDecodeError, ValueError):
             continue
 
-    # No code block found — extract the outermost JSON structure. Whichever
-    # opener appears FIRST wins: trying arrays unconditionally before objects
-    # would pull the inner array out of '{"recommendations": [...]}' and hand
-    # the caller a list where it validates an object.
-    first_obj = content.find('{')
-    first_arr = content.find('[')
-    object_starts_first = first_obj != -1 and (first_arr == -1 or first_obj < first_arr)
-    order = ('{}', '[]') if object_starts_first else ('[]', '{}')
-    for open_ch, close_ch in order:
-        extracted = _extract_balanced(content, open_ch, close_ch)
-        if extracted is not None:
-            return extracted
+    # No code block found: take the first opener, `{` or `[`, whose balanced span parses. Scanning in text
+    # order keeps the outermost structure (an object's inner array starts after the object does), and trying
+    # both openers means a bracketed aside such as "[Note]" before the answer does not hide it.
+    extracted = _extract_balanced(content)
+    if extracted is not None:
+        return extracted
 
     # Fallback: return trimmed content as-is
     return content.strip()
@@ -121,34 +115,27 @@ def _extract_balanced_from(content: str, open_ch: str, close_ch: str, start_idx:
     return None
 
 
-def _extract_balanced(content: str, open_ch: str, close_ch: str) -> str | None:
-    """Find the outermost balanced pair of characters.
+_CLOSERS = {'{': '}', '[': ']'}
+_OPENER = re.compile(r'[{\[]')
 
-    Tries each candidate occurrence and returns the first that parses as valid JSON.
-    Falls back to the first balanced extraction if none parse.
+
+def _extract_balanced(content: str) -> str | None:
+    """Find the first balanced ``{...}`` or ``[...]`` span, in text order, that parses as JSON.
+
+    Falls back to the first balanced span when none parse.
     """
     first_match: str | None = None
-    search_from = 0
-
-    while search_from < len(content):
-        idx = content.find(open_ch, search_from)
-        if idx == -1:
-            break
-
-        candidate = _extract_balanced_from(content, open_ch, close_ch, idx)
+    for opener in _OPENER.finditer(content):
+        open_ch = opener.group()
+        candidate = _extract_balanced_from(content, open_ch, _CLOSERS[open_ch], opener.start())
         if candidate is None:
-            search_from = idx + 1
             continue
-
         if first_match is None:
             first_match = candidate
-
         try:
             json.loads(candidate)
             return candidate  # Valid JSON — use it
         except (json.JSONDecodeError, ValueError):
             pass
-
-        search_from = idx + 1
 
     return first_match

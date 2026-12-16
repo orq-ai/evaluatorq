@@ -52,6 +52,10 @@ uv run pytest -m 'not integration' path/to/test.py::test_name
 # Run integration tests (requires ORQ_API_KEY in .env)
 uv run pytest -m integration
 
+# Property tests (Hypothesis) run in every suite on the small, derandomized `fast` profile.
+# The `ci-deep` profile explores 1000 random examples per property, for a scheduled or pre-release run.
+HYPOTHESIS_PROFILE=ci-deep uv run pytest -m 'not integration' -k properties
+
 # Re-record the HTTP cassettes of @pytest.mark.vcr tests (requires ORQ_API_KEY; read every cassette before committing)
 uv run pytest -m vcr --record-mode=rewrite
 
