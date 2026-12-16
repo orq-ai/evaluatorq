@@ -543,3 +543,16 @@ def test_rt_fixtures_build(
 def minimal_run() -> InsightsRun:
     """A completed two-trace Insights run; see `tests/dashboard/insights_run_factory.py`."""
     return build_minimal_run()
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Skip `browser` tests unless `-m` selects them: an explicit `-m 'not integration'` replaces the addopts default."""
+    selected = 'browser' in config.getoption('markexpr', default='') and 'not browser' not in config.getoption(
+        'markexpr', default=''
+    )
+    if selected:
+        return
+    skip = pytest.mark.skip(reason='needs a headless browser; run with -m browser')
+    for item in items:
+        if 'browser' in item.keywords:
+            item.add_marker(skip)

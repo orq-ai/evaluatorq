@@ -20,11 +20,12 @@ exclude = [ "examples/", ".venv/", "tests/" ]
 testpaths = [ "tests" ]
 python_files = [ "test_*.py", "*_test.py" ]
 norecursedirs = [ ".venv", "dist", "*.egg-info" ]
-addopts = [ "-m", "not integration and not slow" ]
+addopts = [ "-m", "not integration and not slow and not browser" ]
 markers = [
   "integration: marks tests as integration tests (require ORQ_API_KEY in .env)",
   "allow_network: test may open real outbound connections (exempt from the conftest network guard)",
-  "slow: marks tests that require real elapsed time for timeout or scheduler behavior"
+  "slow: marks tests that require real elapsed time for timeout or scheduler behavior",
+  "browser: drives the dashboard in a headless browser (needs the browser dependency group and `playwright install chromium`)"
 ]
 timeout = 120
 
@@ -462,6 +463,9 @@ docs = [
   "mkdocs-git-revision-date-localized-plugin>=1.2.9",
   "mkdocs-htmlproofer-plugin>=1.2.0",
   "mkdocs-llmstxt>=0.5.0",
+]
+browser = [
+  "playwright>=1.49.0",
 ]
 dev = [
   "pytest>=8.0.0",
