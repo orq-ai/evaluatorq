@@ -202,18 +202,23 @@ def _same_family(router_id: str, family: str) -> bool:
         return False
 
 
-def _replacements(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[str]:
+def _anchor(ctx: _Ctx, router_id: str, preset: JuryPreset) -> ScoredModel | None:
+    """The card that fixes a seat's region: its own, or for a seat with no card, its panel's."""
+    return ctx.reachable.get(router_id) or next(
+        (ctx.reachable[j] for j in preset.judges if j != router_id and j in ctx.reachable), None
+    )
+
+
+def _replacements(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[ScoredModel]:
     """Seatable stand-ins for a seat that has to go, best first.
 
     The same weights on another host come first, then the strongest model of the
     same lineage, so the panel keeps its family mix. A candidate must serve from
-    the seat's region; a seat with no card is placed by the rest of its panel.
+    the seat's region.
     """
     taken = {*preset.judges, *preset.reserve_judges}
     family, identity = judge_family(router_id), model_identity(router_id)
-    anchor = ctx.reachable.get(router_id) or next(
-        (ctx.reachable[j] for j in preset.judges if j != router_id and j in ctx.reachable), None
-    )
+    anchor = _anchor(ctx, router_id, preset)
     candidates = sorted(
         (
             m
@@ -226,23 +231,29 @@ def _replacements(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[str]:
         ),
         key=lambda m: (model_identity(m.router_id) != identity, -m.default_index, m.price, m.router_id),
     )
-    return [f'replace {router_id} with {_describe(m)}' for m in candidates[:3]]
+    return candidates[:3]
 
 
 def _unseat_options(ctx: _Ctx, router_id: str, preset: JuryPreset) -> list[str]:
     """How to take a retired or under-floor seat out of one preset.
 
-    A judge is replaced by a seatable reserve first. A reserve is replaced, not
-    dropped, because every preset must keep one.
+    A judge is replaced by a seatable reserve from its region first, but only
+    together with a new reserve, because every preset must keep one; a reserve is
+    replaced, never dropped, for the same reason.
     """
     options: list[str] = []
+    anchor = _anchor(ctx, router_id, preset)
     if router_id in preset.judges:
-        options = [
-            f'promote reserve {r}'
-            for r in preset.reserve_judges
-            if r in ctx.listed and r in ctx.reachable and seatable(ctx.reachable[r])
-        ]
-    return options + _replacements(ctx, router_id, preset)
+        for r in preset.reserve_judges:
+            card = ctx.reachable.get(r)
+            if r not in ctx.listed or card is None or not seatable(card):
+                continue
+            if anchor is not None and not region_compatible(card, anchor):
+                continue
+            refill = _replacements(ctx, r, preset)
+            if refill:
+                options.append(f'promote reserve {r}, and take {_describe(refill[0])} as the new reserve')
+    return options + [f'replace {router_id} with {_describe(m)}' for m in _replacements(ctx, router_id, preset)]
 
 
 def _not_served(ctx: _Ctx) -> list[Finding]:

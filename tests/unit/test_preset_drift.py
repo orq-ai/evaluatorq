@@ -91,7 +91,42 @@ def test_an_under_floor_judge_is_unseated_by_promoting_its_reserve():
 
     finding = next(f for f in report.findings if f.kind == 'unseatable' and f.subject == seat)
     assert not finding.needs_human
-    assert finding.options[0] == f'promote reserve {preset.reserve_judges[0]}'
+    reserve = preset.reserve_judges[0]
+    # The promotion names the reserve's successor, so the preset never ends up without one.
+    assert finding.options[0].startswith(f'promote reserve {reserve}, and take ')
+    assert 'as the new reserve' in finding.options[0]
+
+
+def test_a_reserve_is_not_promoted_when_nothing_can_take_its_place(monkeypatch):
+    preset = PRESETS['strong-jury']
+    seat, reserve = preset.judges[0], preset.reserve_judges[0]
+    garden = _garden()
+    garden[seat] = _card(seat, index=MIN_SEAT_INDEX - 1)
+    listed = {r: s for r, s in _everything_listed().items() if r == reserve or judge_family(r) != judge_family(reserve)}
+
+    report = drift_report(garden, listed, now=NOW)
+
+    finding = next(f for f in report.findings if f.kind == 'unseatable' and f.subject == seat)
+    assert not any(option.startswith('promote reserve') for option in finding.options)
+
+
+def test_a_reserve_from_another_region_is_not_promoted():
+    preset = PRESETS['eu-region']
+    seat, reserve = preset.judges[0], preset.reserve_judges[0]
+    garden = _garden()
+    garden[seat] = ScoredModel(
+        router_id=seat, intelligence_index=MIN_SEAT_INDEX - 1, input_price=1.0, output_price=4.0,
+        headline_effort=None, region='europe',
+    )
+    garden[reserve] = ScoredModel(
+        router_id=reserve, intelligence_index=40.0, input_price=1.0, output_price=4.0,
+        headline_effort=None, region=None,
+    )
+
+    report = drift_report(garden, _everything_listed(), now=NOW)
+
+    finding = next(f for f in report.findings if f.kind == 'unseatable' and f.subject == seat)
+    assert not any(option.startswith('promote reserve') for option in finding.options)
 
 
 def test_an_under_floor_reserve_is_replaced_not_dropped():
