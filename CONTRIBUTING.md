@@ -44,6 +44,9 @@ uv run pytest -m 'not integration' --cov=src/evaluatorq
 
 # Integration tests (requires ORQ_API_KEY in .env)
 uv run pytest -m integration
+
+# Re-record the HTTP cassettes of the recorded-traffic tests (requires ORQ_API_KEY in the environment)
+uv run pytest -m vcr --record-mode=rewrite
 ```
 
 ### Linting and Formatting
@@ -97,6 +100,7 @@ Target Python 3.10+. Use `from __future__ import annotations` at the top of file
 
 - Unit tests go in `tests/unit/`, integration tests in `tests/integration/`, redteam tests in `tests/redteam/`
 - Mark integration tests: `@pytest.mark.integration`
+- Prefer a recorded-traffic test over an integration test when a path talks to the Orq router over HTTP. Mark it `@pytest.mark.vcr` instead of `integration`: it replays the exchange stored in `cassettes/` next to the test file, so it runs on every PR with no key and no network, and the weekly real-API workflow runs it live with `--record-mode=rewrite` to catch server-side drift. A replay fails when the request body differs from the recording, so re-record with `uv run pytest -m vcr --record-mode=rewrite` (or the single test path) after changing what a test sends. Use synthetic prompts only, and read every new cassette before committing it: `tests/conftest.py` strips credential headers, cookies and account identifiers, but a cassette is the full exchange.
 - Use `pytest-asyncio` for async test functions
 - Default timeout: 120s per test
 

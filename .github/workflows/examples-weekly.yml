@@ -121,6 +121,15 @@ jobs:
           sys.exit(1 if missing else 0)
           EOF
 
+      # The recorded-traffic tests replay committed cassettes on every PR. Here
+      # they run against the live router instead, so a server-side change to a
+      # response shape fails this job rather than hiding behind a stale cassette.
+      # The re-recorded cassettes are discarded with the runner.
+      - name: Run recorded-traffic tests live
+        env:
+          ORQ_API_KEY: ${{ secrets.ORQ_API_KEY }}
+        run: uv run pytest -m vcr --record-mode=rewrite
+
   report:
     name: Report failures
     needs: [run-examples, integration-tests]

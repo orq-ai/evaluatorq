@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import os
 import re
@@ -19,6 +20,132 @@ from evaluatorq.common.model_catalogue import clear_model_overrides, reset_catal
 from evaluatorq.common.model_roles import ROLE_ENV, set_cli_models
 # CrewAI starts import-time Scarf tracking unless telemetry is disabled.
 os.environ['CREWAI_DISABLE_TELEMETRY'] = 'true'
+
+
+REPLAY_PLACEHOLDER_KEY = "replay-placeholder-key"
+"""The ORQ_API_KEY a cassette replay runs with; a real key is only read when recording."""
+
+# Request headers VCR drops before a cassette is written: credentials and
+# identity, so no recording can hold a key, and client-version and trace headers,
+# which only add churn on every SDK upgrade.
+_VCR_FILTERED_REQUEST_HEADERS = [
+    "authorization",
+    "api-key",
+    "x-api-key",
+    "cookie",
+    "openai-organization",
+    "openai-project",
+    "x-stainless-arch",
+    "x-stainless-os",
+    "x-stainless-runtime-version",
+    "x-stainless-package-version",
+    "x-stainless-lang",
+    "x-stainless-runtime",
+    "x-stainless-async",
+    "x-stainless-retry-count",
+    "x-stainless-read-timeout",
+    "user-agent",
+    "traceparent",
+    "tracestate",
+]
+
+# Response headers a cassette keeps. Everything else (cookies, request and trace
+# ids that point into the recording workspace, rate-limit counters) is dropped.
+_VCR_KEPT_RESPONSE_HEADERS = {"content-type"}
+
+# Request-body keys that legitimately differ between the recording and a replay:
+# run-scoped metadata and the conversation thread id are generated per run.
+_VOLATILE_BODY_KEYS = ("metadata", "thread")
+
+
+def _is_recording(request: pytest.FixtureRequest) -> bool:
+    """True when a ``vcr``-marked test runs with a record mode that talks to the real API."""
+    if not request.node.get_closest_marker("vcr"):
+        return False
+    return request.config.getoption("--record-mode", default="none") not in (None, "none")
+
+
+# Response-body fields that identify the recording account or point into its
+# workspace. They are replaced with fixed stand-ins of the same shape, so the
+# parsing code that reads them stays covered by the replay.
+_SCRUBBED_RESPONSE_FIELDS = {
+    "safety_identifier": "scrubbed-safety-identifier",
+    "telemetry": {"trace_id": "0" * 32, "span_id": "0" * 16},
+}
+
+
+def _scrub_response(response: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    response["headers"] = {
+        name: value for name, value in response["headers"].items() if name.lower() in _VCR_KEPT_RESPONSE_HEADERS
+    }
+    body = response.get("body", {}).get("string")
+    if body:
+        text = body.decode("utf-8") if isinstance(body, bytes) else body
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return response
+        if isinstance(parsed, dict):
+            for key, stand_in in _SCRUBBED_RESPONSE_FIELDS.items():
+                if parsed.get(key) is not None:
+                    parsed[key] = stand_in
+            scrubbed = json.dumps(parsed)
+            # VCR also runs this hook on playback, where the body is bytes again.
+            response["body"]["string"] = scrubbed.encode("utf-8") if isinstance(body, bytes) else scrubbed
+    return response
+
+
+def _comparable_body(body: bytes | str | None) -> object:
+    if not body:
+        return None
+    text = body.decode("utf-8") if isinstance(body, bytes) else body
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(parsed, dict):
+        for key in _VOLATILE_BODY_KEYS:
+            parsed.pop(key, None)
+    return parsed
+
+
+def _json_body_matcher(r1, r2) -> None:
+    """Match a replayed request to a recorded one on its JSON body, minus run-scoped keys.
+
+    The default VCR matchers stop at the URL, so a request whose shape changed
+    would still replay the old answer. Matching the body is what makes a replay
+    fail when the code under test starts sending something different.
+    """
+    left, right = _comparable_body(r1.body), _comparable_body(r2.body)
+    assert left == right, f"request body differs from the recording:\n{left!r}\n!=\n{right!r}"
+
+
+def pytest_configure(config):
+    # Checked here, before any test runs: ``rewrite`` deletes a cassette when its
+    # test starts, and without a key the new recording would hold a 401 that every
+    # replay then checks the code against.
+    if config.getoption("--record-mode", default="none") not in (None, "none") and not os.environ.get("ORQ_API_KEY"):
+        raise pytest.UsageError("Recording cassettes needs a real ORQ_API_KEY in the environment.")
+
+
+def pytest_recording_configure(config, vcr):
+    vcr.register_matcher("json_body", _json_body_matcher)
+
+
+@pytest.fixture(scope="module")
+def vcr_config():
+    """Shared VCR settings for every ``@pytest.mark.vcr`` test.
+
+    Cassettes replay with ``--record-mode=none`` (the default), so CI needs no
+    key and no network. Re-record with ``--record-mode=rewrite`` and a real
+    ``ORQ_API_KEY``; see CONTRIBUTING.md.
+    """
+    return {
+        "filter_headers": _VCR_FILTERED_REQUEST_HEADERS,
+        "before_record_response": _scrub_response,
+        "decode_compressed_response": True,
+        "match_on": ["method", "scheme", "host", "port", "path", "query", "json_body"],
+    }
 
 
 class LeakedNetworkCall(AssertionError):
@@ -188,7 +315,7 @@ def _hide_ambient_credentials(request, monkeypatch):
     platform. Tests that need a key set one explicitly via ``monkeypatch.setenv``,
     which still wins because this runs first.
     """
-    if request.node.get_closest_marker("integration"):
+    if request.node.get_closest_marker("integration") or _is_recording(request):
         yield
         return
     for var in LLM_CREDENTIAL_KEYS:
@@ -198,6 +325,12 @@ def _hide_ambient_credentials(request, monkeypatch):
     # wire tests' requests somewhere other than the mocked endpoint.
     for var in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"):
         monkeypatch.delenv(var, raising=False)
+    if request.node.get_closest_marker("vcr"):
+        # Replaying a cassette: the client still needs a key to build, and the
+        # cassette was recorded against the default host, so a developer's
+        # ORQ_BASE_URL must not redirect the request away from it.
+        monkeypatch.setenv("ORQ_API_KEY", REPLAY_PLACEHOLDER_KEY)
+        monkeypatch.delenv("ORQ_BASE_URL", raising=False)
     yield
 
 
@@ -221,7 +354,11 @@ def _block_outbound_network(request, monkeypatch):
     stack that reached the socket, and the failure prints them: the culprit is
     identifiable from one CI log instead of a bisect.
     """
-    if request.node.get_closest_marker("allow_network") or request.node.get_closest_marker("integration"):
+    if (
+        request.node.get_closest_marker("allow_network")
+        or request.node.get_closest_marker("integration")
+        or _is_recording(request)
+    ):
         yield
         return
 
