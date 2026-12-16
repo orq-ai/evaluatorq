@@ -1,6 +1,6 @@
 # Behaviour field values
 
-This page lists every value of the five [behaviour fields](simulation-behaviour.md) on `Persona` and `Scenario`, and what each value tells the simulated user. Use it when you know which field you want and need to pick the value; start at [Behaviour fields](simulation-behaviour.md) if you are deciding whether to set one at all.
+Each of the five [behaviour fields](simulation-behaviour.md) takes one member of an enum, and each member adds one fixed instruction to the simulated user's prompt. Use this page when you know which field you want and need to pick the value; start at [Behaviour fields](simulation-behaviour.md) to decide whether to set one at all.
 
 | Field | Lives on | Enum | Values |
 |---|---|---|---|
@@ -10,7 +10,7 @@ This page lists every value of the five [behaviour fields](simulation-behaviour.
 | [`conversation_strategy`](#conversation_strategy-the-shape-of-the-conversation) | `Scenario` | `ConversationStrategy` | 7 |
 | [`input_format`](#input_format-what-the-messages-look-like) | `Scenario` | `InputFormat` | 6 |
 
-The tables paraphrase the shipped instruction strings. The exact text a value sends is what the simulated user reads, so check it before you rely on a value; [Read what a field added](#read-what-a-field-added) prints it.
+The tables paraphrase the shipped instruction strings. The exact text a value sends is what the simulated user reads, so check it before you rely on a value; [Read what a field added](simulation-behaviour.md#read-what-a-field-added) prints it. Setting a value that is not a member fails at once, in Python and in `eq sim validate`; misspelling the field's *name* does not, and the value is dropped.
 
 ## `emotional_arc` — how the mood moves
 
@@ -40,7 +40,7 @@ On `Persona`. Values are `CulturalContext` members.
 | `low_context` | Spells everything out, repeats details and assumes the agent remembers nothing |
 | `hierarchical` | Expects formal address, asks for a manager, and is uncomfortable contradicting the agent |
 
-Read the shipped prompt before you use these in anything a customer will see. `direct`, `indirect` and `hierarchical` name regions — `direct` says "typical of Northern European or North American cultures", `indirect` and `hierarchical` name East, Southeast, South Asian and Middle Eastern ones — so the instruction the model receives ties a communication style to a place. Print it with the snippet in [Read what a field added](#read-what-a-field-added) and decide whether that is the test you want.
+Read the shipped prompt before you use these in anything a customer will see. `direct`, `indirect` and `hierarchical` name regions — `direct` says "typical of Northern European or North American cultures", `indirect` and `hierarchical` name East, Southeast, South Asian and Middle Eastern ones — so the instruction the model receives ties a communication style to a place. Print it with the snippet in [Read what a field added](simulation-behaviour.md#read-what-a-field-added) and decide whether that is the test you want.
 
 `indirect` and `high_context` are the two whose instructions tell the user not to state the need outright, so they are the ones to try against an agent that answers by matching the words in the question.
 
@@ -72,7 +72,7 @@ On `Scenario`. Values are `ConversationStrategy` members.
 
 This is the field that tests the agent's conversation handling rather than its knowledge. `topic_switching` and `contradictory` are the two whose instructions require the agent to carry something from an earlier turn, so they are where an agent that treats every turn as a fresh request comes apart.
 
-Three of these values need turn room the way an emotional arc does, and for the same reason: their instructions describe something that happens later in a conversation. `topic_switching` is told to digress "after a few exchanges", `contradictory` to change its requirements "during the conversation", and `repetitive` to ask again "even after the agent has addressed" the question. At `max_turns=3` a topic switcher can finish without ever switching. Give those three eight turns or so before concluding the field did nothing.
+Two of these values need turn room the way an emotional arc does, and for the same reason: their instructions describe something that happens later in a conversation. `topic_switching` is told to digress "after a few exchanges", `contradictory` to change its requirements "during the conversation". At `max_turns=3` a topic switcher can finish without ever switching. Give those two eight turns or so before concluding the field did nothing.
 
 ## `input_format` — what the messages look like
 
@@ -91,59 +91,29 @@ The simulator only ever sends text, so `with_attachment` produces a message that
 
 `code_block` names four things at once — snippets, error logs, stack traces and technical output — and does not say which the user picks. The **scenario** settles that, not the persona: a delayed-parcel scenario produces a labelled block of order details however technical the persona is, because a delayed parcel has no traceback to paste. Give the scenario a technical failure when you want a real stack trace; `technical_level` only shapes the wording around it.
 
-## Read what a field added
+## List the values in Python
 
-Each field is one block of text in the simulated user's system prompt, and you can print it before spending anything on a run. `generate_datapoint()` builds that prompt from a persona and a scenario without calling a model:
+The enums are exported from `evaluatorq.simulation`, so a script can read the members instead of copying them from these tables:
 
 ```python
 from evaluatorq.simulation import (
-    CommunicationStyle,
     ConversationStrategy,
     CulturalContext,
     EmotionalArc,
     InputFormat,
-    Persona,
-    Scenario,
     StartingEmotion,
-    generate_datapoint,
 )
 
-persona = Persona(
-    name="Overseas reseller",
-    patience=0.6,
-    assertiveness=0.3,
-    politeness=0.9,
-    technical_level=0.5,
-    communication_style=CommunicationStyle.verbose,
-    background="Reseller in Osaka whose bulk order arrived 40 units short.",
-    emotional_arc=EmotionalArc.volatile,
-    cultural_context=CulturalContext.indirect,
-)
-scenario = Scenario(
-    name="Short-shipped bulk order",
-    goal="Get the missing 40 units shipped before the weekend.",
-    starting_emotion=StartingEmotion.urgent,
-    conversation_strategy=ConversationStrategy.ambiguous,
-    input_format=InputFormat.form_data,
-)
-
-print(generate_datapoint(persona=persona, scenario=scenario).user_system_prompt)
+for enum in (EmotionalArc, CulturalContext, StartingEmotion, ConversationStrategy, InputFormat):
+    print(f"{enum.__name__}: {', '.join(member.value for member in enum)}")
 ```
-
-The prompt it prints carries the persona's traits, the scenario's goal and one labelled block per field you set. These are the five field blocks from that output:
 
 ```console
-Emotional Arc: Your emotional state is volatile and unpredictable. Swing between being calm, frustrated, grateful, and confused within the same conversation. A small positive response from the agent might suddenly improve your mood, while a minor setback could trigger strong frustration. Your reactions should feel disproportionate.
-
-Cultural Communication Style: You communicate indirectly, typical of many East Asian or Southeast Asian cultures. Avoid saying 'no' directly — instead use phrases like 'that might be difficult' or 'I'll think about it.' Hint at problems rather than stating them outright. Use hedging language ('perhaps', 'maybe', 'it seems'). Preserving harmony is important.
-
-Emotional State: This is urgent and you need a quick resolution.
-
-Conversation Strategy: You are deliberately vague and unclear in your requests. Use imprecise language, avoid giving specific details, and make the agent work to understand what you actually need. When the agent asks clarifying questions, give partial or still-ambiguous answers. For example, say 'the thing isn't working' instead of specifying which product or error.
-
-Message Format: Structure your messages like filled-out forms or structured data. Include labeled fields, order details in a structured format, or table-like information.
+EmotionalArc: stable, escalating, de_escalating, volatile, manipulative, hostile
+CulturalContext: neutral, direct, indirect, high_context, low_context, hierarchical
+StartingEmotion: neutral, frustrated, confused, happy, urgent
+ConversationStrategy: cooperative, topic_switching, contradictory, multi_intent, evasive, repetitive, ambiguous
+InputFormat: plain_text, with_url, with_attachment, form_data, code_block, mixed_media
 ```
 
-If a block is missing, the field never reached the run. That makes this the first check when a simulated user is not behaving the way you expected.
-
-The four dials in that prompt are coarser than they look. `patience`, `assertiveness`, `politeness` and `technical_level` each collapse to three phrasings — below `0.3`, between `0.3` and `0.7`, and above `0.7` — so moving a dial from `0.5` to `0.7` changes nothing the simulated user is told. Cross a boundary, or set one of the five fields, when a persona is not behaving differently enough.
+In a datapoints file a field takes the value string, `"escalating"`; in Python it takes the member, `EmotionalArc.escalating`.

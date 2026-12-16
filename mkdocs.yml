@@ -316,7 +316,7 @@ nav:
           - Behaviour Fields:
               - Overview: guides/simulation-behaviour.md
               - Field Values: guides/simulation-behaviour-values.md
-              - On Generated Cases: guides/simulation-behaviour-generated.md
+              - Generated Cases: guides/simulation-behaviour-generated.md
           - Scoring: guides/simulation-scoring.md
           - Reuse and Replay Cases: guides/simulation-replay.md
           - Cases from Traces: guides/simulation-from-traces.md
