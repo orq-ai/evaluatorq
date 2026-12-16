@@ -81,7 +81,7 @@ eq sim validate --input cases.jsonl
 
 A criterion inside the file takes the same `{"description", "type"}` shape it takes in Python, with `type` either `must_happen` or `must_not_happen`. `user_system_prompt` and `first_message` are both required keys (drop either one and `eq sim validate` exits `1` with a `Field required` error), but the runner fills in empty strings. It rebuilds `user_system_prompt` from `persona` and `scenario` at the start of every simulation, so the copy in the file is export only, and it generates `first_message` when that is empty, at one model call per case. When you edit a case from `eq sim generate`, clear its `first_message` too, or turn one keeps the wording generated before your edit; [Blank `first_message` when you harden a case](simulation-behaviour-generated.md#blank-first_message-when-you-harden-a-case) explains why.
 
-Validate before you run. `eq sim validate` makes no model call and exits `1` on a value outside an enum, naming the members it would have accepted:
+Validate before you run. `eq sim validate` makes no model call and exits `1` on a value outside an enum, naming the members it would have accepted, and on a key it does not know:
 
 ```bash
 sed 's/"escalating"/"escalate"/' cases.jsonl > typo.jsonl
@@ -98,7 +98,7 @@ persona.emotional_arc
 exit code 1
 ```
 
-**A misspelled field name is not caught.** Validation rejects a bad value and accepts an unknown key. Write `"attitude": "escalating"` instead of `"emotional_arc": "escalating"` and the file validates clean, the key is dropped, and you get a calm user with no warning. The rendered prompt is the check that catches this one: print it with [Read what a field added](simulation-behaviour.md#read-what-a-field-added) and look for the block.
+**A misspelled field name is caught only by `eq sim validate`.** Write `"attitude": "escalating"` instead of `"emotional_arc": "escalating"` and `eq sim validate` exits `1` with `persona.attitude` and `Extra inputs are not permitted`. Skip validation and `eq sim simulate --input` drops the key without a word, so you get a calm user. In Python the rendered prompt is the check: print it with [Read what a field added](simulation-behaviour.md#read-what-a-field-added) and look for the block.
 
 ### From an Orq dataset
 

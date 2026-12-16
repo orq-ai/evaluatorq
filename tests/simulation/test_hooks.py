@@ -1450,7 +1450,8 @@ def test_rich_run_complete_renders_once(sim_result_factory):
     asyncio.run(h.on_run_complete(results))   # second call must be a no-op
     out = buf.getvalue()
     assert out.count('SIMULATION SUMMARY') == 1
-    assert 'eq dashboard .evaluatorq/sim-runs' in out
+    # The hook cannot know whether the run was saved, so the dashboard hint belongs to the save path.
+    assert 'eq dashboard' not in out
 
 
 def test_rich_deferred_summary_renders_once_with_narrative(sim_result_factory):

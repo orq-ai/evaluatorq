@@ -10,7 +10,7 @@ Each of the five [behaviour fields](simulation-behaviour.md) takes one member of
 | [`conversation_strategy`](#conversation_strategy-the-shape-of-the-conversation) | `Scenario` | `ConversationStrategy` | 7 |
 | [`input_format`](#input_format-what-the-messages-look-like) | `Scenario` | `InputFormat` | 6 |
 
-The tables paraphrase the instruction strings that ship with evaluatorq. The simulated user reads the exact string, so check it before you rely on a value; [Read what a field added](simulation-behaviour.md#read-what-a-field-added) prints it. A value that is not a member fails at once, in Python and in `eq sim validate`. A misspelled field *name* does not fail, and the value is dropped.
+The tables paraphrase the instruction strings that ship with evaluatorq. The simulated user reads the exact string, so check it before you rely on a value; [Read what a field added](simulation-behaviour.md#read-what-a-field-added) prints it. A value that is not a member fails at once, in Python and in `eq sim validate`. A misspelled field *name* fails only in `eq sim validate`; Python and `eq sim simulate --input` drop it and the value with it.
 
 ## `emotional_arc`: how the mood moves
 

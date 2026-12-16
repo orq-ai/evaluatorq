@@ -314,6 +314,14 @@ eq sim validate --input dp.jsonl
 |---|---|---|
 | `--input` / `-i` | `Path \| None` | Path to the datapoints JSONL file to validate. |
 
+Each line must be a complete datapoint: a value outside an enum, a missing required key and an unknown key are all refused, at any depth. The unknown-key check matters because `eq sim simulate --input` drops an unknown key without a word, so a misspelt `"emotinal_arc"` would otherwise run a calm, cooperative user.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Every line is a valid datapoint, and there is at least one. |
+| `1` | At least one line is invalid (each is printed with its line number), or the file has no datapoints. |
+| `2` | The file does not exist or cannot be read, or the arguments are wrong. |
+
 ---
 
 ## `eq sim runs`

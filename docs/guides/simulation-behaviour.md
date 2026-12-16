@@ -159,11 +159,11 @@ Turn one asks. The later turns push back on the same answer and start asking for
 
 The behaviour fields add to the four dials. Remove `emotional_arc` and `conversation_strategy` from this case and the persona still presses, because `patience=0.2` and `assertiveness=0.8` tell it to. The two fields change how the pressure builds over the three turns.
 
-`upload_results=False` suppresses the Orq Experiment, not the trace: tracing is on whenever `ORQ_API_KEY` is set, so set `ORQ_DISABLE_TRACING=1` too if the conversation should not reach your workspace. On the CLI the same switch is `--config '{"upload_results": false}'`, because there is no flag for it. The simulated user runs on the `fast` model role; [Configuration › Models](../configuration.md#models) sets it.
+The demo writes no run file either: `simulate()` saves only when you pass `save=SaveMode.FINAL`, while the CLI saves every run by default. `upload_results=False` suppresses the Orq Experiment, not the trace: tracing is on whenever `ORQ_API_KEY` is set, so set `ORQ_DISABLE_TRACING=1` too if the conversation should not reach your workspace. On the CLI the same switch is `--config '{"upload_results": false}'`, because there is no flag for it. The simulated user runs on the `fast` model role; [Configuration › Models](../configuration.md#models) sets it.
 
 ## Common mistakes
 
-**A misspelled field name is dropped without a word.** `Persona` and `Scenario` ignore keys they do not know, in Python and in a datapoints file alike: `Persona(..., attitude=EmotionalArc.escalating)` builds a persona with no arc, and `eq sim validate` accepts `"attitude": "escalating"` and exits `0`. A bad *value* is refused; a bad *name* is not. [Read what a field added](#read-what-a-field-added) is the check that catches it.
+**A misspelled field name is dropped without a word, unless you validate.** `Persona` and `Scenario` ignore keys they do not know: `Persona(..., attitude=EmotionalArc.escalating)` builds a persona with no arc, and `eq sim simulate --input` drops `"attitude": "escalating"` from a datapoints file the same way. `eq sim validate` is the one place that refuses it, exiting `1` with `persona.attitude` and `Extra inputs are not permitted`. In Python, [Read what a field added](#read-what-a-field-added) is the check that catches it.
 
 **A model can ignore the instruction.** These fields steer a model, and the model can decline to be difficult. If a transcript reads cooperative with `hostile` set, print the rendered prompt first ([Read what a field added](#read-what-a-field-added)) to confirm the block is there, then check whether the agent's replies gave the persona anything to be hostile about.
 
