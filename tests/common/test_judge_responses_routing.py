@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import typing
 from types import SimpleNamespace
 from typing import Any, cast
@@ -123,7 +123,7 @@ class _Client:
 def _bad_request(message: str) -> BadRequestError:
     return BadRequestError(
         message,
-        response=httpx.Response(400, request=httpx.Request('POST', 'https://llm.test/v1')),
+        response=openai_httpx.Response(400, request=openai_httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': message}},
     )
 
@@ -346,7 +346,7 @@ async def test_a_retry_does_not_re_pay_the_rejected_endpoint():
         client.models.append(kwargs['model'])
         attempts['n'] += 1
         if attempts['n'] == 1:
-            raise APIConnectionError(request=httpx.Request('POST', 'https://llm.test/v1'))
+            raise APIConnectionError(request=openai_httpx.Request('POST', 'https://llm.test/v1'))
         return _chat_reply()
 
     client.chat = SimpleNamespace(completions=SimpleNamespace(parse=chat_parse))

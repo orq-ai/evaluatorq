@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 
 from openai import BadRequestError
 
@@ -13,7 +13,7 @@ def test_rejection_message_names_schema_clue_without_logging_provider_body() -> 
     secret = 'private customer transcript\nFAKE LOG ENTRY'
     error = BadRequestError(
         'invalid request',
-        response=httpx.Response(400, request=httpx.Request('POST', 'https://llm.test/v1')),
+        response=openai_httpx.Response(400, request=openai_httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': f'Invalid schema for response_format: oneOf is not permitted. {secret}'}},
     )
 

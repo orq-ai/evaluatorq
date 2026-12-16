@@ -16,7 +16,7 @@ import contextlib
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import APIConnectionError, APIStatusError
 
@@ -230,9 +230,9 @@ class TestRunEvaluatorErrorPaths:
         """Same policy as the connection error: structured cause, no re-raise."""
         from evaluatorq.redteam.adaptive.evaluator import OWASPEvaluator
 
-        http_response = httpx.Response(
+        http_response = openai_httpx.Response(
             status_code=429,
-            request=httpx.Request('POST', 'https://api.openai.com/v1/chat/completions'),
+            request=openai_httpx.Request('POST', 'https://api.openai.com/v1/chat/completions'),
         )
         mock_client = AsyncMock()
         mock_client.chat.completions.create = AsyncMock(

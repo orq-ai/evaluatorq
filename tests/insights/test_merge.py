@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from loguru import logger
 from openai import APIStatusError
@@ -34,8 +34,8 @@ def _names(*ids: int) -> dict[int, ClusterName]:
 
 
 def _api_status_error(status: int) -> APIStatusError:
-    request = httpx.Request('POST', 'https://example.com')
-    response = httpx.Response(status, request=request)
+    request = openai_httpx.Request('POST', 'https://example.com')
+    response = openai_httpx.Response(status, request=request)
     return APIStatusError(message=f'HTTP {status}', response=response, body=None)
 
 

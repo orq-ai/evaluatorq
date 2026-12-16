@@ -345,13 +345,13 @@ def _tool_completion(arguments: str, *, parsed_arguments: Any = None) -> MagicMo
 
 def _schema_400() -> Any:
     """A 400 that reads as a structured-output-support problem."""
-    import httpx
+    from tests.common.sdk_http import openai_httpx
     from openai import APIStatusError
 
-    request = httpx.Request('POST', 'https://router.example/v3/router')
+    request = openai_httpx.Request('POST', 'https://router.example/v3/router')
     return APIStatusError(
         'text.format is not supported',
-        response=httpx.Response(400, request=request),
+        response=openai_httpx.Response(400, request=request),
         body=None,
     )
 
@@ -409,11 +409,11 @@ async def test_provider_rejecting_the_schema_form_still_gets_json_object() -> No
 
 def _status_error(status: int, message: str) -> Any:
     """An APIStatusError carrying a body a caller can read the cause out of."""
-    import httpx
+    from tests.common.sdk_http import openai_httpx
     from openai import APIStatusError
 
-    request = httpx.Request('POST', 'https://router.example/v3/router')
-    return APIStatusError(message, response=httpx.Response(status, request=request), body=None)
+    request = openai_httpx.Request('POST', 'https://router.example/v3/router')
+    return APIStatusError(message, response=openai_httpx.Response(status, request=request), body=None)
 
 
 def _responses_result(parsed: Any, incomplete_reason: str | None = None) -> MagicMock:
@@ -769,13 +769,13 @@ class _StopAfterCapture(Exception):
 
 def _reasoning_400() -> Any:
     """The 400 a non-reasoning model answers `reasoning_effort` with."""
-    import httpx
+    from tests.common.sdk_http import openai_httpx
     from openai import BadRequestError
 
-    request = httpx.Request('POST', 'https://router.example/v3/router')
+    request = openai_httpx.Request('POST', 'https://router.example/v3/router')
     return BadRequestError(
         "Unsupported parameter: 'reasoning_effort' is not supported with this model.",
-        response=httpx.Response(400, request=request),
+        response=openai_httpx.Response(400, request=request),
         body=None,
     )
 

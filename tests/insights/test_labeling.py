@@ -7,7 +7,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from loguru import logger
 from openai import APIStatusError
@@ -73,8 +73,8 @@ def _client() -> Any:
 
 
 def _api_status_error(status: int) -> APIStatusError:
-    request = httpx.Request('POST', 'https://example.com')
-    response = httpx.Response(status, request=request)
+    request = openai_httpx.Request('POST', 'https://example.com')
+    response = openai_httpx.Response(status, request=request)
     return APIStatusError(message=f'HTTP {status}', response=response, body=None)
 
 

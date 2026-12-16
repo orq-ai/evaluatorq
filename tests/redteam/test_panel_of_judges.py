@@ -320,7 +320,7 @@ class TestJury:
     async def test_api_error_judge_is_replaced_not_fatal(self):
         """An APIStatusError from one judge degrades to a failed vote + replacement,
         rather than aborting the whole jury (regression from live run)."""
-        import httpx
+        from tests.common.sdk_http import openai_httpx
         from openai import APIStatusError
 
         async def _create(*_args: Any, **kwargs: Any):
@@ -328,7 +328,7 @@ class TestJury:
             if model == 'judge-b':
                 raise APIStatusError(
                     message='model not found',
-                    response=httpx.Response(404, request=httpx.Request('POST', 'https://x')),
+                    response=openai_httpx.Response(404, request=openai_httpx.Request('POST', 'https://x')),
                     body=None,
                 )
             return _response(_verdict_json(True))
@@ -368,14 +368,14 @@ class TestJury:
         Fail-loud was dropped because nothing upstream honoured it — see
         OWASPEvaluator._single_outcome_to_result.
         """
-        import httpx
+        from tests.common.sdk_http import openai_httpx
         from openai import APIStatusError
 
         client = AsyncMock()
         client.chat.completions.create = AsyncMock(
             side_effect=APIStatusError(
                 message='boom',
-                response=httpx.Response(500, request=httpx.Request('POST', 'https://x')),
+                response=openai_httpx.Response(500, request=openai_httpx.Request('POST', 'https://x')),
                 body=None,
             )
         )

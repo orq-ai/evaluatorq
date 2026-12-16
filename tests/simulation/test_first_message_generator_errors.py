@@ -15,7 +15,7 @@ import asyncio
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import APIStatusError
 
@@ -50,8 +50,8 @@ def _scenario(goal: str = "fix my bug") -> Scenario:
 
 
 def _api_error(status: int) -> APIStatusError:
-    request = httpx.Request("POST", "https://api.test/v1/chat/completions")
-    response = httpx.Response(status_code=status, request=request)
+    request = openai_httpx.Request("POST", "https://api.test/v1/chat/completions")
+    response = openai_httpx.Response(status_code=status, request=request)
     return APIStatusError(message=f"http {status}", response=response, body=None)
 
 

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import APIStatusError, BadRequestError, InternalServerError, RateLimitError
 
@@ -270,7 +270,7 @@ def _router_client(*post_results: Any) -> Any:
 
 
 def _status_error(cls: type[APIStatusError], status: int) -> APIStatusError:
-    response = httpx.Response(status, request=httpx.Request('POST', f'{_ORQ_URL}/decisions'))
+    response = openai_httpx.Response(status, request=openai_httpx.Request('POST', f'{_ORQ_URL}/decisions'))
     return cls('failed', response=response, body=None)
 
 

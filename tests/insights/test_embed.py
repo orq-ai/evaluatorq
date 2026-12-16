@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any, cast
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from loguru import logger
 from openai import APITimeoutError
@@ -149,7 +149,7 @@ async def test_embed_texts_records_failed_retry_as_unknown_then_success(
         async def create(self, *, model: str, input: list[str]) -> _Response:  # noqa: A002
             self.calls += 1
             if self.calls == 1:
-                raise APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
+                raise APITimeoutError(request=openai_httpx.Request('POST', 'https://example.com'))
             return _Response([_Embedding(_vector_for(text)) for text in input], prompt_tokens=7)
 
     client: Any = _FakeClient()
@@ -188,7 +188,7 @@ async def test_embed_retry_count_bounds_attempts_and_records_unknown_usage(
 
         async def create(self, *, model: str, input: list[str]) -> _Response:  # noqa: A002
             self.calls += 1
-            raise APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
+            raise APITimeoutError(request=openai_httpx.Request('POST', 'https://example.com'))
 
     client: Any = _FakeClient()
     client.embeddings = AlwaysTimeout()

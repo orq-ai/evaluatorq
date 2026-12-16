@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import anthropic
-import httpx
+from tests.common.sdk_http import openai_httpx
 import httpx2
 import openai
 
-# The OpenAI SDK is built on httpx and the Anthropic SDK on httpx2, and each checks the type it is handed.
-_REQUEST = httpx.Request('POST', 'https://example.test/v1')
+# Each SDK checks the type it is handed. The OpenAI SDK's library depends on its version (see sdk_http); the
+# Anthropic SDK is built on httpx2.
+_REQUEST = openai_httpx.Request('POST', 'https://example.test/v1')
 _ANTHROPIC_REQUEST = httpx2.Request('POST', 'https://example.test/v1')
 
 
-def _response(code: int) -> httpx.Response:
-    return httpx.Response(code, request=_REQUEST)
+def _response(code: int) -> openai_httpx.Response:
+    return openai_httpx.Response(code, request=_REQUEST)
 
 
 def _anthropic_response(code: int) -> httpx2.Response:

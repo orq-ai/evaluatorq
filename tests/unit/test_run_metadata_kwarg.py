@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import AsyncOpenAI
 
@@ -111,10 +111,10 @@ async def test_openai_sdk_serializes_metadata_for_chat_and_responses() -> None:
     """The installed OpenAI SDK sends metadata on both native endpoints."""
     request_bodies: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: openai_httpx.Request) -> openai_httpx.Response:
         request_bodies.append(json.loads(request.content))
         if request.url.path.endswith('/chat/completions'):
-            return httpx.Response(
+            return openai_httpx.Response(
                 200,
                 json={
                     'id': 'chatcmpl-test',
@@ -131,7 +131,7 @@ async def test_openai_sdk_serializes_metadata_for_chat_and_responses() -> None:
                     'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2},
                 },
             )
-        return httpx.Response(
+        return openai_httpx.Response(
             200,
             json={
                 'id': 'resp_test',
@@ -149,8 +149,8 @@ async def test_openai_sdk_serializes_metadata_for_chat_and_responses() -> None:
             },
         )
 
-    transport = httpx.MockTransport(handler)
-    async with httpx.AsyncClient(transport=transport, base_url='https://api.openai.test/v1') as http_client:
+    transport = openai_httpx.MockTransport(handler)
+    async with openai_httpx.AsyncClient(transport=transport, base_url='https://api.openai.test/v1') as http_client:
         client = AsyncOpenAI(api_key='test-key', http_client=http_client)
         metadata = {'evaluatorq_pipeline': 'red_teaming', 'evaluatorq_run_id': 'run-1'}
         await client.chat.completions.create(

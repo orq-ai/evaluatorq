@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, cast
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from loguru import logger
 from openai import AsyncOpenAI
@@ -45,14 +45,14 @@ def catalogue() -> FacetCatalogue:
 async def test_filter_selection_accepts_exact_catalogue_values_from_classify(facet: str, value: str) -> None:
     bodies: list[dict[str, Any]] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: openai_httpx.Request) -> openai_httpx.Response:
         bodies.append(json.loads(request.content))
-        return httpx.Response(
+        return openai_httpx.Response(
             200,
             json={'answers': {facet: {'type': 'choice', 'choice': value}}},
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http_client:
+    async with openai_httpx.AsyncClient(transport=openai_httpx.MockTransport(respond)) as http_client:
         async with AsyncOpenAI(api_key='test', base_url='https://router.test/v3/router', http_client=http_client) as client:
             result = await select_filters_with_response(
                 client=client,
@@ -73,10 +73,10 @@ async def test_filter_selection_accepts_exact_catalogue_values_from_classify(fac
     [('none', frozenset({'none'})), ('none_', frozenset({'none_'})), ('none__', frozenset())],
 )
 async def test_no_filter_choice_does_not_hide_literal_none_values(choice: str, selected: frozenset[str]) -> None:
-    def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={'answers': {'model': {'type': 'choice', 'choice': choice}}})
+    def respond(request: openai_httpx.Request) -> openai_httpx.Response:
+        return openai_httpx.Response(200, json={'answers': {'model': {'type': 'choice', 'choice': choice}}})
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http_client:
+    async with openai_httpx.AsyncClient(transport=openai_httpx.MockTransport(respond)) as http_client:
         async with AsyncOpenAI(api_key='test', base_url='https://router.test/v3/router', http_client=http_client) as client:
             result = await select_filters_with_response(
                 client=client,

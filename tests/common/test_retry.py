@@ -59,15 +59,17 @@ import httpx
 import pytest
 from openai import APIConnectionError
 
+from tests.common.sdk_http import openai_httpx
+
 from evaluatorq.common import retry as retry_module
 from evaluatorq.common.retry import RETRY_MAX_WAIT_S, RETRY_MIN_WAIT_S, with_retry
 
 
 def _connection_error_with_cause() -> APIConnectionError:
     """An APIConnectionError wrapping an httpx.ConnectError, as the SDK raises it."""
-    request = httpx.Request("POST", "https://router.example/v3/router")
+    request = openai_httpx.Request("POST", "https://router.example/v3/router")
     err = APIConnectionError(request=request)
-    err.__cause__ = httpx.ConnectError("connection reset", request=request)
+    err.__cause__ = openai_httpx.ConnectError("connection reset", request=request)
     return err
 
 
@@ -97,7 +99,7 @@ def _connection_error_wrapping(cause: Exception) -> APIConnectionError:
     """An APIConnectionError wrapping an arbitrary httpx transport error, as the
     SDK raises it. The __cause__ class name is deliberately NOT in the httpx
     allowlist, so retry must come from the SDK class, not the name match."""
-    request = httpx.Request("POST", "https://router.example/v3/router")
+    request = openai_httpx.Request("POST", "https://router.example/v3/router")
     err = APIConnectionError(request=request)
     err.__cause__ = cause
     return err
@@ -114,14 +116,14 @@ async def test_remote_protocol_error_is_retried(monkeypatch: pytest.MonkeyPatch)
         return None
 
     monkeypatch.setattr(retry_module.asyncio, "sleep", _instant)
-    request = httpx.Request("POST", "https://router.example/v3/router")
+    request = openai_httpx.Request("POST", "https://router.example/v3/router")
     calls = 0
 
     async def flaky() -> str:
         nonlocal calls
         calls += 1
         if calls == 1:
-            raise _connection_error_wrapping(httpx.RemoteProtocolError("server disconnected", request=request))
+            raise _connection_error_wrapping(openai_httpx.RemoteProtocolError("server disconnected", request=request))
         return "ok"
 
     assert await with_retry(flaky, max_attempts=3, label="test") == "ok"
@@ -138,7 +140,7 @@ async def test_api_timeout_error_is_retried(monkeypatch: pytest.MonkeyPatch) -> 
         return None
 
     monkeypatch.setattr(retry_module.asyncio, "sleep", _instant)
-    request = httpx.Request("POST", "https://router.example/v3/router")
+    request = openai_httpx.Request("POST", "https://router.example/v3/router")
     calls = 0
 
     async def flaky() -> str:
@@ -170,8 +172,8 @@ async def test_asyncio_timeout_is_never_retried() -> None:
 def _status_error(status: int):
     from openai import APIStatusError
 
-    request = httpx.Request("POST", "https://router.example/v3/router")
-    response = httpx.Response(status, request=request)
+    request = openai_httpx.Request("POST", "https://router.example/v3/router")
+    response = openai_httpx.Response(status, request=request)
     return APIStatusError(f"status {status}", response=response, body=None)
 
 
