@@ -79,10 +79,6 @@ class DatapointGenerator:
         perturbation_rate: float = 0.0,
         include_boundary: bool = False,
         num_boundary: int = 5,
-        include_security: bool = False,
-        num_security: int = 5,
-        security_seed_examples: list[dict[str, Any]] | None = None,
-        security_categories: list[str] | None = None,
     ) -> list[SimulationDatapoint]:
         """Generate datapoints from agent description.
 
@@ -116,15 +112,6 @@ class DatapointGenerator:
                 num_scenarios=num_boundary,
             )
 
-        if include_security:
-            logger.info('Including %d security scenarios', num_security)
-            tasks['security'] = self._scenario_generator.generate_security_scenarios(
-                agent_description=agent_description,
-                seed_examples=security_seed_examples,
-                categories=security_categories,
-                num_scenarios=num_security,
-            )
-
         task_keys = list(tasks.keys())
         raw_results = await asyncio.gather(*tasks.values())
         results = dict(zip(task_keys, raw_results, strict=False))
@@ -137,10 +124,6 @@ class DatapointGenerator:
             boundary: list[Scenario] = results['boundary']
             logger.info('Generated %d boundary scenarios', len(boundary))
             scenarios = [*scenarios, *boundary]
-        if 'security' in results:
-            security: list[Scenario] = results['security']
-            logger.info('Generated %d security scenarios', len(security))
-            scenarios = [*scenarios, *security]
 
         if not personas:
             raise RuntimeError(

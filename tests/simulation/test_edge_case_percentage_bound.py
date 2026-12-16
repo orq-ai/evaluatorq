@@ -68,9 +68,7 @@ def _generator_method(name: str) -> object:
     "name",
     [
         "PersonaGenerator.generate",
-        "PersonaGenerator.generate_with_coverage",
         "ScenarioGenerator.generate",
-        "ScenarioGenerator.generate_with_coverage",
         "DatapointGenerator.generate_from_description",
     ],
 )
