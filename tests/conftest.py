@@ -10,6 +10,7 @@ import typing
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, settings
 
 from evaluatorq.common import model_catalogue as _model_catalogue
 from evaluatorq.common.judge import reset_responses_rejectors
@@ -19,6 +20,22 @@ from evaluatorq.common.model_catalogue import clear_model_overrides, reset_catal
 from evaluatorq.common.model_roles import ROLE_ENV, set_cli_models
 # CrewAI starts import-time Scarf tracking unless telemetry is disabled.
 os.environ['CREWAI_DISABLE_TELEMETRY'] = 'true'
+
+# Hypothesis profiles for the property tests. `fast` (the default, used locally and on PR CI) runs a small,
+# derandomized example set so a run is reproducible and cheap; it writes no example database, so a failure
+# seen once is not silently replayed elsewhere. `ci-deep` explores far more random examples for a scheduled
+# run: `HYPOTHESIS_PROFILE=ci-deep uv run pytest -m 'not integration' -k properties`.
+settings.register_profile(
+    'fast',
+    max_examples=60,
+    derandomize=True,
+    database=None,
+    deadline=None,  # wall-clock deadlines flake on a loaded CI runner; pytest-timeout bounds a hang
+    suppress_health_check=[HealthCheck.too_slow],
+    print_blob=True,
+)
+settings.register_profile('ci-deep', parent=settings.get_profile('fast'), max_examples=1000, derandomize=False)
+settings.load_profile(os.environ.get('HYPOTHESIS_PROFILE', 'fast'))
 
 
 class LeakedNetworkCall(AssertionError):

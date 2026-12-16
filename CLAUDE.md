@@ -52,6 +52,10 @@ uv run pytest -m 'not integration' path/to/test.py::test_name
 # Run integration tests (requires ORQ_API_KEY in .env)
 uv run pytest -m integration
 
+# Property tests (Hypothesis) run in every suite on the small, derandomized `fast` profile.
+# The `ci-deep` profile explores 1000 random examples per property, for a scheduled or pre-release run.
+HYPOTHESIS_PROFILE=ci-deep uv run pytest -m 'not integration' -k properties
+
 # Lint (tests use the narrow set in tests/ruff.toml)
 uv run ruff check src
 uv run ruff check tests
