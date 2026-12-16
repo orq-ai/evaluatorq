@@ -52,6 +52,12 @@ uv run pytest -m 'not integration' path/to/test.py::test_name
 # Run integration tests (requires ORQ_API_KEY in .env)
 uv run pytest -m integration
 
+# Mutation testing (weekly in CI, never on PRs). Scope and test selection: [tool.mutmut] in pyproject.toml.
+# A full run takes about 35 minutes; pass a mutant glob to check one module. Results stay in mutants/.
+uv run mutmut run "evaluatorq.common.extract_json*"
+uv run mutmut results            # surviving mutants
+uv run mutmut show <mutant-name> # the diff a survivor makes
+
 # Lint (tests use the narrow set in tests/ruff.toml)
 uv run ruff check src
 uv run ruff check tests
@@ -80,6 +86,8 @@ uv run --group docs mkdocs build --strict
 # strict build does NOT catch mermaid label defects; this does.
 uv run python scripts/validate_mermaid.py
 ```
+
+**Mutation testing** runs weekly (`.github/workflows/mutation-weekly.yml`) over the modules where a wrong verdict is silent, and opens an issue when more mutants survive than its `SURVIVOR_BASELINE`. A survivor is a code change no test notices: kill it with a test that asserts the behaviour, or, if the mutant cannot change behaviour (an equivalent mutant), say so in the PR. A new test that targets one of those modules goes into `pytest_add_cli_args_test_selection` in `[tool.mutmut]`, or mutmut never runs it.
 
 When the user says **“do a test run”**, run the live trace validation for both pipelines using the configured agent key:
 
