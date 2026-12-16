@@ -178,11 +178,6 @@ def codex_home() -> Path:
     return path
 
 
-# Claude Code exports these in every shell it spawns, pointing the Anthropic SDK at a proxy. The tests that assert
-# the SDK's default endpoint failed on such a machine regardless of test order.
-_AMBIENT_ANTHROPIC_ENDPOINT_VARS = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS")
-
-
 @pytest.fixture(autouse=True)
 def _hide_ambient_credentials(request, monkeypatch):
     """Unset real API keys so unit tests cannot reach a live service.
@@ -196,7 +191,7 @@ def _hide_ambient_credentials(request, monkeypatch):
     if request.node.get_closest_marker("integration"):
         yield
         return
-    for var in (*LLM_CREDENTIAL_KEYS, *_AMBIENT_ANTHROPIC_ENDPOINT_VARS):
+    for var in LLM_CREDENTIAL_KEYS:
         monkeypatch.delenv(var, raising=False)
     yield
 
