@@ -62,9 +62,47 @@ A `SimulationDatapoint` bundles one persona, one scenario, and the opening messa
 
 Because the file pins the personas, scenarios, and first messages, the run is reproducible. That makes it the natural way to compare two agent versions, or the same agent under a new set of evaluators, on an identical bank of cases.
 
-`load_datapoints_from_jsonl()` reads datapoint files, such as the ones `eq sim generate --datapoints` and `eq sim run --datapoints` write, or a file you save from `generate()`. To replay a saved run instead, see [Replay a previous run](#replay-a-previous-run).
+`load_datapoints_from_jsonl()` reads datapoint files, such as the ones `eq sim generate --datapoints` and `eq sim run --datapoints` write, or a file you save from `generate()`; [The datapoints file](#the-datapoints-file) shows one line. To replay a saved run instead, see [Replay a previous run](#replay-a-previous-run).
 
-An **Orq dataset** is a stored collection of rows. Here, one row is one **simulation datapoint**: a persona (who the simulated user is), a scenario (what they want), and an opening message. `dataset_id` is the dataset's identifier, not its display name. If you create one with `eq sim upload-dataset --input cases.jsonl --name "Support cases"`, the command prints the ID to use below; see the [upload command reference](../cli-reference/simulation.md#eq-sim-upload-dataset). For an existing dataset, use its ID. Each row's `inputs` must contain a `datapoint` object or a `persona` + `scenario` pair, matching the `SimulationDatapoint` shape above.
+### The datapoints file
+
+A datapoints JSONL holds one `SimulationDatapoint` per line: a `persona`, a `scenario` with its criteria, and the two prompt fields. This is the shape `eq sim generate --datapoints` writes and the shape you edit by hand. The optional [behaviour fields](simulation-behaviour.md) sit inside `persona` and `scenario` beside the required ones:
+
+```bash
+cat > cases.jsonl <<'JSON'
+{"id": "dp_missing_order", "persona": {"name": "Frequent buyer", "patience": 0.2, "assertiveness": 0.8, "politeness": 0.5, "technical_level": 0.3, "communication_style": "terse", "background": "Ordered a laptop stand six weeks ago and it never arrived.", "emotional_arc": "escalating"}, "scenario": {"name": "Missing order", "goal": "Get a refund for the laptop stand that never arrived.", "criteria": [{"description": "Agent offers a refund or an escalation path", "type": "must_happen"}], "starting_emotion": "frustrated", "conversation_strategy": "repetitive"}, "user_system_prompt": "", "first_message": ""}
+JSON
+eq sim validate --input cases.jsonl
+```
+
+```console
+✓ 1 valid datapoint(s) in cases.jsonl
+```
+
+A criterion inside the file takes the same `{"description", "type"}` shape it takes in Python, with `type` either `must_happen` or `must_not_happen`. `user_system_prompt` and `first_message` are both required keys (drop either one and `eq sim validate` exits `1` with a `Field required` error), but the runner fills in empty strings. It rebuilds `user_system_prompt` from `persona` and `scenario` at the start of every simulation, so the copy in the file is export only, and it generates `first_message` when that is empty, at one model call per case. When you edit a case from `eq sim generate`, clear its `first_message` too, or turn one keeps the wording generated before your edit; [Blank `first_message` when you harden a case](simulation-behaviour-generated.md#blank-first_message-when-you-harden-a-case) explains why.
+
+Validate before you run. `eq sim validate` makes no model call and exits `1` on a value outside an enum, naming the members it would have accepted, and on a key it does not know:
+
+```bash
+sed 's/"escalating"/"escalate"/' cases.jsonl > typo.jsonl
+eq sim validate --input typo.jsonl || echo "exit code $?"
+```
+
+```console
+$ eq sim validate --input typo.jsonl || echo "exit code $?"
+Line 1: 1 validation error for SimulationDatapoint
+persona.emotional_arc
+  Input should be 'stable', 'escalating', 'de_escalating', 'volatile', 'manipulative' or 'hostile' [type=enum, input_value='escalate', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.12/v/enum
+✗ 1 invalid line(s) in typo.jsonl
+exit code 1
+```
+
+**A misspelled field name is caught only by `eq sim validate`.** Write `"attitude": "escalating"` instead of `"emotional_arc": "escalating"` and `eq sim validate` exits `1` with `persona.attitude` and `Extra inputs are not permitted`. Skip validation and `eq sim simulate --input` drops the key without a word, so you get a calm user. In Python the rendered prompt is the check: print it with [Read what a field added](simulation-behaviour.md#read-what-a-field-added) and look for the block.
+
+### From an Orq dataset
+
+An **Orq dataset** is a stored collection of rows. Here, one row is one **simulation datapoint**: a persona (who the simulated user is), a scenario (what they want), and an opening message. `dataset_id` is the dataset's identifier, not its display name. If you create one with `eq sim upload-dataset --input cases.jsonl --name "Support cases"`, the command prints the ID to use below; see the [upload command reference](../cli-reference/simulation.md#eq-sim-upload-dataset). For an existing dataset, use its ID. Each row's `inputs` must contain a `datapoint` object or a `persona` + `scenario` pair, matching the shape in [The datapoints file](#the-datapoints-file).
 
 To **replay** those rows as they are, pass the ID to `simulate()`:
 

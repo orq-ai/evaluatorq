@@ -149,6 +149,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+The comment above names the five optional fields that steer how the simulated user behaves; [Behaviour fields](simulation-behaviour.md) explains them, and [Field values](simulation-behaviour-values.md) has every value and what each one puts in the prompt.
+
 It prints the standard evaluatorq results table, then the two lines the script asks for, and exits 0 when every score passed:
 
 ```console
