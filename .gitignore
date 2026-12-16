@@ -87,3 +87,4 @@ docs/superpowers/
 # Local-only scratch artifacts (explainers, one-off renders). Nothing here is built,
 # linked from mkdocs, or drift-checked, so it must not be tracked.
 outputs/
+mutants/
