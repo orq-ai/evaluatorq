@@ -28,6 +28,7 @@ Do not edit tests, workflows, or anything else. Do not run `git commit`, `git pu
 
 ## How to decide
 
+- A finding with `auto_apply: true` is a seat that must go on facts alone: the public catalogue no longer lists it (it drops deprecated models), or its index is under the floor. Take its first option without a web check. A promotion option names the new reserve too; apply both halves. A reserve is replaced, never dropped, because every preset must keep one. Add the date and the finding to the comment beside each seat you change.
 - Fix findings in this order: `not_served`, `unseatable`, `in_family_upgrade`, `unreviewed_successor`, `aged_seat`, `cheap_aggregate_moved`, `cost_drift`, then stale register entries.
 - A reseat stays in the same lineage and keeps the preset's family mix: three families, except `single-provider-trio`. Never replace a seat with a model of a different lineage to fix an age finding.
 - Prefer the smallest change. Dismissing a model needs a written reason and the date, in the same style as the neighbouring entries. Add `(verified <date>: <url>)` to the comment for every claim you checked.
