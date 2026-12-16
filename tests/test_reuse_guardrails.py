@@ -1414,6 +1414,22 @@ def test_llm_sdk_error_classes_are_banned_outside_llm_errors() -> None:
     assert 'TID251' in ruff['per-file-ignores']['src/evaluatorq/common/llm_errors.py']
 
 
+def test_user_yaml_is_read_through_load_yaml() -> None:
+    """A YAML file a user wrote is read by ``common.yaml_text.load_yaml``, so every file types its scalars one way.
+
+    ``yaml.safe_load`` reads ``no`` as False and an unquoted date as a date, so the same text means different
+    things in different files, and each caller would need its own missing-PyYAML message.
+    """
+    offenders = [
+        f'{path.relative_to(SRC).as_posix()}:{lineno}'
+        for path in sorted(SRC.rglob('*.py'))
+        if path.relative_to(SRC).as_posix() != 'common/yaml_text.py'
+        for lineno, name in _calls(path.read_text(encoding='utf-8'))
+        if name in {'yaml.safe_load', 'yaml.load', 'yaml.full_load', 'yaml.unsafe_load'}
+    ]
+    assert not offenders, f'use common.yaml_text.load_yaml: {offenders}'
+
+
 def test_report_warnings_are_added_through_the_scrubbing_method() -> None:
     """A red-team warning can quote a provider exception, and renderers read the live list before any save.
 

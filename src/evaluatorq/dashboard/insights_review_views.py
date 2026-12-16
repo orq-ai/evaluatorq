@@ -50,7 +50,7 @@ def review_page(run: InsightsRun, manifest: RunManifest | None = None) -> str:
     body = body.replace('REVIEW_PROGRESS', escape(json.dumps(progress, separators=(',', ':')), quote=True))
     body = body.replace('<header class="top">', '<header class="top" id="header">', 1)
     return page(
-        run.run_name,
+        'Insights',
         body,
         active_nav='insights',
         body_class='eq-insights-review',

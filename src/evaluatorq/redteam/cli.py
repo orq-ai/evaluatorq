@@ -45,7 +45,7 @@ from evaluatorq.redteam.contracts import (
     known_open_values,
     resolve_open_value,
 )
-from evaluatorq.redteam.run_config import RedTeamCliConfig
+from evaluatorq.redteam.run_config import CLI_OWNED_FIELDS, RedTeamCliConfig
 from evaluatorq.redteam.runner import DEFAULT_MAX_TURNS
 
 if TYPE_CHECKING:
@@ -308,6 +308,9 @@ _RUN_FLAGS: tuple[Flag, ...] = (
     Flag('from_run', 'previous_run', replaces=_REPLAY_FIELDS),
     Flag('artifacts_dir'),
     Flag('save'),
+    Flag('report_path'),
+    Flag('report_md'),
+    Flag('report_html'),
     Flag('executive_summary', 'generate_executive_summary'),
     Flag('recommendations'),
     Flag('system_prompt', 'target_config.system_prompt'),
@@ -734,7 +737,10 @@ def run(
         typer.Option(
             '--config',
             metavar='PATH|JSON|-',
-            help=config_option_help('red_team()', 'eq redteam schema'),
+            help=(
+                f'{config_option_help("red_team()", "eq redteam schema")} '
+                'It also takes the CLI-only report_path, report_md and report_html.'
+            ),
         ),
     ] = None,
     llm_config_json: Annotated[
@@ -768,7 +774,7 @@ def run(
     from evaluatorq.redteam.exceptions import CancelledError, RedTeamError
     from evaluatorq.redteam.hooks import RichHooks
 
-    kwargs = model_kwargs(cfg)
+    kwargs = {name: value for name, value in model_kwargs(cfg).items() if name not in CLI_OWNED_FIELDS}
     kwargs['hooks'] = RichHooks(skip_confirm=should_skip_confirm(yes))
 
     try:
@@ -791,17 +797,17 @@ def run(
         typer.echo(f'Error: {e}', err=True)
         raise typer.Exit(code=1) from None
 
-    if report_path:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(report.model_dump(mode='json'), indent=2, default=str), encoding='utf-8')
-        typer.echo(f'Report saved to {report_path}')
+    if cfg.report_path:
+        cfg.report_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg.report_path.write_text(json.dumps(report.model_dump(mode='json'), indent=2, default=str), encoding='utf-8')
+        typer.echo(f'Report saved to {cfg.report_path}')
 
-    if report_md:
-        md_path = write_markdown_report(report, output_dir=report_md, target=targets)
+    if cfg.report_md:
+        md_path = write_markdown_report(report, output_dir=cfg.report_md, target=targets)
         typer.echo(f'Markdown report written to {md_path}')
 
-    if report_html:
-        html_path = write_html_report(report, output_dir=report_html, target=targets)
+    if cfg.report_html:
+        html_path = write_html_report(report, output_dir=cfg.report_html, target=targets)
         typer.echo(f'HTML report written to {html_path}')
 
     if emit_json is not None:

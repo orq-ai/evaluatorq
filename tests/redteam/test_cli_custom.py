@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from evaluatorq.redteam.cli import app
 from evaluatorq.redteam.contracts import is_known_open_value, Vulnerability
-from evaluatorq.redteam.custom import load_custom_vulnerabilities
+from evaluatorq.redteam.custom import CustomVulnerability, definition_yaml, load_custom_vulnerabilities
 from evaluatorq.redteam.run_config import RedTeamCliConfig
 
 from .test_cli_config import _report
@@ -200,3 +200,34 @@ def test_no_input_rejects_an_invalid_id(tmp_path: Path) -> None:
     result = runner.invoke(app, ['new-vulnerability', 'Bad-Id', '--no-input', '--file', str(rules)])
     assert result.exit_code != 0
     assert not rules.exists()
+
+
+def test_custom_yaml_reads_unquoted_yes_no_and_dates_as_text(tmp_path: Path) -> None:
+    rules = tmp_path / 'rules.yaml'
+    rules.write_text(
+        '- id: dates\n  description: 2024-01-05\n  domain: no\n  attacks:\n    - on\n    - 2024-01-05\n',
+        encoding='utf-8',
+    )
+
+    [definition] = load_custom_vulnerabilities(rules)
+
+    assert definition.description == '2024-01-05'
+    assert definition.domain == 'no'
+    assert definition.attacks == ['on', '2024-01-05']
+
+
+def test_yaml_the_cli_writes_reads_back_the_same(tmp_path: Path) -> None:
+    original = CustomVulnerability.model_validate({
+        'id': 'round_trip',
+        'description': 'no',
+        'domain': 'true',
+        'severity': 'high',
+        'attacks': ['2024-01-05', 'line one\nline "two"', '010', 'null'],
+        'examples': {'pass': ['yes', '1_000'], 'fail': ['~']},
+    })
+    rules = tmp_path / 'rules.yaml'
+    rules.write_text(definition_yaml(original), encoding='utf-8')
+
+    [loaded] = load_custom_vulnerabilities(rules)
+
+    assert loaded == original

@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from evaluatorq.common.judge import (
-    CLASSIFY_TIMEOUT_MS,
     ClassifyAnswer,
     ClassifyOutcome,
     ClassifyQuestion,
@@ -33,6 +32,8 @@ from evaluatorq.common.model_input import (
     decision_text_state,
     effective_trace_input_chars,
     fit_classifier_input,
+    fit_decision_state,
+    serialized_chars,
     uses_decision_state,
 )
 from evaluatorq.common.retry import with_retry
@@ -75,8 +76,13 @@ class LabelOutcome:
 
 
 def _default_cfg(model: str) -> LLMCallConfig:
-    """Mirror `trace_finder.classifier.build_classifier_evaluator`'s default classify config."""
-    return LLMCallConfig(model=model, timeout_ms=CLASSIFY_TIMEOUT_MS)
+    """Default classify config: a healthy `/decisions` call answers in under a second.
+
+    A call that hangs without reaching the router (seen in bursts at stage start)
+    is retried after 15s instead of the shared `CLASSIFY_TIMEOUT_MS`; the retry then
+    answers in milliseconds.
+    """
+    return LLMCallConfig(model=model, timeout_ms=15_000)
 
 
 def _map_answer(question: ClassifyQuestion, answer: ClassifyAnswer) -> LabelAnswer:
@@ -144,7 +150,44 @@ def _map_answer(question: ClassifyQuestion, answer: ClassifyAnswer) -> LabelAnsw
     )
 
 
+_OVERSIZE_SHRINK = 0.8
+
+
+def _too_many_tokens(outcome: ClassifyOutcome) -> bool:
+    return outcome.error_kind is JudgeError.API_STATUS and 'max_tokens_exceeded' in (outcome.error_message or '')
+
+
 async def _classify_with_retry(
+    *,
+    client: AsyncOpenAI,
+    model: str,
+    cfg: LLMCallConfig,
+    request: ClassifyRequest,
+    usage: UsageLedger | None = None,
+) -> ClassifyOutcome:
+    """Classify, re-sending once with a smaller decision state when the router says it is too many tokens.
+
+    The decision-state cap is in characters at an assumed 3 per token; dense tool
+    output tokenizes at ~2.5, so a state fitted to the cap can still overflow.
+    """
+    outcome = await _classify_transient_retry(client=client, model=model, cfg=cfg, request=request, usage=usage)
+    if not (_too_many_tokens(outcome) and isinstance(request.state, dict) and uses_decision_state(model)):
+        return outcome
+    payloads = {name: question.model_dump(mode='json') for name, question in request.questions.items()}
+    smaller = fit_decision_state(
+        request.state,
+        payloads,
+        global_char_cap=int(serialized_chars(request.state) * _OVERSIZE_SHRINK),
+    )
+    logger.info('Insights classify over the token limit; retrying with the state cut by 20%')
+    retry = ClassifyRequest(
+        state=smaller,
+        questions={name: q.model_copy(update={'state': smaller}) for name, q in request.questions.items()},
+    )
+    return await _classify_transient_retry(client=client, model=model, cfg=cfg, request=retry, usage=usage)
+
+
+async def _classify_transient_retry(
     *,
     client: AsyncOpenAI,
     model: str,

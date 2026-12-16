@@ -16,6 +16,7 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from evaluatorq.common.model_roles import role_model
+from evaluatorq.common.yaml_text import YamlTextError, load_yaml
 from evaluatorq.redteam.adaptive.strategy_registry import (
     clear_custom_strategies,
     disable_generation,
@@ -465,15 +466,9 @@ def _parse_definitions_file(path: Path) -> Any:
             raise CustomDefinitionError(msg) from e
     else:
         try:
-            import yaml
-        except ImportError as e:
-            msg = f'Reading {path} needs PyYAML: pip install "evaluatorq[redteam]", or use a .json file.'
-            raise CustomDefinitionError(msg) from e
-        try:
-            data = yaml.safe_load(text)
-        except yaml.YAMLError as e:
-            msg = f'Cannot parse {path}: {e}'
-            raise CustomDefinitionError(msg) from e
+            data = load_yaml(text, origin=str(path))
+        except YamlTextError as e:
+            raise CustomDefinitionError(str(e)) from e
     return data
 
 

@@ -224,7 +224,7 @@ class TestSimOverviewPaging:
         client = TestClient(build_app(roots=roots))
         page1 = client.get('/?surface=sim&page=1').text
         assert 'Next &rsaquo;' in page1
-        assert 'href="/?surface=sim&page=2&per_page=8"' in page1
+        assert 'href="/?surface=sim&page=2&per_page=15"' in page1
 
 
 class TestSimOverviewScreen:
