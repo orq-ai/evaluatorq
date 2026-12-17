@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import anthropic
-import httpx
+from tests.common.sdk_http import openai_httpx
 import httpx2
 import openai
 import pytest
@@ -23,12 +23,12 @@ from tests.common.llm_error_factories import anthropic_status
 def _cf_error(code: str = 'content_filter') -> APIStatusError:
     """A real ``APIStatusError`` carrying a structured ``code`` (how Azure surfaces a filter).
 
-    Built from a genuine httpx.Response so ``isinstance(..., APIStatusError)`` holds and the
+    Built from a genuine openai_httpx.Response so ``isinstance(..., APIStatusError)`` holds and the
     SDK derives ``.code``/``.body`` — the helper's ``except (APIConnectionError, APIStatusError)``
     catches it exactly like a live block.
     """
-    request = httpx.Request('POST', 'https://router.example/v3')
-    response = httpx.Response(400, request=request)
+    request = openai_httpx.Request('POST', 'https://router.example/v3')
+    response = openai_httpx.Response(400, request=request)
     return APIStatusError(f'blocked: {code}', response=response, body={'code': code})
 
 

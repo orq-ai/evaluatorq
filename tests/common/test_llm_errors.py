@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import httpx2
 import openai
 import pytest
@@ -24,7 +24,7 @@ from tests.common.llm_error_factories import STATUS_FACTORIES, openai_status
 
 anthropic = pytest.importorskip('anthropic')
 
-_REQUEST = httpx.Request('POST', 'https://example.test/v1')
+_REQUEST = openai_httpx.Request('POST', 'https://example.test/v1')
 # The Anthropic SDK is built on httpx2 and rejects an httpx request or response.
 _ANTHROPIC_REQUEST = httpx2.Request('POST', 'https://example.test/v1')
 
@@ -119,7 +119,7 @@ _INNER = {'type': 'invalid_request_error', 'code': 'content_filter', 'message': 
 
 def test_error_body_returns_the_inner_object_for_both_sdk_body_shapes():
     """OpenAI stores the inner error object; Anthropic stores the whole envelope around it."""
-    openai_exc = openai.BadRequestError('boom', response=httpx.Response(400, request=_REQUEST), body=dict(_INNER))
+    openai_exc = openai.BadRequestError('boom', response=openai_httpx.Response(400, request=_REQUEST), body=dict(_INNER))
     anthropic_exc = anthropic.BadRequestError(
         'boom', response=httpx2.Response(400, request=_ANTHROPIC_REQUEST), body={'type': 'error', 'error': dict(_INNER)}
     )
@@ -131,7 +131,7 @@ def test_error_body_returns_the_inner_object_for_both_sdk_body_shapes():
 
 
 def test_error_body_and_text_without_a_dict_body():
-    response = httpx.Response(400, request=_REQUEST)
+    response = openai_httpx.Response(400, request=_REQUEST)
     assert error_body(ValueError('x')) is None
     assert error_body(openai.BadRequestError('Raw Message', response=response, body=None)) is None
     assert error_text(openai.BadRequestError('Raw Message', response=response, body=None)) == 'raw message'

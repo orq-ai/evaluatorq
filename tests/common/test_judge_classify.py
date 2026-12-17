@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import httpx
+from tests.common.sdk_http import openai_httpx
 import typing
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -89,7 +89,7 @@ def _client(*post_results: Any) -> Any:
 def _rate_limit() -> RateLimitError:
     return RateLimitError(
         'slow down',
-        response=httpx.Response(429, request=httpx.Request('POST', 'https://llm.test/v1')),
+        response=openai_httpx.Response(429, request=openai_httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': 'slow down'}},
     )
 

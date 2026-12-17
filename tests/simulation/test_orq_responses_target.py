@@ -14,7 +14,7 @@ import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import AsyncOpenAI, BadRequestError
 
@@ -23,8 +23,8 @@ from evaluatorq.openresponses.target import OrqResponsesTarget
 
 
 def _bad_request(message: str) -> BadRequestError:
-    request = httpx.Request("POST", "https://my.orq.ai/v3/router/responses")
-    response = httpx.Response(400, request=request)
+    request = openai_httpx.Request("POST", "https://my.orq.ai/v3/router/responses")
+    response = openai_httpx.Response(400, request=request)
     return BadRequestError(message, response=response, body={"error": {"message": message}})
 
 # ---------------------------------------------------------------------------
@@ -129,7 +129,7 @@ def _responses_http_response(
     status_code: int = 200,
     text: str = "from headers",
     headers: dict[str, str] | None = None,
-) -> httpx.Response:
+) -> openai_httpx.Response:
     payload: dict[str, Any] = {
         "id": "resp-header",
         "object": "response",
@@ -149,11 +149,11 @@ def _responses_http_response(
     }
     if status_code != 200:
         payload = {"error": {"message": "rate limited", "type": "rate_limit_error"}}
-    return httpx.Response(
+    return openai_httpx.Response(
         status_code,
         headers=headers,
         json=payload,
-        request=httpx.Request("POST", "https://my.orq.ai/v3/router/responses"),
+        request=openai_httpx.Request("POST", "https://my.orq.ai/v3/router/responses"),
     )
 
 
@@ -162,7 +162,7 @@ def _make_sdk_client(handler: Any) -> AsyncOpenAI:
         api_key="test-key",
         base_url="https://my.orq.ai/v3/router",
         max_retries=0,
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        http_client=openai_httpx.AsyncClient(transport=openai_httpx.MockTransport(handler)),
     )
 
 
@@ -201,7 +201,7 @@ class TestOrqResponsesTargetRespond:
 
     @pytest.mark.asyncio
     async def test_respond_captures_trace_ids_from_orq_headers(self):
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: openai_httpx.Request) -> openai_httpx.Response:
             return _responses_http_response(
                 headers={
                     "x-orq-trace-id": "header-trace-123",
@@ -889,8 +889,8 @@ class TestOrqResponsesTargetTimeout:
 
     @pytest.mark.asyncio
     async def test_raw_response_path_timeout_is_enforced(self):
-        class SlowTransport(httpx.AsyncBaseTransport):
-            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        class SlowTransport(openai_httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request: openai_httpx.Request) -> openai_httpx.Response:
                 await asyncio.sleep(0.05)
                 return _responses_http_response()
 
@@ -898,7 +898,7 @@ class TestOrqResponsesTargetTimeout:
             api_key="test-key",
             base_url="https://my.orq.ai/v3/router",
             max_retries=0,
-            http_client=httpx.AsyncClient(transport=SlowTransport()),
+            http_client=openai_httpx.AsyncClient(transport=SlowTransport()),
         )
         target = _make_target(client=client, timeout_ms=5)
         try:
@@ -987,7 +987,7 @@ class TestOrqResponsesTargetRetry:
         )
         calls = 0
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: openai_httpx.Request) -> openai_httpx.Response:
             nonlocal calls
             calls += 1
             if calls == 1:

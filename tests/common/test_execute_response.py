@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import BadRequestError
 from pydantic import BaseModel
@@ -28,8 +28,8 @@ class _Verdict(BaseModel):
 
 
 def _bad_request(message: str) -> BadRequestError:
-    request = httpx.Request('POST', 'https://example/v1/responses')
-    response = httpx.Response(400, request=request)
+    request = openai_httpx.Request('POST', 'https://example/v1/responses')
+    response = openai_httpx.Response(400, request=request)
     return BadRequestError(message, response=response, body={'error': {'message': message}})
 
 

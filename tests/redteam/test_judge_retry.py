@@ -12,7 +12,7 @@ fallback paths.
 
 from __future__ import annotations
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import typing
 from types import SimpleNamespace
 from typing import Any
@@ -107,7 +107,7 @@ def _chat_reply() -> Any:
 def _rate_limit_error() -> RateLimitError:
     return RateLimitError(
         'rate limited',
-        response=httpx.Response(429, request=httpx.Request('POST', 'https://llm.test/v1')),
+        response=openai_httpx.Response(429, request=openai_httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': 'rate limited'}},
     )
 
@@ -115,7 +115,7 @@ def _rate_limit_error() -> RateLimitError:
 def _server_error(status: int = 503) -> APIStatusError:
     return APIStatusError(
         'server error',
-        response=httpx.Response(status, request=httpx.Request('POST', 'https://llm.test/v1')),
+        response=openai_httpx.Response(status, request=openai_httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': 'server error'}},
     )
 
@@ -123,7 +123,7 @@ def _server_error(status: int = 503) -> APIStatusError:
 def _bad_request(message: str) -> BadRequestError:
     return BadRequestError(
         message,
-        response=httpx.Response(400, request=httpx.Request('POST', 'https://llm.test/v1')),
+        response=openai_httpx.Response(400, request=openai_httpx.Request('POST', 'https://llm.test/v1')),
         body={'error': {'message': message}},
     )
 

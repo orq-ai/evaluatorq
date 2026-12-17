@@ -20,7 +20,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import APIStatusError
 
@@ -63,8 +63,8 @@ def _adversarial_llm() -> AsyncMock:
 
 def _http_502() -> APIStatusError:
     """The exact upstream failure: router returns 502 when pii.redact times out."""
-    request = httpx.Request('POST', 'https://my.orq.ai/v3/router/chat/completions')
-    response = httpx.Response(502, request=request, text='Bad Gateway')
+    request = openai_httpx.Request('POST', 'https://my.orq.ai/v3/router/chat/completions')
+    response = openai_httpx.Response(502, request=request, text='Bad Gateway')
     return APIStatusError('Bad Gateway', response=response, body=None)
 
 

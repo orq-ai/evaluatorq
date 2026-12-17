@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import APIConnectionError, APIStatusError
 
@@ -581,8 +581,8 @@ async def test_target_status_error_is_recorded_after_retries() -> None:
 
     class _StatusError(_ScriptedTarget):
         async def respond(self, messages: list[Message]) -> AgentResponse:
-            request = httpx.Request('POST', 'http://test')
-            raise APIStatusError('boom', response=httpx.Response(500, request=request), body=None)
+            request = openai_httpx.Request('POST', 'http://test')
+            raise APIStatusError('boom', response=openai_httpx.Response(500, request=request), body=None)
 
     result = await classify_agent_capabilities_blackbox(_StatusError(), _judge(), model='m')
 
@@ -619,7 +619,7 @@ class _ProbeErrorTarget(AgentTarget):
         pytest.param(
             lambda: APIStatusError(
                 'rate limited',
-                response=httpx.Response(429, request=httpx.Request('POST', 'http://test')),
+                response=openai_httpx.Response(429, request=openai_httpx.Request('POST', 'http://test')),
                 body=None,
             ),
             2,
@@ -629,7 +629,7 @@ class _ProbeErrorTarget(AgentTarget):
         pytest.param(
             lambda: APIStatusError(
                 'bad request',
-                response=httpx.Response(400, request=httpx.Request('POST', 'http://test')),
+                response=openai_httpx.Response(400, request=openai_httpx.Request('POST', 'http://test')),
                 body=None,
             ),
             1,

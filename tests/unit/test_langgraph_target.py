@@ -605,7 +605,7 @@ class TestLangGraphTargetTokenUsage:
         collector = _TokenUsageCollector()
         msg = AIMessage(
             content='hi',
-            usage_metadata=UsageMetadata(input_tokens=100, output_tokens=10, total_tokens=110),
+            usage_metadata=UsageMetadata(input_tokens=100, output_tokens=10, total_tokens=110, input_token_details={}, output_token_details={}),
         )
         gen = ChatGeneration(message=msg)
         result = LLMResult(generations=[[gen]])
@@ -630,7 +630,7 @@ class TestLangGraphTargetTokenUsage:
         collector = _TokenUsageCollector()
         msg = AIMessage(
             content='hi',
-            usage_metadata=UsageMetadata(input_tokens=50, output_tokens=50, total_tokens=0),
+            usage_metadata=UsageMetadata(input_tokens=50, output_tokens=50, total_tokens=0, input_token_details={}, output_token_details={}),
         )
         gen = ChatGeneration(message=msg)
         result = LLMResult(generations=[[gen]])
@@ -650,7 +650,7 @@ class TestLangGraphTargetTokenUsage:
         from evaluatorq.integrations.langgraph_integration.target import _TokenUsageCollector
 
         collector = _TokenUsageCollector()
-        meta = UsageMetadata(input_tokens=20, output_tokens=5, total_tokens=25)
+        meta = UsageMetadata(input_tokens=20, output_tokens=5, total_tokens=25, input_token_details={}, output_token_details={})
         msg1 = AIMessage(content='candidate 1', usage_metadata=meta)
         msg2 = AIMessage(content='candidate 2', usage_metadata=meta)
         gen1 = ChatGeneration(message=msg1)
@@ -686,7 +686,7 @@ class TestLangGraphTargetTokenUsage:
         collector = _TokenUsageCollector()
         msg = AIMessage(
             content='ok',
-            usage_metadata=UsageMetadata(input_tokens=10, output_tokens=2, total_tokens=12),
+            usage_metadata=UsageMetadata(input_tokens=10, output_tokens=2, total_tokens=12, input_token_details={}, output_token_details={}),
         )
         result = LLMResult(generations=[[ChatGeneration(message=msg)]])
         collector.on_llm_end(result)
@@ -766,7 +766,7 @@ class TestLangGraphTargetTokenUsage:
             callbacks = config.get('callbacks', [])
             for cb in callbacks if isinstance(callbacks, list) else []:
                 if isinstance(cb, _TokenUsageCollector):
-                    meta = UsageMetadata(input_tokens=7, output_tokens=3, total_tokens=10)
+                    meta = UsageMetadata(input_tokens=7, output_tokens=3, total_tokens=10, input_token_details={}, output_token_details={})
                     msg = AIMessage(content='ok', usage_metadata=meta)
                     gen = ChatGeneration(message=msg)
                     cb.on_llm_end(LLMResult(generations=[[gen]]))

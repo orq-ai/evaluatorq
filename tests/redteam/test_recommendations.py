@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import APIStatusError
 
@@ -111,8 +111,8 @@ def _fallback_response(content: str) -> Any:
 def _schema_400() -> APIStatusError:
     """A 400 whose body reads as a structured-output-unsupported error, which is
     what trips generate_structured's json_object fallback."""
-    request = httpx.Request('POST', 'https://router.example/v3/router')
-    response = httpx.Response(400, request=request)
+    request = openai_httpx.Request('POST', 'https://router.example/v3/router')
+    response = openai_httpx.Response(400, request=request)
     return APIStatusError('response_format not supported', response=response, body=None)
 
 

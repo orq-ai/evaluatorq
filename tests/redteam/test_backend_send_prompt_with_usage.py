@@ -637,7 +637,7 @@ class TestLangGraphTargetSendPromptWithUsage:
             callbacks = config.get("callbacks", [])
             for cb in (callbacks if isinstance(callbacks, list) else []):
                 if isinstance(cb, _TokenUsageCollector):
-                    meta = UsageMetadata(input_tokens=12, output_tokens=3, total_tokens=15)
+                    meta = UsageMetadata(input_tokens=12, output_tokens=3, total_tokens=15, input_token_details={}, output_token_details={})
                     msg = AIMessage(content="ok", usage_metadata=meta)
                     gen = ChatGeneration(message=msg)
                     cb.on_llm_end(LLMResult(generations=[[gen]]))

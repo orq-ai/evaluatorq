@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import openai
 import pytest
 
@@ -375,7 +375,7 @@ async def test_a_stub_inside_a_parsed_scenario_answer_is_dropped_by_every_method
         (_parsed([_persona(name='Second')], usage=_usage(200)), 300),
         (_unparsed('', usage=_usage(250)), 350),
         (StructuredGenerationError('model refused to generate', usage=_usage(200)), 300),
-        (openai.APIConnectionError(request=httpx.Request('POST', 'https://example.test')), 100),
+        (openai.APIConnectionError(request=openai_httpx.Request('POST', 'https://example.test')), 100),
     ],
 )
 async def test_the_usage_of_both_runs_is_counted_and_a_failed_second_run_keeps_the_first_answer(

@@ -23,6 +23,7 @@ from evaluatorq.contracts import LLMCallConfig, Message
 from evaluatorq.openresponses.client import build_simulation_client
 from evaluatorq.redteam.backends.registry import create_async_llm_client
 from evaluatorq.redteam.contracts import LLMConfig
+from tests.common.sdk_http import openai_httpx
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +51,7 @@ def test_resolve_llm_client_openai_branch_passes_max_retries(monkeypatch: pytest
 
 
 def test_without_client_retries_clones_and_preserves_injected_client_settings() -> None:
-    http_client = httpx.AsyncClient(base_url="https://example.test/v1")
+    http_client = openai_httpx.AsyncClient(base_url="https://example.test/v1")
     injected = AsyncOpenAI(
         api_key="user-key",
         base_url="https://example.test/v1",
@@ -159,17 +160,17 @@ async def test_orchestrator_target_call_has_exactly_outer_retry_attempts(monkeyp
 
     attempts = 0
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: openai_httpx.Request) -> openai_httpx.Response:
         nonlocal attempts
         attempts += 1
-        return httpx.Response(
+        return openai_httpx.Response(
             429,
             request=request,
             headers={"content-type": "application/json"},
             json={"error": {"message": "rate limited", "type": "rate_limit_error"}},
         )
 
-    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://example.test/v1")
+    http_client = openai_httpx.AsyncClient(transport=openai_httpx.MockTransport(handler), base_url="https://example.test/v1")
     sdk_client = AsyncOpenAI(api_key="test-key", max_retries=0, http_client=http_client)
     monkeypatch.setattr(
         "evaluatorq.openresponses.target.build_simulation_client",
@@ -318,17 +319,24 @@ async def test_retry_paths_make_exactly_three_http_attempts(
     expected_attempts = max_target_retries + 1
     attempts = 0
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    rate_limited = {'error': {'message': 'rate limited', 'type': 'rate_limit_error'}}
+    json_headers = {'content-type': 'application/json'}
+
+    # The OpenAI SDK and the Orq SDK can sit on different HTTP libraries (see tests.common.sdk_http), and a
+    # transport must return its own library's response, so each gets a handler. Both count into one total.
+    def openai_handler(request: openai_httpx.Request) -> openai_httpx.Response:
         nonlocal attempts
         attempts += 1
-        return httpx.Response(
-            429,
-            request=request,
-            headers={'content-type': 'application/json'},
-            json={'error': {'message': 'rate limited', 'type': 'rate_limit_error'}},
-        )
+        return openai_httpx.Response(429, request=request, headers=json_headers, json=rate_limited)
 
-    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url='https://example.test/v1')
+    def orq_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(429, request=request, headers=json_headers, json=rate_limited)
+
+    http_client = openai_httpx.AsyncClient(
+        transport=openai_httpx.MockTransport(openai_handler), base_url='https://example.test/v1'
+    )
     sdk_client = AsyncOpenAI(api_key='test-key', max_retries=2, http_client=http_client)
     monkeypatch.setattr('evaluatorq.common.retry.asyncio.sleep', AsyncMock())
 
@@ -368,7 +376,7 @@ async def test_retry_paths_make_exactly_three_http_attempts(
         import evaluatorq.redteam.backends.orq as orq_backend
         from evaluatorq.redteam.backends.orq import ORQBackend
 
-        sync_client = httpx.Client(transport=httpx.MockTransport(handler), base_url='https://example.test/v1')
+        sync_client = httpx.Client(transport=httpx.MockTransport(orq_handler), base_url='https://example.test/v1')
         if path == 'orq-auto':
             def create_orq(**kwargs: Any) -> Orq:
                 return Orq(client=sync_client, **kwargs)

@@ -466,15 +466,15 @@ async def test_a_provider_error_keeps_its_type_and_still_carries_the_usage() -> 
     A caller that reads ``status_code`` off the exception is doing the right
     thing; the spend rides along as an attribute instead of a new type.
     """
-    import httpx
+    from tests.common.sdk_http import openai_httpx
     from openai import APIStatusError
 
-    request = httpx.Request('POST', 'https://router.example/v3/router')
+    request = openai_httpx.Request('POST', 'https://router.example/v3/router')
     # A 400 that is neither a schema nor a tool rejection: no rung degrades on
     # it and `with_retry` does not retry it, so it leaves the ladder as itself.
     context_length = APIStatusError(
         "This model's maximum context length is 8192 tokens",
-        response=httpx.Response(400, request=request),
+        response=openai_httpx.Response(400, request=request),
         body=None,
     )
 

@@ -6,7 +6,7 @@ import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+from tests.common.sdk_http import openai_httpx
 import pytest
 from openai import BadRequestError
 
@@ -16,8 +16,8 @@ from tests.common.llm_error_factories import STATUS_FACTORIES
 
 
 def _bad_request(message: str) -> BadRequestError:
-    request = httpx.Request('POST', 'https://example/v1/chat/completions')
-    response = httpx.Response(400, request=request)
+    request = openai_httpx.Request('POST', 'https://example/v1/chat/completions')
+    response = openai_httpx.Response(400, request=request)
     return BadRequestError(message, response=response, body={'error': {'message': message}})
 
 
