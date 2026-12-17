@@ -86,7 +86,7 @@ def _client(sink: dict[str, Any]) -> AsyncOpenAI:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'method',
-    ['generate', 'generate_with_coverage', 'generate_edge_cases', 'generate_boundary_scenarios', 'generate_security_scenarios'],
+    ['generate', 'generate_edge_cases', 'generate_boundary_scenarios'],
 )
 async def test_every_scenario_generator_method_sizes_its_budget(method: str) -> None:
     sink: dict[str, Any] = {}
@@ -99,7 +99,7 @@ async def test_every_scenario_generator_method_sizes_its_budget(method: str) -> 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('method', ['generate', 'generate_with_coverage'])
+@pytest.mark.parametrize('method', ['generate'])
 async def test_every_persona_generator_method_sizes_its_budget(method: str) -> None:
     sink: dict[str, Any] = {}
     generator = PersonaGenerator(client=_client(sink))

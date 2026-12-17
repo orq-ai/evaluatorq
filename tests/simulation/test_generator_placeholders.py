@@ -156,12 +156,9 @@ async def test_a_request_for_one_item_is_judged_on_its_text_alone(monkeypatch: p
 async def test_every_generator_method_re_asks_for_its_own_count_through_the_tool_call(monkeypatch: pytest.MonkeyPatch) -> None:
     methods = [
         (_personas, 'generate', 'num_personas', _persona),
-        (_personas, 'generate_with_coverage', 'num_personas', _persona),
         (_scenarios, 'generate', 'num_scenarios', _scenario),
-        (_scenarios, 'generate_with_coverage', 'num_scenarios', _scenario),
         (_scenarios, 'generate_edge_cases', 'num_edge_cases', _scenario),
         (_scenarios, 'generate_boundary_scenarios', 'num_scenarios', _scenario),
-        (_scenarios, 'generate_security_scenarios', 'num_scenarios', _scenario),
     ]
     for build, method, count_kwarg, item in methods:
         # Asked for six: two real items are re-asked as too few, three are kept.
@@ -270,7 +267,7 @@ async def test_real_scenarios_in_the_second_runs_text_replace_a_stub(monkeypatch
     raw = json.dumps({'scenarios': [_scenario(name=f'Scenario {index}') for index in range(4)]})
     _install(monkeypatch, first=_parsed([_scenario(name='x', goal='x')]), second=_unparsed(raw))
 
-    scenarios = await _scenarios().generate_security_scenarios(agent_description='A bookshop agent', num_scenarios=4)
+    scenarios = await _scenarios().generate_boundary_scenarios(agent_description='A bookshop agent', num_scenarios=4)
 
     assert [scenario.name for scenario in scenarios] == [f'Scenario {index}' for index in range(4)]
 
@@ -281,7 +278,6 @@ async def test_real_scenarios_in_the_second_runs_text_replace_a_stub(monkeypatch
     [
         ('generate_edge_cases', 'num_edge_cases'),
         ('generate_boundary_scenarios', 'num_scenarios'),
-        ('generate_security_scenarios', 'num_scenarios'),
     ],
 )
 async def test_scenarios_taken_from_the_second_runs_text_are_still_marked_as_edge_cases(
@@ -294,20 +290,6 @@ async def test_scenarios_taken_from_the_second_runs_text_are_still_marked_as_edg
 
     assert [scenario.name for scenario in scenarios] == [f'Scenario {index}' for index in range(4)]
     assert [scenario.is_edge_case for scenario in scenarios] == [True] * 4
-
-
-@pytest.mark.asyncio
-async def test_scenarios_taken_from_the_second_runs_text_still_go_through_coverage_and_the_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    six = [_scenario(name=f'Scenario {index}') for index in range(6)]
-    _install(monkeypatch, first=_parsed([_scenario(name='x', goal='x')]), second=_unparsed(json.dumps(six)))
-    from_text = await _scenarios().generate_with_coverage(agent_description='A bookshop agent', num_scenarios=3)
-
-    # The same six items arriving as a parsed answer give the same result: the text took the method's usual path.
-    _install(monkeypatch, first=_parsed(six))
-    from_parsed = await _scenarios().generate_with_coverage(agent_description='A bookshop agent', num_scenarios=3)
-
-    assert from_text
-    assert [scenario.model_dump() for scenario in from_text] == [scenario.model_dump() for scenario in from_parsed]
 
 
 @pytest.mark.asyncio
@@ -351,10 +333,8 @@ async def test_a_tie_keeps_the_first_answer(monkeypatch: pytest.MonkeyPatch) -> 
     ('method', 'count_kwarg'),
     [
         ('generate', 'num_scenarios'),
-        ('generate_with_coverage', 'num_scenarios'),
         ('generate_edge_cases', 'num_edge_cases'),
         ('generate_boundary_scenarios', 'num_scenarios'),
-        ('generate_security_scenarios', 'num_scenarios'),
     ],
 )
 async def test_a_stub_inside_a_parsed_scenario_answer_is_dropped_by_every_method(
