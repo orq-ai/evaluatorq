@@ -1569,6 +1569,41 @@ class TestManagementKey:
         assert request.method == 'DELETE' and request.url.raw_path == b'/v2/workspace-models/openai%2Fgpt-4o'
         assert request.headers['authorization'] == 'Bearer mk'
 
+    @pytest.mark.parametrize(('api_key', 'model_id', 'message'), [
+        (None, 'openai/gpt-4o', 'An Orq API key is required'),
+        ('mk', '', 'Unknown model ID'),
+        ('mk', '.', 'Unknown model ID'),
+        ('mk', '..', 'Unknown model ID'),
+    ])
+    def test_disable_rejects_missing_credentials_and_invalid_segments(
+        self, api_key: str | None, model_id: str, message: str
+    ) -> None:
+        import asyncio
+
+        from evaluatorq.dashboard import workspace_models
+        from evaluatorq.dashboard.auth import DashboardAuth
+
+        auth = DashboardAuth(method='environment', api_key=api_key, base_url='https://my.orq.ai')
+        with pytest.raises(workspace_models.WorkspaceModelError, match=message):
+            asyncio.run(workspace_models.set_model_enabled(auth, model_id, enabled=False))
+
+    def test_disable_surfaces_connection_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import asyncio
+
+        import httpx
+
+        from evaluatorq.dashboard import workspace_models
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError('connection failed', request=request)
+
+        real = httpx.AsyncClient
+        monkeypatch.setattr(
+            workspace_models.httpx, 'AsyncClient', lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+        )
+        with pytest.raises(workspace_models.WorkspaceModelError, match='Orq could not be reached: connection failed'):
+            asyncio.run(workspace_models.set_model_enabled(self._auth(), 'openai/gpt-4o', enabled=False))
+
     def test_enable_surfaces_refusals(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import asyncio
 
