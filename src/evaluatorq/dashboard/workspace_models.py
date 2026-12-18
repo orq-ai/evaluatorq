@@ -99,23 +99,41 @@ async def set_model_enabled(auth: DashboardAuth, model_id: str, *, enabled: bool
         except OrqCLIError as exc:
             raise WorkspaceModelError(str(exc)) from exc
         return
+    if not enabled:
+        await _disable(auth, model_id)
+        return
     from orq_ai_sdk.models import NoResponseError, OrqError
 
     try:
-        await _set(auth, model_id, enabled=enabled)
+        await _enable(auth, model_id)
     except OrqError as exc:
         raise WorkspaceModelError(f'HTTP {exc.status_code}: {exc.body[:300]}') from exc
     except (httpx.HTTPError, NoResponseError) as exc:
         raise WorkspaceModelError(f'Orq could not be reached: {exc}') from exc
 
 
-async def _set(auth: DashboardAuth, model_id: str, *, enabled: bool) -> None:
+async def _enable(auth: DashboardAuth, model_id: str) -> None:
     client = resolve_orq_client(api_key=auth.api_key, base_url=auth.base_url)
     try:
-        if enabled:
-            await client.models.enable_async(model_id=model_id, timeout_ms=_TIMEOUT_MS)
-        else:
-            # The SDK puts the id into the path unescaped, so a slash in it would end the path segment.
-            await client.models.disable_async(model_id=quote(model_id, safe=''), timeout_ms=_TIMEOUT_MS)
+        await client.models.enable_async(model_id=model_id, timeout_ms=_TIMEOUT_MS)
     finally:
         await close_orq_client(client)
+
+
+async def _disable(auth: DashboardAuth, model_id: str) -> None:
+    if not auth.api_key:
+        raise WorkspaceModelError('An Orq API key is required to disable workspace models.')
+    if model_id in ('', '.', '..'):
+        raise WorkspaceModelError('Unknown model ID.')
+    # Published and generated SDKs disagree on escaping path parameters. Encode this segment at the HTTP boundary.
+    model_segment = quote(model_id, safe='')
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT_MS / 1000) as http:
+            response = await http.delete(
+                f'{auth.base_url.rstrip("/")}/v2/workspace-models/{model_segment}',
+                headers={'Authorization': f'Bearer {auth.api_key}'},
+            )
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise WorkspaceModelError(f'Orq could not be reached: {exc}') from exc
+    if response.status_code != httpx.codes.NO_CONTENT:
+        raise WorkspaceModelError(f'HTTP {response.status_code}: {response.text[:300]}')

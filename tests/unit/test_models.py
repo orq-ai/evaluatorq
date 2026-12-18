@@ -1540,7 +1540,10 @@ class TestManagementKey:
         assert seen[0].method == 'GET' and seen[0].url.path == '/v3/users'
         assert seen[0].headers['authorization'] == 'Bearer mk'
 
-    def test_disable_deletes_the_encoded_model_id_and_surfaces_refusals(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(('status', 'refused'), [(204, False), (403, True)])
+    def test_disable_deletes_the_encoded_model_id_and_surfaces_refusals(
+        self, monkeypatch: pytest.MonkeyPatch, status: int, refused: bool
+    ) -> None:
         import asyncio
 
         import httpx
@@ -1551,9 +1554,28 @@ class TestManagementKey:
 
         def handler(request: httpx.Request) -> httpx.Response:
             seen.append(request)
-            return httpx.Response(204 if request.method == 'DELETE' else 403, text='requires permission')
+            return httpx.Response(status, text='requires permission' if refused else '')
 
+        real = httpx.AsyncClient
+        monkeypatch.setattr(
+            workspace_models.httpx, 'AsyncClient', lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+        )
+        if refused:
+            with pytest.raises(workspace_models.WorkspaceModelError, match='HTTP 403: requires permission'):
+                asyncio.run(workspace_models.set_model_enabled(self._auth(), 'openai/gpt-4o', enabled=False))
+        else:
+            asyncio.run(workspace_models.set_model_enabled(self._auth(), 'openai/gpt-4o', enabled=False))
+        request, = seen
+        assert request.method == 'DELETE' and request.url.raw_path == b'/v2/workspace-models/openai%2Fgpt-4o'
+        assert request.headers['authorization'] == 'Bearer mk'
+
+    def test_enable_surfaces_refusals(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import asyncio
+
+        import httpx
         from orq_ai_sdk import Orq
+
+        from evaluatorq.dashboard import workspace_models
 
         monkeypatch.setattr(
             workspace_models,
@@ -1561,12 +1583,12 @@ class TestManagementKey:
             lambda *, api_key, base_url: Orq(
                 api_key=api_key,
                 server_url=base_url,
-                async_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                async_client=httpx.AsyncClient(
+                    transport=httpx.MockTransport(lambda request: httpx.Response(403, text='requires permission'))
+                ),
             ),
         )
-        asyncio.run(workspace_models.set_model_enabled(self._auth(), 'openai/gpt-4o', enabled=False))
-        assert seen[0].method == 'DELETE' and seen[0].url.raw_path == b'/v2/workspace-models/openai%2Fgpt-4o'
-        with pytest.raises(workspace_models.WorkspaceModelError, match='403'):
+        with pytest.raises(workspace_models.WorkspaceModelError, match='HTTP 403: requires permission'):
             asyncio.run(workspace_models.set_model_enabled(self._auth(), 'openai/gpt-4o', enabled=True))
 
 
