@@ -340,7 +340,7 @@ The **pass rate** is the share of conversations where the goal was achieved. The
 
 - **The dashboard is empty after a Python run.** `simulate()` and `generate_and_simulate()` default to `save=SaveMode.NONE`. Pass `save=SaveMode.FINAL`, or use `uv run eq sim run`, which saves by default.
 - **A bad agent does not fail the run.** A conversation where the goal was missed is an ordinary result. By default a run raises `SimulationDroppedError` only when a conversation never happened, because your agent errored or timed out. To fail a CI build on the scores themselves, see [In an evaluatorq Run › In CI](simulation-in-evaluatorq.md#in-ci).
-- **Results upload to Orq without being asked.** When `ORQ_API_KEY` is set, each run is uploaded as an experiment. Pass `upload_results=False` to keep it local; the model calls still go through the Orq router.
+- **Results upload to Orq without being asked.** When `ORQ_API_KEY` is set, each run is uploaded as an experiment. Pass `upload_results=False` to keep it local; the model calls still go through the Orq router. To name that experiment instead of accepting `simulation-<timestamp>-<hex>`, or to file it under a project, see [Naming a simulation run and where it lands](simulation-run-naming.md).
 - **A better agent still misses the goal.** If its criteria improved but conversations end with `ended_by=max_turns`, the turn limit is too low for the extra questions it now asks. Raise `max_turns`.
 - **Generated cases are not exactly `num_personas × num_scenarios`.** Generation can return fewer items, and a case is dropped when its opening message cannot be written. Check `len(results)` when the count matters.
 
@@ -375,4 +375,5 @@ Each recording runs one framework's example end to end: the simulated user drive
 | [Behaviour fields](simulation-behaviour.md) | Your simulated users are too agreeable, and you want them to escalate, switch topics or stonewall. |
 | [In an evaluatorq Run](simulation-in-evaluatorq.md) | You want simulation as a job inside `evaluatorq()`, scored by your own evaluators. |
 | [Output reference](agent-simulation-output.md) | You read results or saved run files from code. |
+| [Run naming and destination](simulation-run-naming.md) | Your runs arrive in Orq under names nobody chose, or you want them under a particular project. |
 | [`eq sim` reference](../cli-reference/simulation.md) | You drive simulation from the command line or CI. |

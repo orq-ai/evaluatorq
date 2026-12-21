@@ -160,6 +160,7 @@ plugins:
           - guides/simulation-advanced.md: Repetitions, fit checks, noisy first messages, memory stores and hooks.
           - guides/simulation-in-evaluatorq.md: Run a simulation as an evaluatorq job with wrap_simulation_agent(), and score the transcript with your own evaluators.
           - guides/agent-simulation-output.md: The SimulationResult and SimulationRun output models, where they are written, and how to read them.
+          - guides/simulation-run-naming.md: Name a simulation run, describe its Experiment, and choose the Orq project and local file it lands in.
           - guides/red-teaming.md: Adaptive OWASP-mapped adversarial security testing for agents.
           - guides/vulnerabilities-and-frameworks.md: How vulnerabilities relate to OWASP category codes, and why they are not the same count.
           - guides/red-team-datasets.md: Author, validate and run your own static red team attack dataset file.
@@ -323,6 +324,7 @@ nav:
           - Advanced Generation: guides/simulation-advanced.md
           - In an evaluatorq Run: guides/simulation-in-evaluatorq.md
           - Output Reference: guides/agent-simulation-output.md
+          - Run Naming and Destination: guides/simulation-run-naming.md
       - Red Teaming:
           - Overview: guides/red-teaming.md
           - Vulnerabilities & Frameworks: guides/vulnerabilities-and-frameworks.md
