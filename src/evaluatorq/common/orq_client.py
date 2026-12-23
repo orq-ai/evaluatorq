@@ -111,6 +111,26 @@ async def close_orq_client(client: Orq) -> None:
             sync_exit(None, None, None)
 
 
+async def delete_workspace_model(model_id: str, *, api_key: str, base_url: str, timeout: float) -> httpx.Response:
+    """Send the encoded model ID through the Orq transport, which follows the API's redirect."""
+    client = resolve_orq_client(api_key=api_key, base_url=base_url)
+    try:
+        config = client.sdk_configuration
+        http = config.async_client
+        if http is None:
+            raise httpx.RequestError('Orq client has no async transport.')
+        server_url = config.get_server_details()[0].rstrip('/')
+        request = http.build_request(
+            method='DELETE',
+            url=f'{server_url}/v2/workspace-models/{quote(model_id, safe="")}',
+            headers={'Authorization': f'Bearer {api_key}'},
+            timeout=timeout,
+        )
+        return await http.send(request)
+    finally:
+        await close_orq_client(client)
+
+
 class OrqProfile(NamedTuple):
     """One credentials profile from the ``orq`` CLI."""
 

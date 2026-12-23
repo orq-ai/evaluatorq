@@ -9,13 +9,12 @@ from __future__ import annotations
 import hashlib
 import time
 from typing import TYPE_CHECKING, NamedTuple
-from urllib.parse import quote
 
 import httpx
 from loguru import logger
 
 from evaluatorq.common.cli_oauth import OrqCLIError, is_workspace_admin, set_workspace_model
-from evaluatorq.common.orq_client import close_orq_client, resolve_orq_client
+from evaluatorq.common.orq_client import close_orq_client, delete_workspace_model, resolve_orq_client
 
 if TYPE_CHECKING:
     from evaluatorq.dashboard.auth import DashboardAuth
@@ -99,23 +98,37 @@ async def set_model_enabled(auth: DashboardAuth, model_id: str, *, enabled: bool
         except OrqCLIError as exc:
             raise WorkspaceModelError(str(exc)) from exc
         return
+    if not enabled:
+        await _disable(auth, model_id)
+        return
     from orq_ai_sdk.models import NoResponseError, OrqError
 
     try:
-        await _set(auth, model_id, enabled=enabled)
+        await _enable(auth, model_id)
     except OrqError as exc:
         raise WorkspaceModelError(f'HTTP {exc.status_code}: {exc.body[:300]}') from exc
     except (httpx.HTTPError, NoResponseError) as exc:
         raise WorkspaceModelError(f'Orq could not be reached: {exc}') from exc
 
 
-async def _set(auth: DashboardAuth, model_id: str, *, enabled: bool) -> None:
+async def _enable(auth: DashboardAuth, model_id: str) -> None:
     client = resolve_orq_client(api_key=auth.api_key, base_url=auth.base_url)
     try:
-        if enabled:
-            await client.models.enable_async(model_id=model_id, timeout_ms=_TIMEOUT_MS)
-        else:
-            # The SDK puts the id into the path unescaped, so a slash in it would end the path segment.
-            await client.models.disable_async(model_id=quote(model_id, safe=''), timeout_ms=_TIMEOUT_MS)
+        await client.models.enable_async(model_id=model_id, timeout_ms=_TIMEOUT_MS)
     finally:
         await close_orq_client(client)
+
+
+async def _disable(auth: DashboardAuth, model_id: str) -> None:
+    if not auth.api_key:
+        raise WorkspaceModelError('An Orq API key is required to disable workspace models.')
+    if model_id in ('', '.', '..'):
+        raise WorkspaceModelError('Unknown model ID.')
+    try:
+        response = await delete_workspace_model(
+            model_id, api_key=auth.api_key, base_url=auth.base_url, timeout=_TIMEOUT_MS / 1000
+        )
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise WorkspaceModelError(f'Orq could not be reached: {exc}') from exc
+    if not response.is_success:
+        raise WorkspaceModelError(f'HTTP {response.status_code}: {response.text[:300]}')
