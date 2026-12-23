@@ -9,13 +9,12 @@ from __future__ import annotations
 import hashlib
 import time
 from typing import TYPE_CHECKING, NamedTuple
-from urllib.parse import quote
 
 import httpx
 from loguru import logger
 
 from evaluatorq.common.cli_oauth import OrqCLIError, is_workspace_admin, set_workspace_model
-from evaluatorq.common.orq_client import close_orq_client, resolve_orq_client
+from evaluatorq.common.orq_client import close_orq_client, delete_workspace_model, resolve_orq_client
 
 if TYPE_CHECKING:
     from evaluatorq.dashboard.auth import DashboardAuth
@@ -125,15 +124,11 @@ async def _disable(auth: DashboardAuth, model_id: str) -> None:
         raise WorkspaceModelError('An Orq API key is required to disable workspace models.')
     if model_id in ('', '.', '..'):
         raise WorkspaceModelError('Unknown model ID.')
-    # Published and generated SDKs disagree on escaping path parameters. Encode this segment at the HTTP boundary.
-    model_segment = quote(model_id, safe='')
     try:
-        async with httpx.AsyncClient(timeout=_TIMEOUT_MS / 1000) as http:
-            response = await http.delete(
-                f'{auth.base_url.rstrip("/")}/v2/workspace-models/{model_segment}',
-                headers={'Authorization': f'Bearer {auth.api_key}'},
-            )
+        response = await delete_workspace_model(
+            model_id, api_key=auth.api_key, base_url=auth.base_url, timeout=_TIMEOUT_MS / 1000
+        )
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise WorkspaceModelError(f'Orq could not be reached: {exc}') from exc
-    if response.status_code != httpx.codes.NO_CONTENT:
+    if not response.is_success:
         raise WorkspaceModelError(f'HTTP {response.status_code}: {response.text[:300]}')

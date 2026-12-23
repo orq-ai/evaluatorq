@@ -1540,7 +1540,7 @@ class TestManagementKey:
         assert seen[0].method == 'GET' and seen[0].url.path == '/v3/users'
         assert seen[0].headers['authorization'] == 'Bearer mk'
 
-    @pytest.mark.parametrize(('status', 'refused'), [(204, False), (403, True)])
+    @pytest.mark.parametrize(('status', 'refused'), [(200, False), (204, False), (403, True)])
     def test_disable_deletes_the_encoded_model_id_and_surfaces_refusals(
         self, monkeypatch: pytest.MonkeyPatch, status: int, refused: bool
     ) -> None:
@@ -1568,6 +1568,32 @@ class TestManagementKey:
         request, = seen
         assert request.method == 'DELETE' and request.url.raw_path == b'/v2/workspace-models/openai%2Fgpt-4o'
         assert request.headers['authorization'] == 'Bearer mk'
+
+    def test_disable_follows_the_api_redirect(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import asyncio
+
+        import httpx
+
+        from evaluatorq.dashboard import workspace_models
+
+        encoded = b'/v2/workspace-models/openai%2Fgpt-4o'
+        canonical = b'/v2/workspace-models/openai/gpt-4o'
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if request.url.raw_path == encoded:
+                return httpx.Response(307, headers={'Location': canonical.decode()})
+            assert request.url.raw_path == canonical
+            return httpx.Response(204)
+
+        real = httpx.AsyncClient
+        monkeypatch.setattr(
+            workspace_models.httpx, 'AsyncClient', lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+        )
+        asyncio.run(workspace_models.set_model_enabled(self._auth(), 'openai/gpt-4o', enabled=False))
+        assert [request.url.raw_path for request in seen] == [encoded, canonical]
+        assert all(request.method == 'DELETE' and request.headers['authorization'] == 'Bearer mk' for request in seen)
 
     @pytest.mark.parametrize(('api_key', 'model_id', 'message'), [
         (None, 'openai/gpt-4o', 'An Orq API key is required'),
