@@ -516,7 +516,7 @@ dev = [
   "pytest-xdist>=3.6.0",
   "pytest-recording>=0.13.2",
   "tomli>=2.0.0; python_version < '3.11'",
-  "ty==0.0.100",
+  "ty==1.5.0",
   "ruff>=0.14.3",
   "orq-ai-sdk>=4.15",
   "anthropic>=0.75.0",
