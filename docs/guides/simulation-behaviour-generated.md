@@ -8,8 +8,7 @@ The generators fill all five fields, but their prompts ask for only one. All fiv
 
 - `starting_emotion` is asked for by every scenario prompt, so it comes back with a real mood.
 - `emotional_arc` is asked for only when you pass persona seeds: `--persona-seed` on the CLI, `persona_seeds=` in Python.
-- `conversation_strategy` is asked for only by the security-scenario generator, `DatapointGenerator.generate(include_security=True)`, which `eq sim generate` and `generate()` do not use.
-- `cultural_context` and `input_format` are never asked for.
+- `conversation_strategy`, `cultural_context` and `input_format` are never asked for. The only prompt that ever asked for `conversation_strategy` belonged to the security-scenario generator, removed in `3cf840c5e`.
 
 Generate a case and read them back:
 
