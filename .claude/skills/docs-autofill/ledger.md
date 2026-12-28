@@ -26,3 +26,4 @@ Outcomes: `prepared` (work committed, PR not yet created) · `opened` · `blocke
 | 2026-12-14 | `tier 1: Persona / Scenario behaviour fields (emotional_arc, cultural_context, starting_emotion, conversation_strategy, input_format)` | docs/autofill-simulation-behaviour | opened |
 | 2026-12-15 | `tier 1: built-in Insights label presets (sentiment, customer_satisfaction, made_errors, user_frustration) kind and scale [remainder]` | docs/autofill-insights-label-kinds | opened |
 | 2026-12-15 | `entry point (insights()) × surface (Python API) for reading label answers back [remainder]` | docs/autofill-insights-label-kinds | opened |
+| 2026-12-28 | `entry point (generate_and_simulate()) × surface (Python API) for the generated-datapoints callback emit_datapoints [remainder]` | docs/autofill-emit-datapoints | opened |
