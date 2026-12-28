@@ -237,7 +237,7 @@ The full list is in [Targets](targets.md). With a hosted Orq agent you can run t
     )
     ```
 
-Generated cases change on every run, so a better score on a new run does not show that your agent improved. To compare two versions of your agent, keep one set of cases and run both against it: see [Reuse and replay cases](simulation-replay.md).
+Generated cases change on every run, so a better score on a new run does not show that your agent improved. To compare two versions of your agent, keep one set of cases and run both against it: see [Reuse and replay cases](simulation-replay.md), and [Keep the cases a run generated](simulation-replay.md#keep-the-cases-a-run-generated) for the `emit_datapoints` callback that keeps the cases of the call you are already making.
 
 ## Write your own cases
 

@@ -2,7 +2,7 @@
 
 A **case** (in code, a `SimulationDatapoint`) is one persona, one scenario and the opening message the simulated user sends first. A persona is who the simulated user is; a scenario is what they want and the criteria the agent is judged on. Generating cases costs model calls and gives a different set every time, so once you have a set you trust, keep it and run the same cases again.
 
-Reach for this page to compare two versions of an agent on identical cases, to share a case bank with your team as an Orq dataset, or to rerun a saved run against a new target. To create the first set of cases, start at [Agent Simulation](agent-simulation.md).
+Reach for this page to compare two versions of an agent on identical cases, to share a case bank with your team as an Orq dataset, to keep the cases `generate_and_simulate()` produced, or to rerun a saved run against a new target. To create the first set of cases, start at [Agent Simulation](agent-simulation.md).
 
 ## Replay stored datapoints
 
@@ -60,9 +60,9 @@ A `SimulationDatapoint` bundles one persona, one scenario, and the opening messa
         asyncio.run(main())
     ```
 
-Because the file pins the personas, scenarios, and first messages, the run is reproducible. That makes it the natural way to compare two agent versions, or the same agent under a new set of evaluators, on an identical bank of cases.
+The file pins the personas, scenarios, and first messages, so every run starts from the same place. It does not make a run repeat: the simulated user's later turns and the judge are still model calls, so scores move between runs of the same bank, and `repetitions` is how you tell that movement from a change in your agent. That makes it the natural way to compare two agent versions, or the same agent under a new set of evaluators, on an identical bank of cases.
 
-`load_datapoints_from_jsonl()` reads datapoint files, such as the ones `eq sim generate --datapoints` and `eq sim run --datapoints` write, or a file you save from `generate()`; [The datapoints file](#the-datapoints-file) shows one line. To replay a saved run instead, see [Replay a previous run](#replay-a-previous-run).
+`load_datapoints_from_jsonl()` reads datapoint files, such as the ones `eq sim generate --datapoints` and `eq sim run --datapoints` write, or a file you save from `generate()`; [The datapoints file](#the-datapoints-file) shows one line. For a run that generates its own cases, see [Keep the cases a run generated](#keep-the-cases-a-run-generated); to replay a saved run instead of a file, see [Replay a previous run](#replay-a-previous-run).
 
 ### The datapoints file
 
@@ -164,6 +164,73 @@ if __name__ == "__main__":
 `extend_from_dataset()` generates cases; `simulate()` runs them against the target. To run both the original and new cases, combine `await datapoints_from_dataset("your-dataset-id")` with `extra` and pass the combined list as `datapoints`. `extend_from_experiment()` does the same kind of generation from a prior experiment run.
 
 `num_personas` and `num_scenarios` request new user archetypes and situations, respectively. The generator attempts one case for each pair, but it can return a different number of valid personas or scenarios, and a pair is dropped if its opening message cannot be generated. For example, two valid personas and five scenarios yield at most ten cases even when you request three personas. Check `len(extra)` if your run needs a fixed number of cases. An explicit `api_key` authenticates both dataset fetching and generation through Orq; a client in `llm_config` takes precedence for generation.
+
+## Keep the cases a run generated
+
+`generate_and_simulate()` generates the cases and runs them in one call. `emit_datapoints` is a callback it hands those cases to, once, before any simulation starts. It exists only on `generate_and_simulate()`. `simulate()` has no equivalent, so when you hand it `personas` and `scenarios` and let it build the cases, `save=SaveMode.FINAL` is how you keep them.
+
+Three places can hold them, and they are not interchangeable:
+
+| Where the cases land | What puts them there | What reads them back |
+|---|---|---|
+| An Orq experiment your team can see | `upload_results=True`, the default, when `ORQ_API_KEY` resolves — written once the run completes | `simulate(experiment_id="...")`, with the id taken from the experiment's URL in the Orq UI. A run with `repetitions` above 1 uploads one row per conversation, and they come back as that many cases |
+| The local run store | `save=SaveMode.FINAL` and no `report_path`. A Python run saves nothing unless you pass it, while `eq sim run` saves by default | `simulate(previous_run="latest")` — see [Replay a previous run](#replay-a-previous-run) |
+| A JSONL file at a path you choose, written before the simulation starts | `emit_datapoints` | `simulate(datapoints=load_datapoints_from_jsonl(...))` |
+
+`SaveMode` is imported from `evaluatorq`, not from `evaluatorq.simulation`. Reach for `emit_datapoints` over the other two when you want the cases as a file of your own. It is the only one written before the simulation, so it is also the only one that survives a run that fails: a failed run shows up in `eq sim runs` with no file to replay, and nothing is uploaded. A JSONL is also the form you can hand-edit, check with `eq sim validate`, commit next to your tests, or upload with `eq sim upload-dataset`. On the CLI the same callback is `eq sim run --datapoints PATH` ([reference](../cli-reference/simulation.md#eq-sim-run-and-eq-sim-simulate)).
+
+This example runs one case against a local callable target and needs `ORQ_API_KEY` set. Generation and the simulated user use the default `fast` role, `openai/gpt-6-luna`; the judge uses the `smart` role, `openai/gpt-6-sol`:
+
+```python
+import asyncio
+from datetime import datetime, timezone
+from pathlib import Path
+
+from evaluatorq.simulation import generate_and_simulate
+from evaluatorq.simulation.utils import load_datapoints_from_jsonl
+
+RUN_NAME = "refund-bot-first-pass"
+CASES = Path(f"cases-{RUN_NAME}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.jsonl")
+
+
+def save_cases(datapoints):
+    lines = [dp.model_dump_json() for dp in datapoints]
+    CASES.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"saved {len(datapoints)} case(s) to {CASES}")
+
+
+async def refund_bot(messages):
+    return "I can refund that order for you. Shall I start the refund now?"
+
+
+async def main():
+    await generate_and_simulate(
+        run_name=RUN_NAME,
+        agent_description="e-commerce refund agent",
+        target=refund_bot,
+        num_personas=1,
+        num_scenarios=1,
+        max_turns=2,
+        emit_datapoints=save_cases,
+        # Off because nothing here is saved or uploaded for them to land in
+        upload_results=False,
+        executive_summary=False,
+        recommendations=False,
+    )
+    print(f"replayable cases on disk: {len(load_datapoints_from_jsonl(str(CASES)))}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+The callback's return value is ignored, and it is handed freshly generated cases on every run — which is why the example timestamps its filename rather than writing over the bank it wrote last time.
+
+Write one `model_dump_json()` line per case, the shape [The datapoints file](#the-datapoints-file) describes, and `load_datapoints_from_jsonl()` reads it back with the ids intact. `export_datapoints_to_jsonl()` writes a different shape — the Orq dataset envelope, which carries no `id`, so cases reloaded from it come back with new ones.
+
+**Pass a plain `def`, never an `async def`.** `emit_datapoints` is typed `Callable[[list[SimulationDatapoint]], None]`, and evaluatorq calls it rather than awaiting it, so an `async def` callback returns a coroutine that nothing runs: no file is written, the run finishes and reports success, and the only sign is a `RuntimeWarning: coroutine ... was never awaited` on stderr.
+
+An exception raised inside the callback propagates out of `generate_and_simulate()`. The generation stage ends as failed, the target is never called, and the generated cases are lost, so the next run pays for generation again. Wrap the write in `try` / `except OSError` when finishing the run matters more than keeping the file; the simulation then runs as normal, and you are left with no file or a half-written one.
 
 ## Replay a previous run
 

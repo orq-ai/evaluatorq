@@ -101,9 +101,11 @@ On `eq sim simulate`, `--sim-model` covers no generation step, because nothing i
 | Code | Meaning |
 |---|---|
 | `0` | The run finished and every conversation completed. Conversations the judge scored as failed still exit `0`: a scorer verdict is reported, not raised. |
-| `1` | A runtime error. This covers missing LLM or Orq credentials, a model the chosen provider cannot serve, a target that cannot be reached or resolved, a declined confirmation prompt, and any conversation that ended in an error or timeout or produced no result. |
-| `2` | A usage error, reported before any LLM call: no arguments (help is printed), a value out of range such as `--max-turns 0`, an unknown key or malformed JSON in `--config`, not exactly one input source on `eq sim simulate`, `--experiment-run-id` without `--experiment-id`, or `--dataset-id` / `--experiment-id` without `ORQ_API_KEY`. |
+| `1` | A runtime error. This covers a missing `ORQ_API_KEY` on an `agent:<key>` target, a model the chosen provider cannot serve, a target that cannot be reached or resolved, a declined confirmation prompt, and any conversation that ended in an error or timeout or produced no result. |
+| `2` | A usage error, reported before any LLM call: no arguments (help is printed), a value out of range such as `--max-turns 0`, an unknown key or malformed JSON in `--config`, not exactly one input source on `eq sim simulate`, `--experiment-run-id` without `--experiment-id`, `--dataset-id` / `--experiment-id` without `ORQ_API_KEY`, `--openai-model` without the provider key it names, or `--target deployment:<key>` without `ORQ_API_KEY`. |
 | `130` | Interrupted with Ctrl-C. |
+
+The credential paths do not share one code: `--openai-model` without its provider key and `--target deployment:<key>` without `ORQ_API_KEY` are rejected up front as usage errors (`2`), while `--target agent:<key>` without `ORQ_API_KEY` fails at run time (`1`). Gate a CI step on a non-zero code rather than on a particular one.
 
 `"raise_on_execution_failure": false` in `--config` turns an errored or timed-out conversation into a warning and error metadata on its row, so that run exits `0`.
 
