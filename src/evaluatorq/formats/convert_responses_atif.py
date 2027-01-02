@@ -83,7 +83,7 @@ _IMAGE_MEDIA_TYPES: dict[str, Literal['image/jpeg', 'image/png', 'image/gif', 'i
     'image/webp': 'image/webp',
 }
 _RESPONSE_STATUSES: frozenset[str] = frozenset(get_args(ResponseStatus))
-_RESPONSE_TOOLS = TypeAdapter(Response.model_fields['tools'].annotation)
+_RESPONSE_TOOLS = TypeAdapter(cast('Any', Response.model_fields['tools'].annotation))
 _NO_STEPS = 'ResponsesConversation has no items; ATIF needs at least one step'
 # Response.metadata key listing the ATIF token counts that were unset (Responses usage has no null counts).
 UNSET_USAGE_KEY = 'atif_unset_usage'
